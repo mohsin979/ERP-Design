@@ -2433,12 +2433,72 @@ function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave
    2026-12-01: with a wider tab covering the narrower they were this single choice, hidden behind
    clicks, so the radios came back the same day.) Options that don't apply are shown disabled; a
    permission the seat can't grant is disabled. Every change applies at once. */
-function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], pipelines = []}){
+/* ── The View floor (2026-12-01, Mohsin) ── in a record type's permissions nothing is wider than its
+   View: no one acts on records they can't see. A click keeps it so, everywhere in Records:
+     narrowing View (its Type, + Unassigned, Until the record is removed) narrows whatever was wider —
+       Edit at Their Team becomes Their when View goes to Their; unticking View unticks them all
+       (Create too);
+     widening or ticking anything else widens View to match — Edit at Their Team ticks View at Their
+       Team; Create ticks View (Their).
+   One level down the same holds inside Tools and Payment Plans: each tool's Create, Edit and Delete
+   within that tool's View, and the tool's View within the record type's View (Calls' Create within
+   the record type's View). Pipelines' moves count as the record type's. View Associated Records stays
+   View's own (it widens View only). */
+const FLOOR_RANK = {own:0, team:1, all:2};
+const FLOOR_KEYS = ['edit', 'delete', 'merge', 'assign', 'createAssociated'];
+// Does `a` cover everything `b` reaches?
+const floorCovers = (a, b) => !b || !b.on || (!!a && !!a.on && (a.scope === 'all' || (b.scope !== 'all' && FLOOR_RANK[a.scope] >= FLOOR_RANK[b.scope]
+  && (!b.unassigned || !!a.unassigned) && (b.life !== 'removed' || a.life === 'removed'))));
+// `b` within `a` (narrowed where it was wider; off when `a` is off).
+const floorNarrow = (b, a) => { if(!b || !b.on || floorCovers(a, b)) return b; if(!a || !a.on) return {...b, on:false};
+  const scope = a.scope === 'all' ? b.scope : b.scope === 'all' || FLOOR_RANK[b.scope] > FLOOR_RANK[a.scope] ? a.scope : b.scope;
+  const life = b.life === 'removed' && (a.scope === 'all' || a.life === 'removed') ? 'removed' : 'reassigned';
+  return {...scopedPermission(true, scope, life, !!b.unassigned && (a.scope === 'all' || !!a.unassigned)), ...(b.associated ? {associated:true} : {})}; };
+// `a` widened to cover `b` (ticked, at `b`'s reach, when it was off).
+const floorWiden = (a, b) => { if(!b || !b.on || floorCovers(a, b)) return a;
+  const base = a && a.on ? a : {on:true, scope:b.scope === 'all' ? 'own' : b.scope, life:'reassigned'};
+  const scope = b.scope === 'all' || FLOOR_RANK[b.scope] > FLOOR_RANK[base.scope] ? b.scope : base.scope;
+  return {...scopedPermission(true, scope, base.life === 'removed' || b.life === 'removed' ? 'removed' : 'reassigned', !!base.unassigned || !!b.unassigned), ...(a && a.associated ? {associated:true} : {})}; };
+const floorScoped = (p) => p && (p.scope ? p : {...p, scope:'all'});   // a Create kept as on / off reaches every record
+/* `what`: what was clicked — {key} for the record type's own (view, create, edit …, movePipelines,
+   stage:<pipeline>), {tool, key}, {plans:true, key}. */
+function withViewFloor(o, what){
+  if(!o) return o;
+  let view = o.view;
+  const toolOf = (t) => (o.tools || {})[t] || {};
+  // 1. What was widened or ticked lifts what it sits within.
+  if(what.tool){ const t = toolOf(what.tool), item = floorScoped(t[what.key]);
+    const tView = what.key === 'view' ? t.view : t.view ? floorWiden(t.view, item) : null;
+    if(tView && tView !== t.view) o = {...o, tools:{...o.tools, [what.tool]:{...t, view:tView}}};
+    view = floorWiden(view, tView || item); }
+  else if(what.plans){ const a = o.accounting || {}, item = floorScoped(a[what.key]);
+    const pView = what.key === 'view' ? a.view : floorWiden(a.view, item);
+    if(pView !== a.view) o = {...o, accounting:{...a, view:pView}};
+    view = floorWiden(view, pView); }
+  else if(what.key === 'create'){ if(o.create && o.create.on && !(view && view.on)) view = scopedPermission(true, 'own'); }
+  else if(what.key !== 'view'){ const item = what.key === 'movePipelines' ? o.movePipelines : what.key.startsWith('stage:') ? (o.moveStages || {})[what.key.slice(6)] : o[what.key];
+    view = floorWiden(view, item); }
+  // 2. Everything within View, top-down (a tool's actions within its View, now within View).
+  const out = {...o, view};
+  if(!(view && view.on) && out.create && out.create.on) out.create = {...out.create, on:false};
+  FLOOR_KEYS.forEach(k => { if(out[k]) out[k] = floorNarrow(out[k], view); });
+  if(out.movePipelines) out.movePipelines = floorNarrow(out.movePipelines, view);
+  if(out.moveStages) out.moveStages = Object.fromEntries(Object.entries(out.moveStages).map(([id, x]) => [id, floorNarrow(x, view)]));
+  const inner = (group) => { if(!group) return group; const gView = group.view ? floorNarrow(group.view, view) : null;
+    return Object.fromEntries(Object.entries(group).map(([k, x]) => [k, k === 'view' ? gView : x && typeof x === 'object' && 'on' in x ? floorNarrow(floorScoped(x), gView || view) : x])); };
+  if(out.tools) out.tools = Object.fromEntries(Object.entries(out.tools).map(([t, g]) => [t, g && typeof g === 'object' ? inner(g) : g]));
+  if(out.accounting) out.accounting = inner(out.accounting);
+  return out;
+}
+function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, properties = [], pipelines = []}){
   const v = withEditOptions(value || normalizeObjectPermissions({}));
-  const set = (key, patch) => onChange(o => ({...o, [key]:applyPermission(o[key], key, patch)}));
+  // Every change keeps the View floor (withViewFloor); `what` names what was clicked.
+  const change = (what, fn) => onChange0(o => withViewFloor(fn(o), what));
+  const onChange = onChange0;
+  const set = (key, patch) => change({key}, o => ({...o, [key]:applyPermission(o[key], key, patch)}));
   const tools = v.tools || normalizeToolPermissions(null, v);
   const accounting = v.accounting || normalizeAccountingPermissions(null, v);
-  const setTool = (tool, key, patch) => onChange(o => ({...o, tools:{...o.tools, [tool]:{...o.tools[tool], [key]:applyPermission(o.tools[tool][key], key, patch)}}}));
+  const setTool = (tool, key, patch) => change({tool, key}, o => ({...o, tools:{...o.tools, [tool]:{...o.tools[tool], [key]:applyPermission(o.tools[tool][key], key, patch)}}}));
   // Edit is a card of its own (2026-11-26): its Type and Permission Life, then — once ticked — its options, in the one card.
   /* View's extra tick (2026-12-01, Mohsin): View Associated Records — on the record type's View only;
      its tools' and payment plans' View follow it. */
@@ -2455,7 +2515,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], p
     ...(pipelines.length ? [{heading:'Move Between Pipeline Stages'}] : []),
     ...pipelines.map(pl => ({key:`stage:${pl.id}`, label:() => pl.label, indent:true, allowed:mayMove}))];
   const pipeValue = {movePipelines:movePipelinesOf(v), ...Object.fromEntries(pipelines.map(pl => [`stage:${pl.id}`, moveStagesOf(v, pl.id)]))};
-  const setPipe = (key, patch) => onChange(o => key === 'movePipelines'
+  const setPipe = (key, patch) => change({key}, o => key === 'movePipelines'
     ? {...o, movePipelines:applyPermission(movePipelinesOf(o), key, patch)}
     : {...o, moveStages:{...(o.moveStages || {}), [key.slice(6)]:applyPermission(moveStagesOf(o, key.slice(6)), key, patch)}});
   /* Edit → Specific properties offers only what Edit governs (2026-12-01, Mohsin): not the values
@@ -2512,7 +2572,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], p
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
           rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
             {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
-          value={accounting} set={(key, patch)=>onChange(o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
+          value={accounting} set={(key, patch)=>change({plans:true, key}, o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>
       </>)}
     </div>

@@ -72,6 +72,17 @@ else → no
 | **Delete** | ✓ | Deleting records, from any place, Bulk Actions included. |
 | **Merge** | ✓ | A duplicate case is the person's to act on when Merge covers **any** record in it. They then merge the whole case, every value included (owner too). |
 
+**The View floor.** In a record type's permissions nothing is wider than its **View**: no one acts on records they can't see. The editor keeps this as you click, everywhere in Records:
+- **Narrowing View** (its Type, + Unassigned, or the Life) narrows every permission that was wider. For example, Edit at Their Team becomes Their when View goes to Their.
+- **Unticking View** unticks everything else for that record type, Create included.
+- **Widening or ticking any other permission** widens View to match. For example, Edit at Their Team makes View Their Team; ticking Create ticks View (Their).
+- **One level down, the same holds in Tools and Payment Plans:**
+  - Each tool's Create, Edit and Delete stay within that tool's View.
+  - That tool's View stays within the record type's View.
+  - Calls' Create stays within the record type's View.
+  - Pipelines' moves count as the record type's own.
+- View Associated Records is View's own: it widens View only.
+
 **Pipelines** (its own card, separate from Edit):
 
 | Permission | Has Type | What it governs |
