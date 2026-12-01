@@ -6,13 +6,11 @@
      Email Templates — reusable emails: Email Template Name, Subject and Email Format — Simple
        Text Body, Default HTML Template or Custom HTML Template (emails.jsx: the formats, the
        sender's signature, Fetch Property, the preview) — with a live preview beside the fields;
-       an attachment clicked there opens beside it in the built-in file viewer (files.jsx), the
-       panel wider
+       an attachment clicked there opens beside it in the built-in file viewer (files.jsx), in the
+       Preview pane (the panel keeps its size)
        ({{first_name}} and the fetched properties are filled in for the recipient). Used by the
-       email composer (emails.jsx), sequences and workflows. Assign Template (2026-11-16; the
-       shared picker, usersTeams.jsx AssignPeopleModal — offered as a template is created, and in
-       its menus after): the teams and users who may pick it when writing an email, with whoever
-       made it; one assigned to no one is everyone's (templateUsable).
+       email composer (emails.jsx), sequences and workflows. Who may pick one is the template
+       sections' Use (2026-11-26 — usersTeams.jsx templateCan; it replaced Assign Template).
      Email Sequences — a named, ordered list of templates, each sent a set time after the one
        before, as its template is (subject, format, content, signature). Used by workflows'
        Enroll in Email Sequence ("Choose email sequence template"). Its panel is the wide email
@@ -45,9 +43,11 @@
    (StCta) opening the creation side panel (CreatePanelFrame, Field rows), and a detail panel
    (DetailPanel: title, separator, label | value fields, the content). */
 
-/* Each tab is a kind of template with its own permissions (Edit Permissions → Templates): a tab
-   shows to those who may view some of its items, and each item's actions follow View / Create /
-   Edit / Delete by who created it (items made before creators were recorded are no one's). */
+/* Each tab is a kind of template with its own permissions (Edit Permissions → Templates, four
+   sections — usersTeams.jsx TEMPLATE_SECTIONS, templateCan, 2026-11-26): a tab shows to those who may view some of its items;
+   each item's actions follow View / Use / Edit / Delete by whose it is to the person (theirs, their
+   team's, company-wide, another user's). Every editor saves through Publish (Publish For), and every
+   list has Published For, Owner, Created By and Can Use. */
 const TEMPLATE_TABS = [{id:'templates', label:'Email Templates', icon:'envelope', kind:'emailTemplates'}, {id:'sequences', label:'Email Sequences', icon:'listBullets', kind:'emailSequences'},
   {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'},
   {id:'services', label:'Services', icon:'services', kind:'services'}];
@@ -63,11 +63,87 @@ const windowEnd = (from, hours) => { const [h, m] = (from || '00:00').split(':')
 // A workflow's current version only — one it was used in before (its version history) doesn't count.
 const usedInWorkflows = (data, id) => (data.workflows || []).filter(w => { const {history, ...now} = w; return JSON.stringify(now).includes(`"${id}"`); });
 
-/* Who may pick an email template when writing an email (decided 2026-11-16): everyone while it's
-   assigned to no one; once assigned, the people it's assigned to and whoever made it. */
-const templateUsable = (t, data) => { if(assignmentEmpty(t.assignedTo)) return true;
-  const me = (data.users || []).find(u => u.name === CURRENT_USER.name);
-  return creatorOf(t) === CURRENT_USER.name || (!!me && assignedUserIds(t.assignedTo, data).includes(me.id)); };
+/* Who may pick an email template when writing an email: Use in its section (2026-11-26 —
+   usersTeams.jsx templateCan; it was Assign Template). */
+const templateUsable = (t) => templateCan('emailTemplates', 'use', t);
+
+/* ── Publish (2026-11-26, Mohsin) ── every template editor's save is Publish (Publish Template,
+   Publish Sequence …), asking Publish For: Myself, My Team, Everyone or Another User — those the
+   person's sections allow (Personal Templates; Team's or Company-wide's Create · Edit · View · Delete; Someone's Personal Templates — Only Those They Created).
+   No drafts: a template exists once published. It replaces Assign Template. */
+const PUBLISH_OPTIONS = [{key:'own', label:'Myself'}, {key:'team', label:'My Team'}, {key:'company', label:'Everyone'}, {key:'others', label:'Another User'}];
+// The fields a template keeps for where it's published.
+const publishFields = (row, me, otherId) => ({publishedBy:CURRENT_USER.name, publishedAt:new Date().toISOString(),
+  ...(row === 'company' ? {level:'company', ownerId:me ? me.id : null, teamId:null}
+    : row === 'team' ? {level:'team', ownerId:me ? me.id : null, teamId:me ? me.teamId : null}
+    : {level:'personal', ownerId: row === 'others' ? otherId : (me ? me.id : null), teamId:null})});
+// Where it's published, as its row would be for its owner (a template published before: from its level).
+const publishedRowOf = (item, me) => { if(!item) return null; const lv = templateLevelOf(item);
+  return lv === 'company' ? 'company' : lv === 'team' ? 'team' : me && templateOwnerOf(item) === me.id ? 'own' : 'others'; };
+function PublishTemplateModal({kind, noun, item, onCancel, onPublish}){
+  const hub = useRecordHub(), data = (hub && hub.data) || {};
+  const me = accessUser();
+  const start = publishedRowOf(item, me);
+  /* An edit keeps who it's published for (2026-12-01, decision 14): "As it is" — its level and owner
+     unchanged — is always offered for an existing one; another choice only where Create allows. */
+  const KEEP = {key:'keep', label:'Keep as it is'};
+  const offered0 = PUBLISH_OPTIONS.filter(o => templateCan(kind, 'create', null, o.key) && (o.key !== 'team' || (me && me.teamId)) && (o.key !== 'own' || me));
+  const keepable = !!item && !offered0.some(o => o.key === start);
+  const offered = keepable ? [KEEP, ...offered0] : offered0;
+  const [row, setRow] = React.useState(keepable ? 'keep' : offered.some(o => o.key === start) ? start : (offered[0] || {}).key);
+  const [other, setOther] = React.useState(item && start === 'others' ? templateOwnerOf(item) : '');
+  const people = (data.users || []).filter(u => u.status === 'Activated' && (!me || u.id !== me.id));
+  const teamName = me && me.teamId ? ((data.teams || []).find(t => t.id === me.teamId) || {}).name : '';
+  const ok = !!row && (row !== 'others' || !!other);
+  return (
+    <StModal title={`Publish ${noun}`} primary="Publish" canSubmit={ok} onCancel={onCancel}
+      onSubmit={()=>ok && onPublish(row === 'keep' ? {publishedBy:CURRENT_USER.name, publishedAt:new Date().toISOString()} : publishFields(row, me, other))} zIndex={140}>
+      {!offered.length ? <div style={stTextB}>You can't publish {noun.toLowerCase()}s.</div> : <>
+        <div>
+          <label style={fieldLabel}>Publish For<Req/></label>
+          <div style={{display:'flex', flexDirection:'column', gap:8}}>
+            {offered.map(o => <label key={o.key} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor:'pointer'}}>
+              <input type="radio" name="publish-for" checked={row === o.key} onChange={()=>setRow(o.key)} style={{margin:0, width:15, height:15, accentColor:T.black}}/>
+              {o.label}{o.key === 'team' && teamName ? <span style={{color:T.attioMuted}}>· {teamName}</span> : null}</label>)}
+          </div>
+        </div>
+        {row === 'others' && <div><label style={fieldLabel}>User<Req/></label>
+          <Dropdown value={other} onChange={setOther} placeholder="Select user" controlStyle={fieldInput} searchable options={people.map(u => ({value:u.id, label:u.name}))}/></div>}
+      </>}
+    </StModal>
+  );
+}
+// `publish(item, done)`: ask Publish For, then `done(fields)`; `modal`: render it.
+function usePublishTemplate(kind, noun){
+  const [ask, setAsk] = React.useState(null);
+  const publish = (item, done) => setAsk({item, done});
+  const modal = ask && <PublishTemplateModal kind={kind} noun={noun} item={ask.item} onCancel={()=>setAsk(null)}
+    onPublish={(fields)=>{ const d = ask.done; setAsk(null); d(fields); }}/>;
+  return [publish, modal];
+}
+/* Every template list's columns (2026-11-26): Published For (Personal / the team / Everyone),
+   Owner, Created By, and Can Use — how many may use it, a link to who. */
+const TEMPLATE_ACCESS_COLS = [{key:'publishedFor', label:'Published For', width:160}, {key:'owner', label:'Owner', width:160}, {key:'createdBy', label:'Created By', width:160}, {key:'canUse', label:'Can Use', width:110}];
+const publishedForLabel = (item, data) => { const lv = templateLevelOf(item);
+  return lv === 'company' ? 'Everyone' : lv === 'team' ? (((data.teams || []).find(t => t.id === templateTeamOf(item)) || {}).name || 'Team') : 'Personal'; };
+const templateAccessRow = (kind, item, data) => ({publishedFor:publishedForLabel(item, data), owner:userLabel(templateOwnerOf(item)) || creatorOf(item),
+  createdBy:creatorOf(item), canUse:templateUsersOf(kind, item, data).length});
+// Can Use, clicked: the people.
+function useCanUse(kind){
+  const hub = useRecordHub();
+  const [open, setOpen] = React.useState(null);   // the template
+  const cell = (item, n) => countLink(n, ()=>setOpen(item));
+  const modal = open && (() => { const people = templateUsersOf(kind, open, (hub && hub.data) || {});
+    return <StModal title={`Can Use · ${open.name}`} onCancel={()=>setOpen(null)} width={420}>
+      {!people.length ? <div style={stTextB}>No one can use it.</div> :
+        <div style={{maxHeight:'50vh', overflow:'auto', display:'flex', flexDirection:'column'}}>
+          {people.map((u, i) => <div key={u.id} style={{display:'flex', alignItems:'center', gap:10, padding:'8px 0', borderTop: i ? `1px solid ${T.attioLine}` : 'none'}}>
+            <Avatar name={u.name} size={22}/><span style={{flex:1, fontSize:13, color:T.attioText}}>{u.name}</span>
+            <span style={{fontSize:12, color:T.attioMuted}}>{(((hub.data.teams || []).find(t => t.id === u.teamId)) || {}).name || ''}</span></div>)}
+        </div>}
+    </StModal>; })();
+  return [cell, modal];
+}
 /* Every sequence's active enrollments, by sequence: the records with emails of it still scheduled
    — {object, record, sent, left, emails}. Sent: the enrollment's own emails that have gone (`enrollId`,
    workflowEngine.jsx sendEmails); for one made before enrollments were marked, the sequence's
@@ -80,7 +156,7 @@ function sequenceEnrollments(hub, sequences){
     (acts || []).forEach(a => { if(a.type === 'email' && a.sequenceId) (bySeq[a.sequenceId] = bySeq[a.sequenceId] || []).push(a); });
     Object.entries(bySeq).forEach(([sid, mine]) => {
       const left = mine.filter(a => a.status === 'scheduled');
-      const seq = left.length && sequences.find(q => q.id === sid), record = seq && (hub.records[object] || []).find(r => String(r.id) === String(rid));
+      const seq = left.length && sequences.find(q => q.id === sid), record = seq && (hubSeen(hub)[object] || []).find(r => String(r.id) === String(rid));   // enrolled records they may see (Records → View)
       if(!record) return;
       const eid = left[0].enrollId, gone = eid ? mine.filter(a => a.enrollId === eid && a.status !== 'scheduled') : [];
       const sent = eid ? gone.length : Math.max(0, seq.emails.length - left.length), when = (a) => new Date(a.scheduledFor || a.at).getTime();
@@ -144,12 +220,12 @@ function EnrolledMenu({list, onOpen, onView, onExit}){
    them filled; an enrolled record's row has the same: View Enrollment (the eye) and Exit
    Sequence (the bin). The
    email's preview is a column of its own too, on the right, there only while an email is being
-   viewed (View Email opens it, the same button or Close closes it); the panel is as wide as the
-   columns it shows. The footer: Cancel, Exit Sequence (where a sequence is running), Save
+   viewed (View Email opens it, the same button or Close closes it); the panel keeps its size —
+   the small side panel for one record's enrollment, the large one for an instance and the
+   sequence editor (2026-11-27) — and the columns share it. The footer: Cancel, Exit Sequence (where a sequence is running), Save
    Changes — in that order, on the right. */
-// The emails column: narrower where it's a list of cards (a running sequence), wider where it's the sequence's own fields (its editor: `fields`).
+// The columns' starting widths, shared out within the panel: the emails column narrower where it's a list of cards (a running sequence), wider where it's the sequence's own fields (its editor: `fields`).
 const SEQ_EMAILS_W = 400, SEQ_FIELDS_W = 620, SEQ_ENROLLED_W = 400, SEQ_PREVIEW_W = 520;
-const sequencePanelWidth = (enrolled, preview, fields) => (fields ? SEQ_FIELDS_W : SEQ_EMAILS_W) + (enrolled ? SEQ_ENROLLED_W : 0) + (preview ? SEQ_PREVIEW_W : 0);
 const SEQ_LABEL = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
 // An icon-only button of a sequence's email card (`on`: its preview is open).
 function SeqIconButton({icon, title, onClick, disabled, on}){
@@ -162,7 +238,7 @@ function SequenceColumns({emails, enrolled, preview, onClosePreview, fields}){
   return (
     <div style={{flex:1, minWidth:0, display:'flex'}}>
       {/* Who's enrolled comes first, on the left; then the emails; then the preview. */}
-      {enrolled && <div style={{flex:`0 0 ${SEQ_ENROLLED_W}px`, maxWidth:'34%', minWidth:0, overflowY:'auto', borderRight:`1px solid ${T.border}`, padding:20, display:'flex', flexDirection:'column', gap:10}}>
+      {enrolled && <div style={{flex:`0 0 ${SEQ_ENROLLED_W}px`, maxWidth:'30%', minWidth:0, overflowY:'auto', borderRight:`1px solid ${T.border}`, padding:20, display:'flex', flexDirection:'column', gap:10}}>
         <span style={SEQ_LABEL}>Enrolled</span>{enrolled}</div>}
       <div style={{flex:`${preview ? 0 : 1} 1 ${emailsW}px`, minWidth:0, overflowY:'auto', padding:20}}>{emails}</div>
       {preview && <div style={{flex:`1 1 ${SEQ_PREVIEW_W}px`, minWidth:0, overflowY:'auto', borderLeft:`1px solid ${T.border}`, background:T.headerBg, padding:20, display:'flex', flexDirection:'column', gap:12}}>
@@ -206,8 +282,8 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
     </div>
   );
   return (<>
-    <CreatePanelFrame title={`${entry.record.name || 'Record'} · ${seq.name}`} onClose={onClose} width={sequencePanelWidth(false, !!shown)} flush zIndex={zIndex}
-      actions={<><StSecondary label="Cancel" onClick={onClose}/><StSecondary label="Exit Sequence" onClick={onExit}/><StCta label="Save Changes" disabled={!dirty} onClick={()=>onSave({removed, edits})}/></>}>
+    <CreatePanelFrame title={`${entry.record.name || 'Record'} · ${seq.name}`} onClose={onClose} flush zIndex={zIndex}
+      actions={<><StSecondary label="Cancel" onClick={onClose}/>{onExit && <StSecondary label="Exit Sequence" onClick={onExit}/>}{onExit && <StCta label="Save Changes" disabled={!dirty} onClick={()=>onSave({removed, edits})}/>}</>}>
       <SequenceColumns onClosePreview={()=>setShown(null)} preview={shown && sentEmailPreview(shown)}
         emails={<div style={{display:'flex', flexDirection:'column', gap:8}}>
           <span style={SEQ_LABEL}>Emails</span>
@@ -218,8 +294,9 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
             <div key={a.id} style={seqCard(on)}>
               {text(a, i, 'Scheduled')}
               <SeqIconButton icon="eye" title="View Email" on={on} onClick={()=>setShown(on ? null : a.id)}/>
-              <SeqIconButton icon="edit" title="Edit Email" onClick={()=>setEditing(a.id)}/>
-              <SeqIconButton icon="trash" title="Remove Email" onClick={()=>setRemoved(r => [...r, a.id])}/>
+              {/* Edit and Remove only for someone who may change this enrollment (sequenceExitCan — the caller gives onExit then; 2026-12-01). */}
+              {onExit && <SeqIconButton icon="edit" title="Edit Email" onClick={()=>setEditing(a.id)}/>}
+              {onExit && <SeqIconButton icon="trash" title="Remove Email" onClick={()=>setRemoved(r => [...r, a.id])}/>}
             </div>); })}
           {!left.length && <div style={{fontSize:13, color:T.attioMuted, padding:'4px 0'}}>No emails left to send</div>}
         </div>}/>
@@ -287,7 +364,17 @@ const instanceEmailSource = (instance, slot, templates) => {
   const src = (step && sequenceEmailOf(step, templates)) || templates.find(t => t.id === slot.templateId);
   return src ? {...src, subject:src.subject || src.name || slot.title} : {subject:slot.title, format:'custom', html:(slot.emails[0].email.html || ''), includeSignature:false};
 };
-function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitOne, onViewOne, onSave}){
+/* Who may take a record out of a sequence (2026-11-26): whoever enrolled it, the record's owner now,
+   or anyone with Edit on the sequence — who alone exits a whole instance or edits its emails for
+   everyone. The enroller: the record's Enrolled in sequence entry (a person's name; a workflow's ends
+   "(workflow)"). */
+const sequenceEnroller = (hub, entry, seq) => { const acts = (((hub && hub.activities) || {})[entry.object] || {})[entry.record.id] || [];
+  const e = acts.filter(a => a.type === 'sequence' && a.action === 'enrolled' && a.sequenceId === seq.id).sort((a, b) => new Date(b.at) - new Date(a.at))[0];
+  return e ? e.by || '' : ''; };
+const sequenceExitCan = (hub, entry, seq) => { const me = accessUser();
+  return templateCan('emailSequences', 'edit', seq) || !me || entry.record.owner === me.id || sequenceEnroller(hub, entry, seq) === me.name; };
+// `canAll`: exiting everyone and editing the instance's emails (Edit on the sequence); `canOne(p)`: one record.
+function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitOne, onViewOne, onSave, canAll = true, canOne = () => true}){
   const hub = useRecordHub();
   const [edits, setEdits] = React.useState({});        // {slot key: the email as edited (subject and content)}
   const [removed, setRemoved] = React.useState([]);    // slot keys taken out
@@ -297,7 +384,8 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
   const sent = instance.slots.filter(x => x.sent), left = instance.slots.filter(x => !x.sent && !removed.includes(x.key));
   const shown = left.find(x => x.key === shownKey) || null, edited = left.find(x => x.key === editing) || null;
   const dirty = removed.length > 0 || Object.keys(edits).length > 0;
-  const f = q.trim().toLowerCase(), people = instance.people.filter(p => !f || String(p.record.name || '').toLowerCase().includes(f) || String(p.record.email || '').toLowerCase().includes(f));
+  // Only the enrolled records the person may see (Records → View — 2026-12-01, the audit).
+  const f = q.trim().toLowerCase(), people = instance.people.filter(p => recordSeen(p.object, p.record.id)).filter(p => !f || String(p.record.name || '').toLowerCase().includes(f) || String(p.record.email || '').toLowerCase().includes(f));
   const nameOf = (x) => (edits[x.key] && edits[x.key].subject) || (templates.find(t => t.id === x.templateId) || {}).name || x.title;
   const text = (x, state) => (
     <div style={{flex:1, minWidth:0}}>
@@ -307,8 +395,8 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
     </div>
   );
   return (<>
-    <CreatePanelFrame title={instance.seq.name} onClose={onClose} width={sequencePanelWidth(true, !!shown)} flush
-      actions={<><StSecondary label="Cancel" onClick={onClose}/><StSecondary label="Exit Sequence" onClick={onExitAll}/><StCta label="Save Changes" disabled={!dirty} onClick={()=>onSave({removed, edits})}/></>}>
+    <CreatePanelFrame title={instance.seq.name} onClose={onClose} width={PANEL_LARGE} flush
+      actions={<><StSecondary label="Cancel" onClick={onClose}/>{canAll && <><StSecondary label="Exit Sequence" onClick={onExitAll}/><StCta label="Save Changes" disabled={!dirty} onClick={()=>onSave({removed, edits})}/></>}</>}>
       <SequenceColumns onClosePreview={()=>setShown(null)}
         preview={shown && (edits[shown.key] ? <EmailPreview content={templateContentOf(edits[shown.key])} subject={edits[shown.key].subject}/> : sentEmailPreview(shown.emails[0].email))}
         emails={<div style={{display:'flex', flexDirection:'column', gap:8}}>
@@ -319,8 +407,8 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
             <div key={x.key} style={seqCard(on)}>
               {text(x, 'Scheduled')}
               <SeqIconButton icon="eye" title="View Email" on={on} onClick={()=>setShown(on ? null : x.key)}/>
-              <SeqIconButton icon="edit" title="Edit Email" onClick={()=>setEditing(x.key)}/>
-              <SeqIconButton icon="trash" title="Remove Email" onClick={()=>setRemoved(r => [...r, x.key])}/>
+              {canAll && <SeqIconButton icon="edit" title="Edit Email" onClick={()=>setEditing(x.key)}/>}
+              {canAll && <SeqIconButton icon="trash" title="Remove Email" onClick={()=>setRemoved(r => [...r, x.key])}/>}
             </div>); })}
           {!left.length && <div style={{fontSize:13, color:T.attioMuted, padding:'4px 0'}}>No emails left to send</div>}
         </div>}
@@ -337,7 +425,7 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
                   <SentProgress sent={p.sent} total={p.sent + p.left}/>
                 </div>
                 <SeqIconButton icon="eye" title="View Enrollment" onClick={()=>onViewOne(p)}/>
-                <SeqIconButton icon="trash" title="Exit Sequence" onClick={()=>onExitOne(p)}/>
+                {canOne(p) && <SeqIconButton icon="trash" title="Exit Sequence" onClick={()=>onExitOne(p)}/>}
               </div>))}
             {!people.length && <div style={{fontSize:13, color:T.attioMuted, padding:'4px 0'}}>No enrolled records match</div>}
           </div>
@@ -366,7 +454,8 @@ function SequenceEnrollmentsSettings({data}){
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx();
   const sequences = emailSequencesOf(data), templates = emailTemplatesOf(data);
   const can = (action, seq) => templateCan('emailSequences', action, seq);
-  const instances = React.useMemo(() => sequenceInstances(hub, sequences).filter(x => can('view', x.seq)), [hub && hub.activities, hub && hub.records, sequences]);
+  // The instances the person may see — the sequence's View, or a record of theirs in it (2026-11-26).
+  const instances = React.useMemo(() => sequenceInstances(hub, sequences).filter(x => can('view', x.seq) || x.people.some(p => sequenceExitCan(hub, p, x.seq))), [hub && hub.activities, hub && hub.records, sequences]);
   const [openId, setOpenId] = React.useState(null);
   const [person, setPerson] = React.useState(null);     // {object, id}: one record's own enrollment, over the instance
   const [exiting, setExiting] = React.useState(null);   // {instance, entry?}: the whole instance, or one record of it
@@ -395,15 +484,16 @@ function SequenceEnrollmentsSettings({data}){
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
       <SettingsPage fill>
         <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-          <RecordViewsModule schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:sequence-enrollments"
+          <RecordViewsModule flushTop schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:sequence-enrollments"
             defaultViews={[{id:'sev-all', name:'All Enrollments', sort:{key:'started', dir:'desc'}}]}/>
         </div>
       </SettingsPage>
       {open && <SequenceInstancePanel key={open.id} instance={open} templates={templates} onClose={()=>setOpenId(null)}
+        canAll={can('edit', open.seq)} canOne={(p)=>sequenceExitCan(hub, p, open.seq)}
         onExitAll={()=>setExiting({instance:open})} onExitOne={(p)=>setExiting({instance:open, entry:p})} onViewOne={(p)=>setPerson({object:p.object, id:p.record.id})}
         onSave={(changes)=>{ saveInstanceOf(hub, open, changes); setOpenId(null); say('Enrollment saved'); }}/>}
       {one && <EnrollmentPanel key={`${open.id}:${person.object}:${person.id}`} entry={one} seq={open.seq} zIndex={90} onClose={()=>setPerson(null)}
-        onExit={()=>setExiting({instance:open, entry:one})} onSave={(changes)=>{ saveEnrollmentOf(hub, one, changes); setPerson(null); say('Enrollment saved'); }}/>}
+        onExit={sequenceExitCan(hub, one, open.seq) ? ()=>setExiting({instance:open, entry:one}) : null} onSave={(changes)=>{ saveEnrollmentOf(hub, one, changes); setPerson(null); say('Enrollment saved'); }}/>}
       {exiting && <StModal title="Exit Sequence" primary="Exit Sequence" danger onCancel={()=>setExiting(null)} onSubmit={exit}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{exiting.entry ? exiting.entry.record.name || 'This record' : bulkPlural(leaving.length, 'record')} {leaving.length === 1 ? 'leaves' : 'leave'} {exiting.instance.seq.name}. {bulkPlural(leaving.reduce((n, p) => n + p.left, 0), 'scheduled email')} won't be sent.</div>
       </StModal>}
@@ -477,8 +567,8 @@ function TemplateFormPanel({initial, onCancel, onSave}){
   const save = () => onSave({name:name.trim(), subject:subject.trim(), ...emailContentToSave(content)});
   const fileView = useFileView();   // an attachment opened beside the email (the built-in viewer)
   return (
-    <CreatePanelFrame title={initial ? 'Edit Email Template' : 'Add Email Template'} onClose={onCancel} width={EMAIL_PANEL_W + fileView.extra} flush
-      actions={panelActions(onCancel, initial ? 'Save Changes' : 'Add Email Template', ok, save)}>
+    <CreatePanelFrame title={initial ? 'Edit Email Template' : 'Add Email Template'} onClose={onCancel} width={PANEL_LARGE} flush
+      actions={panelActions(onCancel, 'Publish Template', ok, save)}>
       <EmailSplit fileView={fileView} form={<>
         <Field label="Email Template Name" required><input autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Document request" style={fieldText}/></Field>
         <Field label="Subject" required><SubjectField value={subject} onChange={setSubject}/></Field>
@@ -497,7 +587,7 @@ function SequenceEmailPanel({initial, onCancel, onSave}){
   const ok = !!subject.trim() && emailContentReady(content);
   const fileView = useFileView();   // an attachment opened beside the email (the built-in viewer)
   return (
-    <CreatePanelFrame title="Edit Email" onClose={onCancel} width={EMAIL_PANEL_W + fileView.extra} flush zIndex={90}
+    <CreatePanelFrame title="Edit Email" onClose={onCancel} width={PANEL_LARGE} flush zIndex={90}
       actions={panelActions(onCancel, 'Save Changes', ok, ()=>onSave({subject:subject.trim(), ...emailContentToSave(content)}))}>
       <EmailSplit fileView={fileView} form={<>
         <Field label="Subject" required><SubjectField autoFocus value={subject} onChange={setSubject}/></Field>
@@ -538,8 +628,8 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
   const current = s.emails.find(e => e.key === shown) || null, email = current && sequenceEmailOf(current, templates);
   const edited = s.emails.find(e => e.key === editing), editedEmail = edited && sequenceEmailOf(edited, templates);
   return (<>
-    <CreatePanelFrame title={initial ? 'Edit Email Sequence' : 'Add Email Sequence'} onClose={onCancel} width={sequencePanelWidth(false, !!email, true)} flush
-      actions={panelActions(onCancel, initial ? 'Save Changes' : 'Add Email Sequence', ok, save)}>
+    <CreatePanelFrame title={initial ? 'Edit Email Sequence' : 'Add Email Sequence'} onClose={onCancel} width={PANEL_LARGE} flush
+      actions={panelActions(onCancel, 'Publish Sequence', ok, save)}>
       <SequenceColumns fields onClosePreview={()=>setShown(null)} emails={stack(<>
       <Field label="Name" required><input autoFocus value={s.name} onChange={e=>setS(x => ({...x, name:e.target.value}))} placeholder="e.g. New client onboarding" style={fieldText}/></Field>
       <Field label="Settings"><div style={{display:'flex', flexDirection:'column', gap:12, paddingTop:8}}>
@@ -563,7 +653,7 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
             </div>
             {/* Another template in its place: the email's own edits go with the old one. */}
             <div style={{display:'flex', alignItems:'center', gap:8}}>
-              <div style={{flex:1, minWidth:0}}><FormSelect value={e.templateId} placeholder="Select email template" options={templates.map(t => ({value:t.id, label:t.name}))}
+              <div style={{flex:1, minWidth:0}}><FormSelect value={e.templateId} placeholder="Select email template" options={templates.filter(t => templateUsable(t) || t.id === e.templateId).map(t => ({value:t.id, label:t.name}))}
                 onChange={(v)=>v !== e.templateId && setEmail(i, {templateId:v, email:undefined})}/></div>
               <SeqIconButton icon="eye" title="View Email" disabled={!sequenceEmailOf(e, templates)} on={!!current && current.key === e.key} onClick={()=>setShown(current && current.key === e.key ? null : e.key)}/>
               <SeqIconButton icon="edit" title="Edit Email" disabled={!sequenceEmailOf(e, templates)} onClick={()=>setEditing(e.key)}/>
@@ -605,7 +695,7 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
 }
 
 /* Quote Templates: code, name, what it holds; Add and Edit (the quote builder's six steps, quotes.jsx QuoteBuilder `template`), View (the quotation it makes, with sample details), Rename, Delete. */
-function QuoteTemplatesTab({data, setData, say}){
+function QuoteTemplatesTab({data, setData, say, flushTop}){
   const can = (action, t) => templateCan('quoteTemplates', action, t);
   const all = quoteTemplatesOf(data), list = all.filter(t => can('view', t));
   const setList = (fn) => setData(d => ({...d, quoteTemplates:fn(quoteTemplatesOf(d))}));
@@ -615,10 +705,13 @@ function QuoteTemplatesTab({data, setData, say}){
   const [renaming, setRenaming] = React.useState(null);   // {id, name}
   const [deleting, setDeleting] = React.useState(null);
   const open = list.find(t => t.id === openId) || null, edited = list.find(t => t.id === editing) || null;
+  const [publish, publishModal] = usePublishTemplate('quoteTemplates', 'Template');
+  const [canUseCell, canUseModal] = useCanUse('quoteTemplates');
   const cols = [{key:'code', label:'Code', width:110}, {key:'name', label:'Template Name', width:240}, {key:'services', label:'Services', width:280},
-    {key:'payment', label:'Payment Plan', width:180}, {key:'createdBy', label:'Created By', width:160}, {key:'created', label:'Created', width:150}];
-  const rows = list.map(t => ({id:t.id, code:t.code, name:t.name, services:(t.items || []).map(it => it.name).join(', '), payment:PAYMENT_TYPE_LABEL[quotePlanOf(t).paymentType],
-    createdBy:creatorOf(t), created:fmtQuoteDate(t.createdAt)}));
+    {key:'payment', label:'Payment Plan', width:180}, ...TEMPLATE_ACCESS_COLS, {key:'created', label:'Created', width:150}];
+  const [scope, setScope] = React.useState('all');   // All / My / Team / Company-wide (2026-11-27)
+  const rows = list.filter(t => inTemplateScope(scope, t)).map(t => ({id:t.id, code:t.code, name:t.name, services:(t.items || []).map(it => it.name).join(', '), payment:PAYMENT_TYPE_LABEL[quotePlanOf(t).paymentType],
+    ...templateAccessRow('quoteTemplates', t, data), created:fmtQuoteDate(t.createdAt)}));
   const actions = (t) => [{label:'View Template', onClick:()=>setOpenId(t.id)},
     ...(can('edit', t) ? [{label:'Edit Template', onClick:()=>{ setOpenId(null); setEditing(t.id); }}, {label:'Rename Template', onClick:()=>setRenaming({id:t.id, name:t.name})}] : []),
     ...(can('delete', t) ? [{label:'Delete Template', danger:true, onClick:()=>setDeleting(t)}] : [])];
@@ -627,35 +720,38 @@ function QuoteTemplatesTab({data, setData, say}){
     remove:(ids) => { setList(ts => ts.filter(t => !ids.includes(t.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, 'template')} deleted`)});
   const schema = {
     properties:cols, noun:'template', searchKeys:['code', 'name', 'services'], canCreateProperty:false, boards:false, bulkActions:qtBulk.bulkActions,
-    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'createdBy', label:'Created By', type:'select'}], selectValues:{createdBy:[...new Set(list.map(t => t.createdBy).filter(Boolean))]},
+    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
+    selectValues:{createdBy:[...new Set(rows.map(t => t.createdBy).filter(Boolean))], owner:[...new Set(rows.map(t => t.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(t => t.publishedFor))]},
     // Its name opens it for editing straight away, the quotation beside it (a person who can't edit it sees its details).
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} style={{fontSize:'inherit', fontWeight:500}}
         onOpen={()=>{ if(can('edit', list.find(t => t.id === r.id))){ setOpenId(null); setEditing(r.id); } else setOpenId(r.id); }}/>
+      : key === 'canUse' ? canUseCell(list.find(t => t.id === r.id), r.canUse)
       : undefined,
     renderActions:(r) => <RowActionsMenu title="Template Actions" width={MENU_W} items={actions(list.find(t => t.id === r.id))}/>,
   };
   const totals = open ? quoteTotals(open) : null;
-  const create = (vals) => {
-    const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(all), createdBy:CURRENT_USER.name, createdAt:new Date(), ...vals};
-    setList(ts => [...ts, t]); setCreating(false); say(`Template ${t.code} created`);
-  };
+  const create = (vals) => publish(null, (where) => {
+    const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(all), createdBy:CURRENT_USER.name, createdAt:new Date(), ...vals, ...where};
+    setList(ts => [...ts, t]); setCreating(false); say(`Template ${t.code} published`);
+  });
   return (
     <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-      <RecordViewsModule schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:templates-quoteTemplates"
+      <RecordViewsModule flushTop={flushTop} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:templates-quoteTemplates"
         defaultViews={[{id:'tv-quoteTemplates', name:'All Quote Templates', sort:{key:'code', dir:'asc'}}]}
+        scopeTabs={{items:templateScopeTabs('quoteTemplates', 'Quote Templates'), active:scope, onSelect:setScope}}
         actions={() => can('create') && <NewButton label="New Quote Template" onClick={()=>{ setOpenId(null); setCreating(true); }}/>}
         overlay={creating ? <QuoteBuilder template={{templates:all, onSave:create}} onClose={()=>setCreating(false)}/>
           : edited ? <QuoteBuilder key={edited.id} onClose={()=>setEditing(null)} template={{initial:edited, templates:all,
-              onSave:(vals)=>{ setList(ts => ts.map(t => t.id === edited.id ? {...t, ...vals, installments:undefined} : t)); setEditing(null); say('Template saved'); }}}/>
+              onSave:(vals)=>publish(edited, (where) => { setList(ts => ts.map(t => t.id === edited.id ? {...t, ...vals, ...where, installments:undefined} : t)); setEditing(null); say('Template published'); })}}/>
           : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
-          fields={[['Code', open.code], ['Services', String((open.items || []).length)], ['Total', fmtMoney(totals.total, quoteCurrency(open))], ['Created', fmtQuoteDate(open.createdAt)], ['Created By', creatorOf(open)]]}>
+          fields={[['Code', open.code], ['Services', String((open.items || []).length)], ['Total', fmtMoney(totals.total, quoteCurrency(open))], ['Published For', publishedForLabel(open, data)], ['Created', fmtQuoteDate(open.createdAt)], ['Created By', creatorOf(open)]]}>
             <QuoteDocument quote={sampleQuoteOf(open)}/>
         </DetailPanel>}/>
       {renaming && <StModal title="Rename Template" primary="Rename Template" canSubmit={!!renaming.name.trim()} onCancel={()=>setRenaming(null)}
         onSubmit={()=>{ setList(ts => ts.map(t => t.id === renaming.id ? {...t, name:renaming.name.trim()} : t)); setRenaming(null); say('Template renamed'); }}>
         <div><label style={fieldLabel}>Template Name<Req/></label><input autoFocus value={renaming.name} onChange={e=>setRenaming(r => ({...r, name:e.target.value}))} style={fieldInput}/></div>
       </StModal>}
-      {qtBulk.bulkModal}
+      {qtBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Template" primary="Delete Template" danger onCancel={()=>setDeleting(null)}
         onSubmit={()=>{ setList(ts => ts.filter(t => t.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Template deleted'); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.code} · {deleting.name} will be deleted. Quotes made from it keep what they were given. This can't be undone.</div>
@@ -668,14 +764,13 @@ function QuoteTemplatesTab({data, setData, say}){
    Templates; Email Sequences, Playbooks and Services are Settings pages of their own (one tab, no tab row). */
 function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates']}){
   const tabs = TEMPLATE_TABS.filter(t => only.includes(t.id) && templateCan(t.kind, 'view'));
-  const [tabPicked, setTab] = React.useState(only[0]);
+  const [tabPicked, setTab] = useRoutedState('tab', only[0], (id) => only.includes(id));   // in the address (router.jsx)
   const tab = tabs.some(t => t.id === tabPicked) ? tabPicked : (tabs[0] || {}).id;
   const kind = (TEMPLATE_TABS.find(t => t.id === tab) || {}).kind;
   const can = (action, item) => templateCan(kind, action, item);
   const [form, setForm] = React.useState(null);        // {kind, initial?}
   const [openId, setOpenId] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);  // {kind, item}
-  const [assigning, setAssigning] = React.useState(null);   // the email template being assigned (its id)
   const [exiting, setExiting] = React.useState(null);       // {seq, object, record, left}: an enrollment about to be exited
   const [viewing, setViewing] = React.useState(null);       // {seqId, object, recordId}: the enrollment open (EnrollmentPanel)
   const [toast, setToast] = React.useState(null);
@@ -697,50 +792,64 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
   };
   const isT = tab === 'templates';
   const list = (isT ? templates : sequences).filter(x => can('view', x));
+  // Publish (Publish For) and Can Use (2026-11-26).
+  const [publishT, publishTModal] = usePublishTemplate('emailTemplates', 'Template');
+  const [publishS, publishSModal] = usePublishTemplate('emailSequences', 'Sequence');
+  const [canUseT, canUseTModal] = useCanUse('emailTemplates');
+  const [canUseS, canUseSModal] = useCanUse('emailSequences');
   const open = list.find(x => x.id === openId) || null;
   // Subject is a column again (2026-11-17).
-  const cols = isT ? [{key:'name', label:'Template Name', width:240}, {key:'subject', label:'Subject', width:280}, {key:'usedBy', label:'Used By', width:120}, {key:'createdBy', label:'Created By', width:170}]
-    : [{key:'name', label:'Sequence Name', width:240}, {key:'enrolled', label:'Enrolled', width:130}, {key:'usedBy', label:'Used By', width:120}, {key:'createdBy', label:'Created By', width:170}];
-  const rows = list.map(x => isT ? {id:x.id, name:x.name, subject:x.subject, usedBy:usage('templates', x.id).length, createdBy:creatorOf(x)}
-    : {id:x.id, name:x.name, enrolled:enrolledIn(x.id), usedBy:usage('sequences', x.id).length, createdBy:creatorOf(x)});
+  const cols = isT ? [{key:'name', label:'Template Name', width:240}, {key:'subject', label:'Subject', width:280}, {key:'usedBy', label:'Used By', width:120}, ...TEMPLATE_ACCESS_COLS]
+    : [{key:'name', label:'Sequence Name', width:240}, {key:'enrolled', label:'Enrolled', width:130}, {key:'usedBy', label:'Used By', width:120}, ...TEMPLATE_ACCESS_COLS];
+  // All / My / Team / Company-wide (2026-11-27 — usersTeams.jsx templateScopeTabs), per tab.
+  const [scopes, setScopes] = React.useState({});
+  const scope = scopes[tab] || 'all', scopeKind = isT ? 'emailTemplates' : 'emailSequences';
+  const rows = list.filter(x => inTemplateScope(scope, x)).map(x => isT ? {id:x.id, name:x.name, subject:x.subject, usedBy:usage('templates', x.id).length, ...templateAccessRow('emailTemplates', x, data)}
+    : {id:x.id, name:x.name, enrolled:enrolledIn(x.id), usedBy:usage('sequences', x.id).length, ...templateAccessRow('emailSequences', x, data)});
   const noun = isT ? 'template' : 'sequence', Noun = isT ? 'Template' : 'Sequence';
   // Bulk Actions: Delete — one in use (by a sequence or a workflow) is skipped, as its Delete refuses.
   const listBulk = useTableBulkDelete({rows:list, noun, canDelete:(x) => can('delete', x) && !usage(tab, x.id).length, skipNote:'in use or not yours to delete',
     remove:(ids) => { (isT ? setTemplates : setSequences)(xs => xs.filter(x => !ids.includes(x.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, noun)} deleted`)});
   const schema = {
     properties:cols, noun, searchKeys:['name', 'subject'], fillWidth:true, canCreateProperty:false, boards:false, bulkActions:listBulk.bulkActions,
-    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'usedBy', label:'Used By', type:'number'}, ...(isT ? [{key:'createdBy', label:'Created By', type:'select'}] : [])],
-    selectValues: isT ? {createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))]} : {},
+    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'usedBy', label:'Used By', type:'number'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
+    selectValues:{createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))], owner:[...new Set(rows.map(r => r.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(r => r.publishedFor))]},
     // A template's or sequence's name opens it for editing straight away — the editor shows it too (a person who can't edit it sees its details).
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} style={{fontSize:'inherit', fontWeight:500}}
         onOpen={()=>{ const x = list.find(y => y.id === r.id); if(can('edit', x)){ setOpenId(null); setForm({kind:tab, initial:x}); } else setOpenId(r.id); }}/>
+      : key === 'canUse' ? (isT ? canUseT : canUseS)(list.find(y => y.id === r.id), r.canUse)
       : key === 'enrolled' ? <EnrolledMenu list={enrollments[r.id] || []} onOpen={(e)=>hub.openRecord(e.object, e.record.id)} onView={(e)=>setViewing({seqId:r.id, object:e.object, recordId:e.record.id})}
-          onExit={(e)=>setExiting({...e, seq:list.find(q => q.id === r.id)})}/> : undefined,
+          onExit={(e)=>{ const seq = list.find(q => q.id === r.id); if(sequenceExitCan(hub, e, seq)) setExiting({...e, seq}); else hub.toast("You can't take this record out of the sequence"); }}/> : undefined,
     renderActions:(r) => { const x = list.find(y => y.id === r.id);
       return <RowActionsMenu title={`${Noun} Actions`} width={MENU_W} items={[{label:`View ${Noun}`, onClick:()=>setOpenId(r.id)},
-        ...(can('edit', x) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:x})}, ...(isT ? [{label:'Assign Template', onClick:()=>setAssigning(x.id)}] : [])] : []),
+        ...(can('edit', x) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:x})}] : []),
         ...(!isT && can('create') ? [{label:'Clone Sequence', onClick:()=>clone(x)}] : []),
         ...(can('delete', x) ? [{label:`Delete ${Noun}`, danger:true, onClick:()=>setDeleting({kind:tab, item:x})}] : [])]}/>; },
   };
+  // Publish: Publish For first, then it's saved with where it's published (an assignment from before goes).
   const save = (vals) => {
-    const editing = form.initial;
-    if(form.kind === 'templates'){
-      const t = vals;
-      if(editing) setTemplates(ts => ts.map(x => x.id === editing.id ? {...x, ...t} : x));
-      // A new template: who it's for comes next (Assign Template).
-      else { const id = `et-${Date.now().toString(36)}`; setTemplates(ts => [...ts, {id, createdBy:CURRENT_USER.name, ...t}]); setAssigning(id); }
-    } else {
-      if(editing) setSequences(ss => ss.map(x => x.id === editing.id ? {...x, ...vals} : x));
-      else setSequences(ss => [...ss, {id:`es-${Date.now().toString(36)}`, createdBy:CURRENT_USER.name, ...vals}]);
-    }
-    say(editing ? 'Saved' : `${form.kind === 'templates' ? 'Template' : 'Sequence'} created`);
-    setForm(null);
+    const editing = form.initial, isTpl = form.kind === 'templates';
+    (isTpl ? publishT : publishS)(editing, (where) => {
+      const v = {...vals, ...where, assignedTo:undefined};
+      if(isTpl){
+        if(editing) setTemplates(ts => ts.map(x => x.id === editing.id ? {...x, ...v} : x));
+        else setTemplates(ts => [...ts, {id:`et-${Date.now().toString(36)}`, createdBy:CURRENT_USER.name, ...v}]);
+      } else {
+        if(editing) setSequences(ss => ss.map(x => x.id === editing.id ? {...x, ...v} : x));
+        else setSequences(ss => [...ss, {id:`es-${Date.now().toString(36)}`, createdBy:CURRENT_USER.name, ...v}]);
+      }
+      say(`${isTpl ? 'Template' : 'Sequence'} published`);
+      setForm(null);
+    });
   };
   const used = deleting ? usage(deleting.kind, deleting.item.id) : [];
   // Clone Sequence: the same emails under "<name> copy" (as a cloned view is named), the person's own.
   const clone = (x) => { const id = `es-${Date.now().toString(36)}`;
-    setSequences(ss => [...ss, {...JSON.parse(JSON.stringify(x)), id, name:`${x.name} copy`, createdBy:CURRENT_USER.name}]); setOpenId(null); say('Sequence cloned'); };
-  const assigned = assigning && templates.find(t => t.id === assigning);
+    /* The copy is published for its maker alone (Myself) when they may; else where the sequence was —
+       only if they may create there (2026-12-01, the audit: a clone landed at any level). */
+    const me = accessUser(), own = templateCan('emailSequences', 'create', null, 'own') && me ? {level:'personal', ownerId:me.id, teamId:null} : {};
+    if(!own.level && !templateCan('emailSequences', 'create', x)) return say("You can't create a sequence there");
+    setSequences(ss => [...ss, {...JSON.parse(JSON.stringify(x)), id, name:`${x.name} copy`, createdBy:CURRENT_USER.name, ...own}]); setOpenId(null); say('Sequence cloned'); };
   const exit = () => {
     const {seq, record} = exiting;
     const n = exitEnrollmentOf(engineCtx, exiting, seq);
@@ -758,21 +867,23 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
           {tabs.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>{ setTab(t.id); setOpenId(null); }}/>)}
         </div>}
         {!tab ? <div style={{...stTextB, padding:'24px 0'}}>You don't have access to {only.length > 1 ? 'any templates' : `${(TEMPLATE_TABS.find(t => t.id === only[0]) || {}).label || 'this page'}`}.</div> :
-        tab === 'quoteTemplates' ? <QuoteTemplatesTab data={data} setData={setData} say={say}/> :
-        tab === 'playbooks' ? <PlaybooksTab data={data} setData={setData} say={say}/> :
-        tab === 'services' ? <ServicesPage/> :
+        /* A page with no tabs row (Email Sequences, Playbooks, Services on their own): the view row starts at the top, as on every Settings page (2026-11-30). */
+        tab === 'quoteTemplates' ? <QuoteTemplatesTab data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
+        tab === 'playbooks' ? <PlaybooksTab data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
+        tab === 'services' ? <ServicesPage flushTop={only.length <= 1}/> :
         <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-          <RecordViewsModule key={tab} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey={isT ? 'views:templates-templates-v2' : 'views:templates-sequences-v2' /* v2: Subject back (templates), Enrolled in place of Emails and Templates */}
+          <RecordViewsModule key={tab} flushTop={only.length <= 1} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey={isT ? 'views:templates-templates-v2' : 'views:templates-sequences-v2' /* v2: Subject back (templates), Enrolled in place of Emails and Templates */}
             defaultViews={[{id:`tv-${tab}`, name: isT ? 'All Templates' : 'All Sequences', sort:{key:'name', dir:'asc'}}]}
+            scopeTabs={{items:templateScopeTabs(scopeKind, isT ? 'Templates' : 'Sequences'), active:scope, onSelect:(id)=>setScopes(m => ({...m, [tab]:id}))}}
             actions={() => can('create') && <NewButton label={isT ? 'New Email Template' : 'New Email Sequence'} onClick={()=>{ setOpenId(null); setForm({kind:tab}); }}/>}
             overlay={form ? (form.kind === 'templates'
                 ? <TemplateFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} onCancel={()=>setForm(null)} onSave={save}/>
                 : <SequenceFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} templates={templates} onCancel={()=>setForm(null)} onSave={save}/>)
               : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)}
-              menuItems={[...(can('edit', open) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:open})}, ...(isT ? [{label:'Assign Template', onClick:()=>setAssigning(open.id)}] : [])] : []),
+              menuItems={[...(can('edit', open) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:open})}] : []),
                 ...(!isT && can('create') ? [{label:'Clone Sequence', onClick:()=>clone(open)}] : []),
                 ...(can('delete', open) ? [{label:`Delete ${Noun}`, danger:true, onClick:()=>setDeleting({kind:tab, item:open})}] : [])]}
-              fields={[...(isT ? [['Subject', open.subject], ['Email Format', emailFormatLabel(templateContentOf(open).format)], ['Assigned To', assignmentLabel(open.assignedTo, data)]] : [['Emails', String(open.emails.length)]]),
+              fields={[...(isT ? [['Subject', open.subject], ['Email Format', emailFormatLabel(templateContentOf(open).format)], ['Published For', publishedForLabel(open, data)]] : [['Emails', String(open.emails.length)], ['Published For', publishedForLabel(open, data)]]),
                 ['Used By', usage(tab, open.id).length ? usage(tab, open.id).join(', ') : 'Not used'], ['Created By', creatorOf(open)]]}>
                 {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailHtmlFrame html={emailHtmlOf(templateContentOf(open))}/>
                     {templateContentOf(open).format === 'simple' && <EmailAttachmentList list={templateContentOf(open).attachments}/>}</div>
@@ -788,10 +899,10 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
         </div>}
       </SettingsPage>
       {listBulk.bulkModal}
-      {assigned && <AssignPeopleModal key={assigned.id} title="Assign Template" value={assigned.assignedTo} data={data} onCancel={()=>setAssigning(null)}
-        onSave={(a)=>{ setTemplates(ts => ts.map(t => t.id === assigned.id ? {...t, assignedTo:a} : t)); setAssigning(null); say('Template assigned'); }}/>}
+      {publishTModal && ReactDOM.createPortal(publishTModal, document.body)}{publishSModal && ReactDOM.createPortal(publishSModal, document.body)}{canUseTModal}{canUseSModal}
+      {/* Exit and changes only for whoever enrolled the record, its owner, or Edit on the sequence (sequenceExitCan — 2026-12-01, the audit: the eye bypassed it). */}
       {viewed && <EnrollmentPanel key={`${viewing.seqId}:${viewing.object}:${viewing.recordId}`} entry={viewed} seq={viewedSeq} onClose={()=>setViewing(null)}
-        onExit={()=>setExiting({...viewed, seq:viewedSeq})} onSave={saveEnrollment}/>}
+        onExit={sequenceExitCan(hub, viewed, viewedSeq) ? ()=>setExiting({...viewed, seq:viewedSeq}) : null} onSave={(changes)=>sequenceExitCan(hub, viewed, viewedSeq) && saveEnrollment(changes)}/>}
       {exiting && <StModal title="Exit Sequence" primary="Exit Sequence" danger onCancel={()=>setExiting(null)} onSubmit={exit}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{exiting.record.name || 'This record'} leaves {exiting.seq.name}. {bulkPlural(exiting.left, 'scheduled email')} won't be sent.</div>
       </StModal>}

@@ -652,7 +652,7 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
                 background: type === id ? T.black : 'transparent', color: type === id ? '#fff' : T.gray600}}>{l}</button>); })}
         </div>)}</Field>
       {!inQuote && <>
-        {F('Currency', paid || lockedAny ? fixed(cur) : pick(cur, currencyOptions(), (c)=>c && set({currency:c}), 'Currency'), null, !(paid || lockedAny))}
+        {F('Currency', paid || lockedAny ? fixed(cur) : pick(cur, quoteCurrencyOptions(cur), (c)=>c && set({currency:c}), 'Currency'), null, !(paid || lockedAny))}
         {F('Amount', paidOneTime ? fixed(fmtMoney(paid.amount, cur), 'paid')
           : num(plan.amount, (v)=>set({amount:v}), 'Amount', cur, null, true), null, !paidOneTime)}
       </>}
@@ -772,7 +772,7 @@ function PaymentStructurePanel({initial, onCancel, onSave, heading, zIndex, sign
   const opened = React.useRef(JSON.stringify(plan)).current;
   const save = (freeze) => ok && (!isNew && JSON.stringify(plan) === opened ? onCancel() : onSave(def(), {freeze, quoteId:quoteId || undefined}));
   return (
-    <CreatePanelFrame title={heading || (isNew ? 'Add Payment Plan' : 'Edit Payment Plan')} onClose={onCancel} placement="fixed" width={920} zIndex={zIndex}
+    <CreatePanelFrame title={heading || (isNew ? 'Add Payment Plan' : 'Edit Payment Plan')} onClose={onCancel} placement="fixed" width={PANEL_LARGE} zIndex={zIndex}
       headerActions={onFreeze && <button type="button" onClick={onFreeze} style={{...btnSecondarySm, display:'inline-flex', alignItems:'center', gap:6}}>
         <Icon name={frozen ? 'unfreeze' : 'freeze'} size={13} color={T.gray600}/>{frozen ? 'Unfreeze Plan' : 'Freeze Plan'}</button>}
       actions={<>
@@ -1120,7 +1120,11 @@ function RecordAccounting({object, record}){
   // Payment Plans permissions (Records → <Object> → Accounting), by the record's owner.
   const can = (action) => paymentTermsCan(action, object, record);
   const canEdit = can('edit');
-  const all = recordPlansOf(hub.accounting, object, record, hub.records);
+  /* A plan shown here from a record above or below this one is judged on its OWN record (2026-12-01,
+     decision 5): listed with View Payment Plans there, editable with Edit there. */
+  const planRecordOf = (s) => s.object === object && sameId(s.recordId, record.id) ? record : (((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId)) || null);
+  const planCan = (s, action) => { const r = planRecordOf(s); return r ? paymentTermsCan(action, s.object, r) : can(action); };
+  const all = recordPlansOf(hub.accounting, object, record, hub.records).filter(s => planCan(s, 'view'));
   // A plan shared with this record: the record it was added to (its tag).
   const ownerOf = (s) => s.object === object && sameId(s.recordId, record.id) ? null
     : {object:s.object, record:((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId)) || null};
@@ -1184,7 +1188,7 @@ function RecordAccounting({object, record}){
      a draft or sent quote (not expired, not signed — signing makes its own) with a payment plan and a
      total, not linked to a plan already. */
   const scope = new Set(planScopeOf(object, record, hub.records));
-  const pullableQuotes = (hub.quotes || []).filter(q => scope.has(`${q.object}|${q.recordId}`) && (q.status === 'draft' || q.status === 'sent') && !quoteExpired(q)
+  const pullableQuotes = (hub.quotes || []).filter(q => scope.has(`${q.object}|${q.recordId}`) && (q.status === 'draft' || q.status === 'sent') && !quotePastValid(q)
     && q.payment && quoteTotal(q) > 0 && !(q.linkedPlanId && (hub.accounting || []).some(s => s.id === q.linkedPlanId)));
   // Add Payment Plan: a new plan on the record — numbered, frozen at once with Save and Freeze.
   /* Pulled from a quote (`quoteId`, 2026-11-24): linked to it — "From <quote>", waiting for that
@@ -1252,14 +1256,16 @@ function RecordAccounting({object, record}){
   const editingPlan = editingSchedule ? {...planOf(editingSchedule), currency:editingSchedule.currency || (scheduleTotals(editingSchedule).total > 0 ? LEGACY_CURRENCY : defaultCurrency()),
     ...(editingPaid ? {paid:{id:editingPaid.id, amount:installmentState(editingSchedule, editingPaid).received, invoiceDate:editingPaid.invoiceDate || editingPaid.invoicedAt || '', dueDate:editingPaid.dueDate || ''}} : {})} : null;
   const card = (s) => (
-    <PaymentScheduleCard key={s.id} schedule={s} canEdit={canEdit} invoices={invoices} owner={ownerOf(s)} onOpenRecord={(o, r)=>hub.openRecord(o, r.id)}
+    <PaymentScheduleCard key={s.id} schedule={s} canEdit={planCan(s, 'edit')} invoices={invoices} owner={ownerOf(s)} onOpenRecord={(o, r)=>hub.openRecord(o, r.id)}
       quote={s.source === 'quote' ? (hub.quotes || []).find(q => q.id === s.quoteId) || null : null}
       doc={s.source === 'document' ? (hub.documents || []).find(d => d.id === s.documentId) || null : null}
       onPay={(inst)=>setPaying({scheduleId:s.id, instId:inst.id})} onView={(inst)=>setViewing({scheduleId:s.id, instId:inst.id})}
       onEdit={()=>setEditing({id:s.id})} onOpenQuote={(q)=>setQuoteOpen(q.id)} onOpenDocument={(d)=>setDocOpen(d.id)}
-      onCancelSubscription={()=>setCancelling(s.id)} onOpenInvoice={(v)=>setInvoiceOpen(v.id)}/>
+      onCancelSubscription={()=>setCancelling(s.id)}
+      // An invoice opens with Tools → Invoices → View on the plan's record (2026-12-01, the audit).
+      onOpenInvoice={(v)=>{ const r = planRecordOf(s); if(r && !toolCan(s.object, r, 'invoices', 'view')) return hub.toast("You can't view this invoice"); setInvoiceOpen(v.id); }}/>
   );
-  if(!can('view')) return <div style={{flex:1, padding:'48px 24px', textAlign:'center', fontSize:13, color:T.gray400}}>You don't have access to this record's payment plans.</div>;
+  if(!can('view') && !all.length) return <div style={{flex:1, padding:'48px 24px', textAlign:'center', fontSize:13, color:T.gray400}}>You don't have access to this record's payment plans.</div>;
   return (
     <div style={{flex:1, minHeight:0, minWidth:0, display:'flex', flexDirection:'column', position:'relative'}}>
       {/* Active / Paid / Frozen as status pills (as Tools → Tasks' views), Add Payment Plan on the right. */}
@@ -1279,7 +1285,7 @@ function RecordAccounting({object, record}){
       {editing && editing.isNew && <PaymentStructurePanel key="new" isNew initial={newPaymentPlan({vatRate:QUOTE_VAT_RATE})} signedOn={signedOnOf(null)} quotes={pullableQuotes} onCancel={()=>setEditing(null)} onSave={createPlan}/>}
       {editing && editingPlan && <PaymentStructurePanel key={editing.id} initial={editingPlan} signedOn={signedOnOf(editingSchedule)} scheduleId={editingSchedule.id}
         locked={editingPaid ? null : lockedOf(editingSchedule)} signedLabel={editingSchedule.source === 'document' ? 'Document Signed' : undefined}
-        frozen={!!editingSchedule.frozen} onFreeze={canEdit ? ()=>freezePlan(editingSchedule.id, !editingSchedule.frozen) : null}
+        frozen={!!editingSchedule.frozen} onFreeze={planCan(editingSchedule, 'edit') ? ()=>freezePlan(editingSchedule.id, !editingSchedule.frozen) : null}
         heading={`Edit Payment Plan · ${editingSchedule.number || ''}`} onCancel={()=>setEditing(null)} onSave={editPlan}/>}
       {/* The quotation or document a plan was made from, as on Tools; an invoice. */}
       {openedQuote && <PageSidePanel title={openedQuote.number} onClose={()=>setQuoteOpen(null)}>

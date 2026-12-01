@@ -1,5 +1,9 @@
 /* HOF Pulse ERP — app shell only (Header + Main Screen). No module content yet —
-   module requirements will be provided separately. */
+   module requirements will be provided separately.
+   The address (2026-11-30, router.jsx): the screen, the CRM branch and page and the People page
+   come from the URL's "#/…" route as the app opens (with none, this browser's last one), are
+   reported to it as they change, and are brought back by Back / Forward — another CRM branch
+   reloads into it; an unknown page gives way to the default. */
 
 /* The ERP's modules — the Organization's (workspaces.jsx). CRM and People have instances; CRM
    opens for anyone with a CRM instance, Setting (the ERP Settings) for the Organization's Super
@@ -30,6 +34,8 @@ const CURRENT_USER = {
   orgRole:'CEO', role:'Super Admin', clockIn:'9:00 AM', shift:'9:00 AM–5:00 PM',
 };
 const SESSION = ORG_REGISTRY.session;
+// An invited ERP Admin signing in for the first time accepts the invite (workspaces.jsx).
+if(SESSION) acceptErpAdminInvite();
 // Sample data only in the CRM instance that has it (Migration); every other instance starts empty.
 const SEED = !!ACTIVE_CRM.sample;
 const seedList = (f) => SEED ? f() : [];
@@ -470,7 +476,9 @@ function ProfileMenu({onStub, inCrm}){
           </div>
         </div>
         <div style={{height:1, background:T.border, margin:'0 2px 4px'}}/>
-        {['Training', 'Privacy Policy', 'Settings'].map(l => <MenuItem key={l} label={l} onClick={()=>go(l)}/>)}
+        {['Training', 'Privacy Policy'].map(l => <MenuItem key={l} label={l} onClick={()=>go(l)}/>)}
+        {/* Settings (2026-11-30; it was My Settings): in the CRM, its Settings — on Tools → Email, else the first page the person may open (settings.jsx openSettingsPage). */}
+        {inCrm ? <MenuItem label="Settings" onClick={()=>{ setOpen(false); setMoreOpen(false); openSettingsPage(); }}/> : <MenuItem label="Settings" onClick={()=>go('Settings')}/>}
         <div style={{height:1, background:T.border, margin:'4px 2px'}}/>
         <MenuItem label="Sign Out" onClick={()=>{ setOpen(false); signOut(); }}/>
       </MenuShell>
@@ -481,11 +489,14 @@ function ProfileMenu({onStub, inCrm}){
 /* Persona Switcher — for testing only (2026-11-17): signs in as one of the sample CRM's personas
    (usersTeams.jsx PERSONAS — Manager, Team Lead, Employee), so the CRM reads as that person does:
    their records, their seat and Permission Preset. A chip beside Spring, the same height; the
-   switch reloads into the CRM, as a sign-in does. */
+   switch reloads into the CRM, as a sign-in does. Last, the ERP Admin (2026-11-26, workspaces.jsx
+   ERP_ADMIN), who sees it in every branch to switch back. */
 function PersonaSwitcher(){
   const [open, setOpen] = React.useState(false);
   const users = USER_DIRECTORY.filter(u => !u.deleted);
-  const options = PERSONAS.map(p => ({...p, user:users.find(u => u.id === p.id)})).filter(p => p.user);
+  // The ERP Admin (workspaces.jsx) last: no user of the branch, everything allowed.
+  const options = [...PERSONAS.map(p => ({...p, user:users.find(u => u.id === p.id)})).filter(p => p.user),
+    {id:ERP_ADMIN.id, role:'ERP Admin', name:'', user:ERP_ADMIN}];
   const mine = options.find(p => sameEmail(p.user.email, CURRENT_USER.email));
   if(!options.length) return null;
   return (
@@ -501,10 +512,24 @@ function PersonaSwitcher(){
           <div key={p.id} onClick={()=>{ setOpen(false); if(!on) reloadInto({session:{email:p.user.email, signedInAt:Date.now()}, openCrm:true}); }}
             style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: on ? T.headerBg : 'transparent'}}
             onMouseEnter={e=>{ e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>{ e.currentTarget.style.background = on ? T.headerBg : 'transparent'; }}>
-            <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.role} · {p.name}</span>
+            <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name ? `${p.role} · ${p.name}` : p.role}</span>
             {on && <Icon name="check" size={12} color={T.blue}/>}
           </div>); })}
       </MenuShell>
+    </div>
+  );
+}
+
+/* Act As (2026-12-01; store.jsx ACTING_AS): while someone acts as this user, a chip in the header
+   says whose CRM this is, and Exit signs the actor back in (on Users & Teams). */
+function ActingAsChip(){
+  if(!ACTING_AS) return null;
+  return (
+    <div title={`${ACTING_AS.name} is acting as ${CURRENT_USER.name}`} style={{display:'flex', alignItems:'center', gap:8, height:24, padding:'0 4px 0 8px', boxSizing:'border-box',
+                 border:`1px solid ${T.orange || '#EA580C'}`, borderRadius:8, background:'#fff', whiteSpace:'nowrap'}}>
+      <Icon name="userSwitch" size={13} color={T.orange || '#EA580C'}/>
+      <span style={{fontSize:12, color:T.attioText}}>Acting as {CURRENT_USER.name}</span>
+      <button type="button" onClick={stopActingAs} style={{height:18, padding:'0 8px', border:'none', borderRadius:5, background:T.black, color:'#fff', fontSize:11.5, fontWeight:500, cursor:'pointer', fontFamily:'inherit'}}>Exit</button>
     </div>
   );
 }
@@ -516,7 +541,8 @@ function HeaderRightIcons({context, session, setSession}){
     <>
       <div style={{flex:1}}/>
       <div style={{display:'flex', alignItems:'center', gap:16, flexShrink:0}}>
-        {context === 'crm' && (
+        <ActingAsChip/>
+        {context === 'crm' && springCan() && (
           /* Spring, the AI assistant: its logo (designer-supplied, assets/brand/spring-logo.svg)
              and name in a bordered chip, the height of the Time Clock control beside it. */
           <div style={{display:'flex', alignItems:'center', gap:6, height:24, padding:'0 8px', boxSizing:'border-box',
@@ -526,7 +552,7 @@ function HeaderRightIcons({context, session, setSession}){
           </div>
         )}
         {/* For testing: the app as the Manager, a Team Lead or an Employee (the sample CRM's personas). */}
-        {context === 'crm' && ACTIVE_CRM.sample && <PersonaSwitcher/>}
+        {context === 'crm' && (ACTIVE_CRM.sample || isErpAdmin()) && <PersonaSwitcher/>}
         <TimeClockControl session={session} setSession={setSession}/>
         {/* The signed-in user's workflow violations and notifications (workflowEngine.jsx). */}
         <WorkflowBell/>
@@ -538,7 +564,9 @@ function HeaderRightIcons({context, session, setSession}){
 }
 
 /* ERP header — the Organization's lockup (workspaces.jsx), then the global Find or Ask search. */
-function Header({session, setSession}){
+/* `console`: an ERP Admin's companies (erpAdmin.jsx) — the Pulse lockup in the company's place, no
+   search. `onCompanies`: an ERP Admin inside a company's ERP — a back arrow to their companies. */
+function Header({session, setSession, console:isConsole, onCompanies}){
   return (
     <div style={{
       // Its own stacking layer above the page (the contact side panel is z70) and below modals (z90+),
@@ -548,8 +576,10 @@ function Header({session, setSession}){
       display:'flex', alignItems:'center', gap:24,
       padding:'0 16px', flexShrink:0,
     }}>
-      <OrgLockup/>
-      <HeaderSearch/>
+      {onCompanies && <button onClick={onCompanies} title="Companies" aria-label="Companies" style={{display:'flex', alignItems:'center', border:'none', background:'transparent', padding:0, cursor:'pointer', marginRight:-12}}>
+        <Icon name="arrowLeft" size={16} color={T.gray600}/></button>}
+      {isConsole ? <img src="assets/brand/pulse-logo.svg" alt="Pulse" height={20} style={{display:'block', height:20}}/> : <OrgLockup/>}
+      {!isConsole && <HeaderSearch/>}
       <HeaderRightIcons context="erp" session={session} setSession={setSession}/>
     </div>
   );
@@ -680,12 +710,29 @@ const withSampleValues = (list, samples, keys) => {
 
 function App(){
   // Starts in the CRM after a switch of CRM instance from inside it (workspaces.jsx CrmSwitcher), else on the ERP home.
-  const [screen, setScreen] = React.useState(() => { if(!ORG_REGISTRY.openCrm) return 'main'; saveOrgRegistry({openCrm:false}); return 'crm'; }); // 'main' | 'crm' | 'people' | 'erpSettings'
-  const [crmActive, setCrmActive] = React.useState(null);
+  // An ERP Admin starts on their companies (erpAdmin.jsx).
+  /* The address (router.jsx, 2026-11-30) says where: the screen, the CRM page, the People page — a
+     reload stays there. Without one, as before. */
+  const route0 = React.useMemo(routeNow, []);
+  const [screen, setScreen] = React.useState(() => {
+    const opened = ORG_REGISTRY.openCrm;
+    if(opened) saveOrgRegistry({openCrm:false});
+    if(route0) return screenOfRoute(route0);
+    if(!opened) return isErpAdmin() ? 'companies' : 'main';
+    return 'crm'; }); // 'companies' | 'erpAdmins' | 'main' | 'crm' | 'people' | 'erpSettings'
+  const [crmActive, setCrmActive] = React.useState(() => route0 && route0.area === 'crm' && route0.page ? (route0.page === 'settings' ? settingsFirstPage() : route0.page) : null);
   // The People module's open page (nav.jsx PEOPLE_NAV) — every page is the empty canvas for now.
-  const [peopleActive, setPeopleActive] = React.useState(PEOPLE_DEFAULT_PAGE);
+  const [peopleActive, setPeopleActive] = React.useState(() => route0 && route0.area === 'people' && PEOPLE_NAV_LABELS[route0.page] ? route0.page : PEOPLE_DEFAULT_PAGE);
   // CRM navigation setup (Edit Nav) — kept here so it survives leaving and re-entering CRM, and saved.
-  const [crmNav, setCrmNav] = usePersistedState('crmNav', CRM_NAV_DEFAULT);
+  const [crmNav, setCrmNav] = usePersistedState('crmNav', CRM_NAV_DEFAULT);   // the branch's navigation (Settings → Navigation)
+  /* Everyone's own navigation (2026-11-26): it starts from the branch's; Edit Nav changes only one's
+     own (Manage Own Navigation). Kept by sign-in email. */
+  const [userNavs, setUserNavs] = usePersistedState('userNavs', {});
+  const navKey = String(CURRENT_USER.email || '').toLowerCase();
+  const myNav = userNavs[navKey] || crmNav;
+  const setMyNav = (nav) => setUserNavs(m => ({...(m || {}), [navKey]:typeof nav === 'function' ? nav(m[navKey] || crmNav) : nav}));
+  // Settings History (settingsHistory.jsx): every Settings & Administration change.
+  const [settingsHistory, setSettingsHistory] = usePersistedState('settingsHistory', []);
   /* Settings opens its menu beside the main nav. The menu's back arrow collapses it (Settings stays
      selected); Settings in the main nav opens it again. Opening a workflow collapses it, so the
      workflow has the full width, and closing the workflow brings it back. */
@@ -698,7 +745,7 @@ function App(){
   const inReports = isReportsPage(crmActive);
   const selectCrm = (id) => {
     // Settings opens straight on its first page (Email), not a "Select an item" screen.
-    if(id === 'settings'){ setSettingsNavOpen(true); if(inSettings) return; setCrmActive(SETTINGS_DEFAULT_PAGE); return; }
+    if(id === 'settings'){ setSettingsNavOpen(true); if(inSettings) return; setCrmActive(settingsFirstPage()); return; }
     setCrmActive(id);
   };
   /* Everything is saved together in this browser (store.jsx): Settings, records, their activity
@@ -731,7 +778,9 @@ function App(){
     // The employees (People): every People instance's, each with its instance; none saved yet — this CRM's (the sample ones), into the first instance.
     const people = hasEmployeeStores() ? allEmployees() : base.people;
     // The sample CRM's test personas (usersTeams.jsx withMockPersonas), once.
-    const staff = {users:base.users, seats:base.seats, presets:base.presets, people};
+    const staff0 = {users:base.users, seats:base.seats, presets:base.presets, people};
+    // The Migration branch's eight presets (2026-12-01; usersTeams.jsx withMigrationPresets), once, in the sample CRM — before the personas take theirs.
+    const staff = SEED && loaded.migrationPresets !== 1 ? withMigrationPresets(staff0) : staff0;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -743,7 +792,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, mockEnrollGroup:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, mockEnrollGroup:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -762,6 +811,8 @@ function App(){
   const sessionUser = SESSION && settingsData.users.find(u => String(u.email || '').toLowerCase() === String(SESSION.email).toLowerCase());
   // Their role is their Permission Preset here — none set is no role (not an administrator).
   if(sessionUser) Object.assign(CURRENT_USER, {name:sessionUser.name, email:sessionUser.email, role:sessionUser.preset || ''});
+  // An ERP Admin (workspaces.jsx): no user here — every check allows them.
+  else if(isErpAdmin()) Object.assign(CURRENT_USER, {name:erpAdminSelf().name, email:erpAdminSelf().email, role:'ERP Admin', orgRole:'ERP Admin'});
   const prevSettings = savedSlice('settings') || WF_SAVED || {};
   /* The business data (businessData.jsx, ≈1,000 contacts with their deals, customers, CCLs,
      payment terms and history) — added once to the sample workspace's records, by id: never over a
@@ -821,8 +872,14 @@ function App(){
      reason. Saved; the owner is a user ID (the sample data names the owner). */
   const [contacts, setContacts] = usePersistedState('contacts', () =>
     seedList(() => SAMPLE_CONTACTS).map(c => ({...c, owner:userIdOf(c.owner, settingsData.users)})), (cs) => withBiz(cs, 'contacts'));
+  /* The Type of Lead stages this branch has. The rules below are written for the standard stages
+     (Not Assigned, Assigned, Contacted, Not Responded …): each applies only where its stage exists —
+     a branch with stages of its own (2026-11-30) isn't
+     pushed into stages it doesn't have; there a new lead starts in its first stage. */
+  const leadStages = React.useMemo(() => ((objectPipelines(settingsData, 'contacts').find(p => p.id === 'typesOfContact') || {}).stages || []).map(st => st.value), [settingsData.pipelines]);
+  const standardLeadStages = leadStages.includes('Not Assigned') && leadStages.includes('Assigned');
   // Leads saved in a Type of Lead stage that's gone, or out of step with their owner, take a current one (board.jsx withoutRemovedStage).
-  React.useEffect(() => { if(contacts.some(c => withoutRemovedStage(c) !== c)) setContacts(cs => cs.map(withoutRemovedStage)); }, []);
+  React.useEffect(() => { if(standardLeadStages && contacts.some(c => withoutRemovedStage(c) !== c)) setContacts(cs => cs.map(withoutRemovedStage)); }, []);
   /* Type of Lead follows the owner (Mohsin, 2026-11-19): a Not Assigned lead given an owner moves to
      Assigned; a lead whose owner is removed moves back to Not Assigned; a new lead takes the stage
      its owner gives it when none was chosen. Whoever or whatever changed the owner (a person, a
@@ -833,12 +890,22 @@ function App(){
     leadOwnersSeen.current = new Map(contacts.map(c => [String(c.id), c.owner || '']));
     if(!prev) return;
     const next = (c) => { const was = prev.get(String(c.id)), now = c.owner || '';
+      // Stages of its own: only a new lead with no stage yet is placed — in the first one.
+      if(!standardLeadStages) return was === undefined && !c.contactType && leadStages.length ? leadStages[0] : null;
       if(was === undefined) return !now ? (c.contactType !== 'Not Assigned' ? 'Not Assigned' : null) : (!c.contactType || c.contactType === 'Not Assigned') ? 'Assigned' : null;
       if(was === now) return null;
       return !now ? (c.contactType !== 'Not Assigned' ? 'Not Assigned' : null) : (!was && (!c.contactType || c.contactType === 'Not Assigned')) ? 'Assigned' : null; };
     const moves = new Map(contacts.map(c => [String(c.id), next(c)]).filter(([, v]) => v));
     if(moves.size) setContacts(cs => cs.map(c => moves.has(String(c.id)) ? {...c, contactType:moves.get(String(c.id))} : c));
   }, [contacts]);
+  /* Leads' manual pipelines (2026-11-27): once Leads have one, every lead not in one of them — saved
+     before, or made where nothing placed it — is placed in the first one's first stage, written once
+     (dataModel.jsx recordEntryStage). Type of Lead stays as it was, beside it. */
+  React.useEffect(() => {
+    const entry = recordEntryStage(settingsData, 'contacts');
+    if(!entry.pipeline || !contacts.some(c => !inRecordPipeline(settingsData, 'contacts', c))) return;
+    setContacts(cs => cs.map(c => inRecordPipeline(settingsData, 'contacts', c) ? c : {...c, ...entry}));
+  }, [settingsData.pipelines, contacts]);
   // Sample contacts saved before Industry was defined get its mocked value.
   React.useEffect(() => { if(contacts.some(c => c.industry === undefined)) setContacts(cs => withSampleValues(cs, SAMPLE_CONTACTS, ['industry'])); }, []);
   const [contactActivities, setContactActivities] = usePersistedState('contactActivities', () => SEED ? withUpcomingMeetings(withSampleAttachments(generateActivities(SAMPLE_CONTACTS)), 9) : {},
@@ -853,7 +920,7 @@ function App(){
     if(!prev || prev === contactActivities) return;
     const moves = new Map();
     contacts.forEach(c => { const acts = contactActivities[c.id]; if(!acts || acts === prev[c.id]) return;
-      const to = leadStageByReach(c, acts); if(to && to !== c.contactType) moves.set(String(c.id), to); });
+      const to = leadStageByReach(c, acts); if(to && to !== c.contactType && leadStages.includes(to)) moves.set(String(c.id), to); });
     if(moves.size) setContacts(cs => cs.map(c => moves.has(String(c.id)) ? {...c, contactType:moves.get(String(c.id))} : c));
   }, [contactActivities]);
   // Sample calls, emails and notes for Run Customer Profile to read (a few sample contacts; added once).
@@ -918,6 +985,31 @@ function App(){
   React.useEffect(() => { setContactActivities(withSampleTaskDescriptions); setDealActivities(withSampleTaskDescriptions); setCustomerActivities(withSampleTaskDescriptions); }, []);
   React.useEffect(() => { persistSlice('customers', customers); }, [customers]);
   React.useEffect(() => { persistSlice('customerActivities', customerActivities); }, [customerActivities]);
+  /* Act As (2026-12-01; store.jsx ACTING_AS): an activity or a reply recorded while someone acts as
+     this user shows as theirs with the actor's preset — "Ali Noor (Compliance)" —, `actedBy` keeping
+     who did it and `actingAs` whose it is (a Gmail send goes from their mailbox — gmail.jsx). What was
+     there when the session opened is left alone. */
+  const actBase = React.useRef(null);
+  React.useEffect(() => {
+    if(!ACTING_AS) return;
+    const maps = {contacts:contactActivities, deals:dealActivities, customers:customerActivities};
+    const setters = {contacts:setContactActivities, deals:setDealActivities, customers:setCustomerActivities};
+    const all = (f) => Object.values(maps).forEach(m => Object.values(m || {}).forEach(list => (list || []).forEach(f)));
+    if(!actBase.current){ const base = new Set(); all(a => { base.add(a.id); (a.replies || []).forEach(r => base.add(r.id)); }); actBase.current = base; return; }
+    const base = actBase.current, me = CURRENT_USER.name, uid = (accessUser() || {}).id || null;
+    const stamp = (x) => ({...x, by:actorName(), actedBy:{id:ACTING_AS.id, name:ACTING_AS.name}, actingAs:uid});
+    Object.keys(maps).forEach(o => { let changed = null;
+      Object.entries(maps[o] || {}).forEach(([rid, list]) => { let touched = false;
+        const next = (list || []).map(a => { let b = a;
+          if(!base.has(a.id)){ base.add(a.id); if(!a.actedBy && (a.by === me || (a.source === 'you' && !a.by))){ b = stamp(a); touched = true; } }
+          if(Array.isArray(a.replies) && a.replies.some(r => !base.has(r.id))){ let mine = false;
+            const rs = a.replies.map(r => { if(base.has(r.id)) return r; base.add(r.id); if(!r.actedBy && r.by === me){ mine = true; return stamp(r); } return r; });
+            if(mine){ b = {...b, replies:rs}; touched = true; } }
+          return b; });
+        if(touched) (changed = changed || {})[rid] = next; });
+      if(changed) setters[o](m => ({...m, ...Object.fromEntries(Object.entries(changed).map(([rid, next]) => [rid, (m[rid] || []).map(a => next.find(x => x.id === a.id) || a)]))}));
+    });
+  }, [contactActivities, dealActivities, customerActivities]);
   const [profileFacts, setProfileFacts] = usePersistedState('profileFacts', {});   // {contactId: {fieldKey: fact}}
   const [profiles, setProfiles] = usePersistedState('profiles', {});               // {contactId: {templateId: profile}} — one per person, shown on their deals too
   /* IDs are never reused: the counters start past every ID already in use — records, and the
@@ -958,7 +1050,7 @@ function App(){
   // One answer edited in place (its source: Manual).
   const saveProfileField = (contactId, formId, fieldId, value) => {
     const form = (settingsData.profileForms || []).find(f => f.id === formId) || {}, field = (form.fields || []).find(f => f.id === fieldId) || {};
-    logProfile(contactId, formId, ((profileFormData[contactId] || {})[formId]) ? 'updated' : 'created', {field:field.label || 'Property', value:value === '' || value == null ? '' : String(value)});
+    logProfile(contactId, formId, ((profileFormData[contactId] || {})[formId]) ? 'updated' : 'created', {field:field.label || 'Property', fieldId, value:value === '' || value == null ? '' : String(value)});
     saveProfileFieldRaw(contactId, formId, fieldId, value);
   };
   const saveProfileFieldRaw = (contactId, formId, fieldId, value) => setProfileFormData(m => {
@@ -1149,13 +1241,41 @@ function App(){
     const ds = dealsOf.get(String(c.id)) || [], cs = customersOf.get(String(c.id)) || [];
     const od = ownerDates(c, contactActivities[c.id] || []);
     return {...c, dealCount:ds.length, customerCount:cs.length, deals:ds.map(d => d.name).join(', '), customers:cs.map(x => x.name).join(', '),
-      ownerAssigned:od.assigned, ownerAssignedBy:od.assignedBy, ...formRecordValues(formSubs, 'contacts', c.id), mergeStatus:mergeStatusIn(mergeIdx.contacts, c.id), referrer:referrerName(c, {contacts, customers})};
+      nextActivity:nextActivityDate(contactActivities[c.id]), ownerAssigned:od.assigned, ownerAssignedBy:od.assignedBy, ...formRecordValues(formSubs, 'contacts', c.id), mergeStatus:mergeStatusIn(mergeIdx.contacts, c.id), referrer:referrerName(c, {contacts, customers})};
   }); }, [contacts, deals, customers, contactActivities, formSubs, mergeIdx]);
-  // Owner Assigned By, on Deals and Customers as on Contacts (from the owner history).
-  const dealsView = React.useMemo(() => deals.map(d => ({...d, ownerAssignedBy:ownerDates(d, dealActivities[d.id] || []).assignedBy, ...(formSubs.size ? formRecordValues(formSubs, 'deals', d.id) : {}), mergeStatus:mergeStatusIn(mergeIdx.deals, d.id), referrer:referrerName(d, {deals})})), [deals, dealActivities, formSubs, mergeIdx]);
-  const customersView = React.useMemo(() => customers.map(c => ({...c, ownerAssignedBy:ownerDates(c, customerActivities[c.id] || []).assignedBy, ...(formSubs.size ? formRecordValues(formSubs, 'customers', c.id) : {}), mergeStatus:mergeStatusIn(mergeIdx.customers, c.id)})), [customers, customerActivities, formSubs, mergeIdx]);
+  /* Owner Assignment Date and Owner Assigned By, on Deals and Customers as on Contacts (from the owner
+     history); Last Contacted (its latest real touch — activities.jsx latestTouch) and Next Activity
+     Date from its own activity (2026-11-27 — the same general properties on every record type). */
+  const generalValues = (r, acts) => { const od = ownerDates(r, acts || []), touch = latestTouch(acts);
+    return {ownerAssigned:od.assigned, ownerAssignedBy:od.assignedBy, lastContacted:touch ? fmtInfoDate(new Date(touch.at)) : '', nextActivity:nextActivityDate(acts)}; };
+  const dealsView = React.useMemo(() => deals.map(d => ({...d, ...generalValues(d, dealActivities[d.id]), ...(formSubs.size ? formRecordValues(formSubs, 'deals', d.id) : {}), mergeStatus:mergeStatusIn(mergeIdx.deals, d.id), referrer:referrerName(d, {deals})})), [deals, dealActivities, formSubs, mergeIdx]);
+  const customersView = React.useMemo(() => customers.map(c => ({...c, ...generalValues(c, customerActivities[c.id]), ...(formSubs.size ? formRecordValues(formSubs, 'customers', c.id) : {}), mergeStatus:mergeStatusIn(mergeIdx.customers, c.id)})), [customers, customerActivities, formSubs, mergeIdx]);
+  /* What the signed-in person may SEE (2026-12-01, the permissions audit — usersTeams.jsx
+     recordTypeCan): Records → View (its Type, + Unassigned, Permission Life, collaborators) and the
+     record type's switch, applied once, here. The three record pages get these lists — their tables,
+     boards, counts, Export, the record an address opens, the associated records they show — and
+     `hub.visible` gives them to whatever else lists, picks, names or opens records. `hub.records`
+     stays every record: the rules (link limits, duplicates), the hosts that work for all users
+     (notifications, invoices, Gmail, bookings) and the workflow engine read that. */
+  const seenIds = (object, list) => recordViewAll(object) ? null : new Set(list.filter(r => recordCan(object, r, 'view')).map(r => String(r.id)));
+  // A lead or deal can be seen through a customer it's linked to (+ Linked to their customers): the customers count too.
+  const seenContactIds = React.useMemo(() => seenIds('contacts', contacts), [contacts, deals, customers, contactActivities, settingsData.users, settingsData.seats, signedInUser]);
+  const seenDealIds = React.useMemo(() => seenIds('deals', deals), [deals, customers, dealActivities, settingsData.users, settingsData.seats, signedInUser]);
+  const seenCustomerIds = React.useMemo(() => seenIds('customers', customers), [customers, customerActivities, settingsData.users, settingsData.seats, signedInUser]);
+  const seenOnly = (ids, list) => ids ? list.filter(r => ids.has(String(r.id))) : list;
+  const visContacts = React.useMemo(() => seenOnly(seenContactIds, contactsWithDeals), [seenContactIds, contactsWithDeals]);
+  const visDeals = React.useMemo(() => seenOnly(seenDealIds, dealsView), [seenDealIds, dealsView]);
+  const visCustomers = React.useMemo(() => seenOnly(seenCustomerIds, customersView), [seenCustomerIds, customersView]);
+  const visDealsRaw = React.useMemo(() => seenOnly(seenDealIds, deals), [seenDealIds, deals]);
+  const visCustomersRaw = React.useMemo(() => seenOnly(seenCustomerIds, customers), [seenCustomerIds, customers]);
+  // May they see this record? (One just created isn't in the lists yet: yes.)
+  const canSee = (object, id) => { const ids = object === 'contacts' ? seenContactIds : object === 'deals' ? seenDealIds : object === 'customers' ? seenCustomerIds : null;
+    if(!ids || ids.has(String(id))) return true;
+    return !(object === 'contacts' ? contacts : object === 'deals' ? deals : customers).some(r => String(r.id) === String(id)); };
+  setHubCanSee(canSee);
   const [recordLink, setRecordLink] = React.useState(null);   // {object:'contacts'|'deals', id, mode, tab, nonce}
-  const openRecord = (object, id, mode, tab) => { setCrmActive(object); setRecordLink({object, id, mode, tab, nonce:Date.now()}); };
+  // A record opens only for someone who may see it (a link, a notification, Go to — whatever asked).
+  const openRecord = (object, id, mode, tab) => { if(!canSee(object, id)) return; setCrmActive(object); setRecordLink({object, id, mode, tab, nonce:Date.now()}); };
   /* A deal opened from a workflow event (its card, or the Violations panel): its side panel — or,
      on a tab with a form open ({id, adding, prefill}), the full record. `keepEvent`: the event's modal waits —
      hidden, not closed — and comes back when the panel closes. A new event shows straight away. */
@@ -1167,15 +1287,18 @@ function App(){
     // A tab with a form opens the full record (the side panel shows no tabs); the name alone, the side panel.
     setRecordLink({object, id:dealId, mode: tab ? 'full' : 'panel', tab, nonce:Date.now(), onReturn: keepEvent ? () => setEventAway(false) : null});
   };
-  const dealsFor = (contactId) => deals.filter(d => contactIdsOf(d).some(id => sameId(id, contactId))).map(d => dealListRow(settingsData, d));
+  const dealsFor = (contactId) => visDealsRaw.filter(d => contactIdsOf(d).some(id => sameId(id, contactId))).map(d => dealListRow(settingsData, d));
   // Activity views: a contact's deals' activity, and edits to an activity made from the other record.
-  const dealActivitiesFor = (contactId) => deals.filter(d => contactIdsOf(d).some(id => sameId(id, contactId))).map(d => ({deal:d, acts:dealActivities[d.id] || []}));
+  const dealActivitiesFor = (contactId) => visDealsRaw.filter(d => contactIdsOf(d).some(id => sameId(id, contactId))).map(d => ({deal:d, acts:dealActivities[d.id] || []}));
   const patchActivityIn = (setter) => (id, patch) => setter(m => Object.fromEntries(Object.entries(m).map(([k, list]) => [k, (list || []).map(a => a.id === id ? {...a, ...patch} : a)])));
   // The records as they are now, for the links' limits (dataModel.jsx canLink).
   const linkRecords = () => ({contacts, deals, customers});
   /* Create Deal from a contact: the deal is linked to the contact (when the link allows another) and
      starts with no activity. `picked`: the contacts chosen on its form instead. */
-  const createDeal = (contact, vals, picked) => {
+  /* Created from a lead (`contact`), it takes the lead's email and phone where its own are empty
+     (dataModel.jsx withReachFrom, 2026-11-27). */
+  const createDeal = (contact, vals0, picked) => {
+    const vals = contact && contact.id != null ? withReachFrom(vals0, contact) : vals0;
     const amount = vals.amount === '' || vals.amount == null ? '' : Number(vals.amount);
     const id = newRecordId('deals'), linked = contact.id != null && canLink(linkRecords(), 'contacts', contact, 'deals', {id, contactIds:[]});
     const deal = {id, contactIds: picked || (linked ? [contact.id] : []), ...vals, amount, currency:vals.currency || defaultCurrency(), created:dealStamp(new Date())};
@@ -1191,8 +1314,9 @@ function App(){
     engine.setContacts(cs => [...cs, newContactRecord(id, values)]);   // through the engine: New Record Added
     return id;
   };
-  // Create Deal on a customer: the deal has the contacts chosen on its form (or none).
-  const createDealRecord = (vals, contactIds = []) => createDeal({id:null}, vals, contactIds);
+  /* Create Deal on a customer: the deal has the contacts chosen on its form (or none); `from`, the
+     customer — its email and phone, else its person's (2026-11-27). */
+  const createDealRecord = (vals, contactIds = [], from) => createDeal({id:null}, from ? withReachFrom(vals, from, contacts.find(c => sameId(c.id, personIdOf(from)))) : vals, contactIds);
   /* Create Customer — on a contact (Contacts ↔ Customers), on a deal (Deals → Customers), or on
      the Customers page (no link). The form starts from the source record: its name, email and phone
      (a deal's, else its contact's) and its owner — all editable. */
@@ -1224,15 +1348,21 @@ function App(){
       links:{contactIds: contact && canLink(linkRecords(), 'contacts', contact, 'customers', NEW_RECORD) ? [contact.id] : [],
         dealIds: deal && canLink(linkRecords(), 'deals', deal, 'customers', NEW_RECORD) ? [deal.id] : []}});
   };
-  const saveCustomer = (vals, links) => {
+  /* A new customer, its links on it ({contactIds, dealIds}). From a deal: Customer Status Active unless
+     the form set one (as the workflow's Create Customer). → the customer. */
+  const addCustomerRecord = (vals, links = {}) => {
     const id = newRecordId('customers');
-    // From a deal: Customer Status Active unless the form set one (as the workflow's Create Customer).
     const status = vals.status || ((links.dealIds || []).length ? 'Active' : vals.status);
     const c = {id, ...vals, ...(status ? {status} : {}), contactIds:links.contactIds || [], dealIds:links.dealIds || [], created:dealStamp(new Date())};
     setCustomerActivities(m => ({...m, [id]:[]}));
     setCustomers(cs => [...cs, c]);
+    return c;
+  };
+  // Create Customer (App's form — on a lead, a deal, or the Customers page): saved as every Add form is (saveFormRecord).
+  const saveCustomer = (vals, assoc) => {
+    const c = saveFormRecord('customers', vals, assoc);
     setCustomerForm(null);
-    showAppToast(`Customer created · ${c.name}`, {label:'Open customer', onClick:()=>{ setAppToast(null); openRecord('customers', id, 'panel'); }});
+    showAppToast(`Customer created · ${c.name}`, {label:'Open customer', onClick:()=>{ setAppToast(null); openRecord('customers', c.id, 'panel'); }});
   };
   /* A deleted record's associated records stay, unlinked: a contact's deals and customers drop it;
      a deal's customers drop the deal. */
@@ -1381,13 +1511,16 @@ function App(){
     // Customer Profile answers: the others' come back as they were (the first record keeps what it has now).
     const back = (setter, saved) => { const mineIds = goneIds.filter(id => (saved || {})[id] !== undefined); if(mineIds.length) setter(cur => ({...cur, ...Object.fromEntries(mineIds.map(id => [id, saved[id]]))})); };
     back(setProfileFormData, (entry.profiles || {}).formData); back(setProfileFacts, (entry.profiles || {}).facts); back(setProfiles, (entry.profiles || {}).profiles);
-    // Split on purpose: the records aren't matched with each other again.
-    setMergeSeparate(l => [...l, {object, ids, at:at.toISOString(), by:CURRENT_USER.name}]);
+    /* Split on purpose: the records aren't matched with each other again — and read Split (merge.jsx)
+       until they're merged again or kept separate (`split`: the merge it undid, 2026-11-27). */
+    setMergeSeparate(l => [...l, {object, ids, at:at.toISOString(), by:CURRENT_USER.name, split:entryId}]);
     setMergeHistory(l => l.map(h => h.id === entryId ? {...h, split:{at:at.toISOString(), by:CURRENT_USER.name}} : h));
   };
   mergeRecordsRef.split = splitRecords;   // for a reverted Merge Record
   // Keep Separate (merge.jsx): the case closes; its records aren't matched with each other again.
-  const keepSeparate = (object, ids) => setMergeSeparate(l => [...l, {object, ids, at:new Date().toISOString(), by:CURRENT_USER.name}]);
+  // Split records kept separate (their Merge action's review, 2026-11-27): no longer Split.
+  const keepSeparate = (object, ids) => setMergeSeparate(l => [...l.map(x => x.split && x.object === object && x.ids.every(i => ids.some(j => sameId(i, j))) ? (({split:_, ...rest}) => rest)(x) : x),
+    {object, ids, at:new Date().toISOString(), by:CURRENT_USER.name}]);
   /* Services (Tools → Services) and quotations (Quotes) — workspace records of their own. */
   const [services, setServices] = usePersistedState('services', () => SEED ? SAMPLE_SERVICES() : []);
   // Services saved before milestone prices: their price on the first milestone (services.jsx).
@@ -1422,7 +1555,7 @@ function App(){
     }, 15000);
     return () => clearInterval(t);
   }, []);
-  const customersFor = (contactId) => customers.filter(c => contactIdsOf(c).some(id => sameId(id, contactId))).map(c => customerListRow(c, settingsData));
+  const customersFor = (contactId) => visCustomersRaw.filter(c => contactIdsOf(c).some(id => sameId(id, contactId))).map(c => customerListRow(c, settingsData));
   /* An existing customer or deal linked to a new contact or deal ({contactId} | {dealId}) — when the
      link allows another (dataModel.jsx canLink). */
   const linkCustomer = (customerId, {contactId, dealId}) => setCustomers(cs => cs.map(c => {
@@ -1432,10 +1565,100 @@ function App(){
     return dealId != null && canLink(recs, 'customers', c, 'deals', {id:dealId}) ? withLinkId(c, 'dealIds', dealId) : c;
   }));
   const linkDeal = (dealId, contactId) => setDeals(ds => ds.map(d => d.id === dealId && canLink({contacts, deals:ds, customers}, 'deals', d, 'contacts', {id:contactId}) ? withLinkId(d, 'contactIds', contactId) : d));
+  /* ── Add and Edit forms' links (2026-11-27 — Leads, Deals and Customers alike) ── Add: the record
+     with its associated records (contactActions.jsx recordFormAssociation — each other record type,
+     an existing record or a new one created with it); Edit: its links to the other two record types
+     (recordLinkFields), written where each link is kept (dataModel.jsx LINK_STORE). */
+  const holderSetter = (object) => object === 'deals' ? setDeals : object === 'customers' ? setCustomers : null;
+  // Links an x record and a y record, on whichever of them keeps the link.
+  const writeLink = (x, xId, y, yId) => { const st = linkStoreOf(x, y); if(!st || xId == null || yId == null) return;
+    const [hid, oid] = st.holder === x ? [xId, yId] : [yId, xId], set = holderSetter(st.holder);
+    if(set) set(rs => rs.map(r => sameId(r.id, hid) ? withLinkId(r, st.field, oid) : r)); };
+  /* An Edit form's links: `idsByType` {[record type]: ids} — the record's links to each type given
+     become exactly those (the first lead stays a record's person). */
+  const setRecordLinks = (object, id, idsByType) => Object.entries(idsByType || {}).forEach(([o, ids]) => {
+    const st = linkStoreOf(object, o); if(!st || !Array.isArray(ids)) return;
+    if(st.holder === object){ const set = holderSetter(object); if(set) set(rs => rs.map(r => sameId(r.id, id) ? {...r, [st.field]:ids} : r)); return; }
+    const set = holderSetter(o); if(!set) return;
+    set(rs => rs.map(r => { const want = ids.some(x => sameId(x, r.id)), has = (r[st.field] || []).some(x => sameId(x, id));
+      return want && !has ? withLinkId(r, st.field, id) : !want && has ? withoutLinkId(r, st.field, id) : r; }));
+  });
+  // A new record of a type, with its own links on it (`own`: {contactIds, dealIds}) → {id, ...record}.
+  const createBareRecord = (object, vals, own = {}) => {
+    if(object === 'contacts'){ const id = createContact({...recordEntryStage(settingsData, 'contacts'), ...vals}); return {id, ...vals}; }
+    if(object === 'deals') return createDeal({id:null}, vals, own.contactIds || []);
+    return addCustomerRecord(vals, own);
+  };
+  /* An Add form saved: `assoc` [{object, existingId} | {object, values}] (contactActions.jsx
+     associationResult); `extra`: kept on the record (a referral's `referredBy`). It takes the email and
+     phone of the existing record it's linked to — the nearest in Lead → Deal → Customer (withReachFrom);
+     a record linked to an existing deal or customer, with no lead of its own, gets that record's lead
+     when the link allows (as Add Deal did). Each new associated record takes this one's email and phone.
+     → the record. */
+  const saveFormRecord = (object, vals0, assoc, extra) => {
+    const live = engine.value.api.live(), recs = {contacts:live.contacts, deals:live.deals, customers:live.customers};
+    const list = (assoc || []).filter(a => a && a.object !== object && linkStoreOf(object, a.object));
+    const existingOf = (a) => a.existingId != null && a.existingId !== '' ? (recs[a.object] || []).find(r => sameId(r.id, a.existingId)) || null : null;
+    const at = RECORD_OBJECTS.indexOf(object), near = [...list].filter(existingOf).sort((a, b) => Math.abs(RECORD_OBJECTS.indexOf(a.object) - at) - Math.abs(RECORD_OBJECTS.indexOf(b.object) - at)
+      || RECORD_OBJECTS.indexOf(a.object) - RECORD_OBJECTS.indexOf(b.object))[0];
+    const src = near ? existingOf(near) : null;
+    const personOf = (r) => r ? recs.contacts.find(c => sameId(c.id, personIdOf(r))) || null : null;
+    const vals = {...withReachFrom(vals0, src, near && near.object !== 'contacts' ? personOf(src) : null), ...(extra || {})};
+    // Existing records whose link this record keeps go on it as it's created (its Source reads them — Deal / Lead).
+    const own = {};
+    list.forEach(a => { const st = linkStoreOf(object, a.object), ex = existingOf(a); if(ex && st.holder === object) own[st.field] = [...(own[st.field] || []), ex.id]; });
+    if(object !== 'contacts' && linkStoreOf(object, 'contacts') && !list.some(a => a.object === 'contacts')){
+      const via = list.map(existingOf).find(r => r && personIdOf(r) != null), lead = via && personOf(via);
+      if(lead && canLink(recs, 'contacts', lead, object, NEW_RECORD)){ if(linkStoreOf(object, 'contacts').holder === object) own.contactIds = [lead.id]; else list.push({object:'contacts', existingId:lead.id}); }
+    }
+    const rec = createBareRecord(object, vals, own);
+    list.forEach(a => {
+      const st = linkStoreOf(object, a.object), ex = existingOf(a);
+      if(ex){ if(st.holder !== object) writeLink(object, rec.id, a.object, ex.id); return; }
+      if(!a.values) return;
+      const v = withReachFrom(a.values, {...vals, id:rec.id});
+      // A new associated record: created linked to this one where it keeps the link, else linked after.
+      const made = createBareRecord(a.object, v, st.holder === a.object ? {[st.field]:[rec.id]} : {});
+      if(st.holder === object) writeLink(object, rec.id, a.object, made.id);
+    });
+    return {...vals, ...rec};
+  };
   // Objects sit in the navigation group they're assigned to (Settings → Objects).
-  const crmNavWithObjects = React.useMemo(()=>navWithObjects(crmNav, settingsData.objects), [crmNav, settingsData.objects]);
+  const crmNavWithObjects = React.useMemo(()=>navWithObjects(myNav, settingsData.objects), [myNav, settingsData.objects]);
+  const branchNavWithObjects = React.useMemo(()=>navWithObjects(crmNav, settingsData.objects), [crmNav, settingsData.objects]);
+  useSettingsHistoryWatch(settingsData, crmNav, setSettingsHistory);
+  /* Act As: each session is kept in Settings History once, as the actor's — "Acted as <user>" (Users). */
+  React.useEffect(() => {
+    if(!ACTING_AS || ACTING_AS.logged || !SH_APPEND) return;
+    SH_APPEND([{...shEntry('Users', [{what:'Acted as', before:'—', after:CURRENT_USER.name}]), by:ACTING_AS.name, byId:ACTING_AS.id}]);
+    saveOrgRegistry({session:{...ORG_REGISTRY.session, actingAs:{...ACTING_AS, logged:true}}});
+  }, []);
   // Entering CRM with nothing open goes straight to its default page (the Dashboard) — no "Select an item" screen.
   React.useEffect(() => { if(screen === 'crm' && !crmActive) setCrmActive(crmDefaultPage(crmNavWithObjects)); }, [screen, crmActive]);
+  /* Pages the address may name (router.jsx): every navigation item (hidden ones too), every record
+     type, Settings pages, reports, and the pages App shows below. Another gives way to the default. */
+  const knownCrmPage = (id) => {
+    if(!id) return false;
+    if(isSettingsPage(id)) return !!SETTINGS_PAGES[id];
+    if(isReportsPage(id)) return id === 'reports' || id.startsWith('reports.shared.') || REPORTS.some(x => x.id === id.slice('reports.'.length));
+    const all = (list) => (list || []).flatMap(x => x.group ? all(x.items) : [x.id]);
+    return KEEP_ALIVE.includes(id) || ['workflows', 'forms', 'calls', 'tasks', 'quotes', 'invoices', 'documents', 'services', 'dashboard', 'myDay', 'callPerformance'].includes(id)
+      || !!LIST_PAGES[id] || !!TOOL_PAGES[id] || all(crmNavWithObjects).includes(id) || (settingsData.objects || []).some(o => o.id === id);
+  };
+  /* A page the person may no longer see (Dashboard, My Day, Team Call Performance — Edit Permissions;
+     Analytics, gone since 2026-11-26) gives way to their default page. */
+  React.useEffect(() => { if(screen === 'crm' && crmActive && (crmActive === 'analytics' || !knownCrmPage(crmActive) || (['dashboard', 'myDay', 'callPerformance', 'contacts', 'deals', 'customers', 'calls', 'tasks', 'emails', 'meetings', 'notes', 'quotes', 'invoices', 'documents'].includes(crmActive) && !navCan(crmActive) && crmDefaultPage(crmNavWithObjects) !== crmActive)))
+    // (an unknown Settings page or report from the address: Settings' first page, the Reports landing page)
+    setCrmActive(isSettingsPage(crmActive) && settingsAny() ? settingsFirstPage() : isReportsPage(crmActive) && navCan('reports') ? 'reports' : crmDefaultPage(crmNavWithObjects));
+    // …as does a Settings page they may no longer open.
+    else if(screen === 'crm' && isSettingsPage(crmActive) && crmActive !== 'settings' && !settingsPageCan(crmActive)) setCrmActive(settingsAny() ? settingsFirstPage() : crmDefaultPage(crmNavWithObjects)); });
+  /* A Settings page opened from anywhere (settings.jsx openSettingsPage, 2026-11-30 — the profile
+     menu's Settings, the bell's Notification Settings, back from Google's sign-in): the CRM on it. */
+  React.useEffect(() => {
+    const on = (e) => { const page = e.detail && e.detail.page;
+      setScreen('crm'); setCrmActive(page && settingsPageCan(page) ? page : settingsFirstPage()); };
+    window.addEventListener('hof-open-settings', on); return () => window.removeEventListener('hof-open-settings', on);
+  }, []);
   // The signed-in person's work session (Break widget), shared by the ERP and CRM headers.
   const [session, setSession] = React.useState(NEW_WORK_SESSION);
   /* Record pages keep their state while you're elsewhere: once opened, Contacts and Deals stay
@@ -1453,19 +1676,51 @@ function App(){
       <PageVisibleCtx.Provider value={screen === 'crm' && crmActive === id}>{el}</PageVisibleCtx.Provider></div>
   );
 
+  /* The address (router.jsx): the screen, the branch and the page, reported as they change (the
+     person's navigation adds a history entry; the first load and redirects replace it); Back /
+     Forward bring them back — another CRM branch reloads into it. */
+  React.useEffect(() => {
+    if(screen === 'crm' && !crmActive) return;   // its default page comes first
+    const area = screen === 'main' || (screen === 'erpSettings' && !isOrgAdmin()) ? 'home' : screen;
+    routePart('app', {area, branch: area === 'crm' ? ACTIVE_CRM.id : area === 'people' ? activePeople().id : null,
+      page: area === 'crm' ? crmActive : area === 'people' ? peopleActive : area === 'erpSettings' ? 'erpSettings' : null}, {push:true});
+  }, [screen, crmActive, peopleActive]);
+  useRouteApply((r) => {
+    if(r.area === 'crm'){
+      if(r.branch && r.branch !== ACTIVE_CRM.id && ORG_REGISTRY.crm.some(c => c.id === r.branch)) return reloadInto({crmId:r.branch});
+      const page = !r.page ? crmDefaultPage(crmNavWithObjects) : r.page === 'settings' ? settingsFirstPage() : r.page;
+      if(isSettingsPage(page)) setSettingsNavOpen(true);
+      setCrmActive(page); setScreen('crm'); return;
+    }
+    if(r.area === 'people'){
+      if(r.branch && r.branch !== activePeople().id && myPeopleInstances().some(p => p.id === r.branch)) setOrg({peopleId:r.branch});
+      setPeopleActive(PEOPLE_NAV_LABELS[r.page] ? r.page : PEOPLE_DEFAULT_PAGE);
+    }
+    setScreen(screenOfRoute(r));
+  });
+
   // The ERP home — or ERP Settings (its Setting tile), under the same header.
   const main = (screen === 'main' || screen === 'erpSettings') && (
     <div style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
-      <Header session={session} setSession={setSession}/>
+      <Header session={session} setSession={setSession} onCompanies={isErpAdmin() ? ()=>setScreen('companies') : null}/>
       {screen === 'erpSettings' && isOrgAdmin()
-        ? <ErpSettingsScreen onBack={()=>setScreen('main')} data={settingsData} setData={setSettingsData}/>
+        ? <RoutePageCtx.Provider value="erpSettings"><ErpSettingsScreen onBack={()=>setScreen('main')} data={settingsData} setData={setSettingsData}/></RoutePageCtx.Provider>
         : <MainScreen onOpenCrm={()=>{ setCrmActive(a => a || crmDefaultPage(crmNavWithObjects)); setScreen('crm'); }} onOpenPeople={()=>setScreen('people')} onOpenSettings={()=>setScreen('erpSettings')}/>}
+    </div>
+  );
+  // An ERP Admin's companies, and a company's ERP Admins (erpAdmin.jsx), under the Pulse header.
+  const adminConsole = (screen === 'companies' || screen === 'erpAdmins') && (
+    <div style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
+      <Header session={session} setSession={setSession} console/>
+      {screen === 'companies' ? <ErpCompaniesPage onAccessErp={()=>setScreen('main')} onAccessAdmins={()=>setScreen('erpAdmins')}/>
+        : <ErpAdminsPage onBack={()=>setScreen('companies')}/>}
     </div>
   );
   // The People module: its sidebar (the open People branch, the navigation) and header; every page is the empty canvas until it's defined.
   const people = screen === 'people' && (
     <div style={{display:'flex', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
       <PeopleSidebar active={peopleActive} setActive={setPeopleActive} onBack={()=>setScreen('main')}/>
+      <PeopleBranchRoute/>
       <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0}}>
         <CrmHeader context="people" session={session} setSession={setSession}/>
         <EmptyCrmCanvas activeId={peopleActive} label={PEOPLE_NAV_LABELS[peopleActive]}/>
@@ -1476,70 +1731,80 @@ function App(){
   const engineValue = {...engine.value, openRecord:openWorkflowRecord};
   /* A record created from outside its own page (a form submission, forms.jsx): its values, starting
      in its type's first pipeline and stage where it has one. No owner — that's assigned in the CRM.
-     `via` 'meta': the contact's Source is Meta Form. Returns the new record's ID. */
-  const createRecord = (object, vals, {via} = {}) => {
+     `via` 'meta': the contact's Source is Meta Form. Returns the new record's ID.
+     `owner`, `source` (2026-11-30, booking.jsx): a record made for someone who booked a meeting is
+     its host's, with the source it names. */
+  const createRecord = (object, vals, {via, owner = '', source} = {}) => {
     const firstStage = (obj) => { const pl = recordPipelines(settingsData, obj)[0]; return pl ? {pipeline:pl.id, stage:(pl.stages[0] || {}).id || ''} : {}; };
     // Its source: Meta Form; Website Form (Website RFQ or the form's public link); else as before.
-    const formSource = via === 'meta' ? 'Meta Form' : via === 'website' || via === 'link' ? 'Website Form' : null;
+    const formSource = source || (via === 'meta' ? 'Meta Form' : via === 'website' || via === 'link' ? 'Website Form' : null);
     // No owner from a form: it's assigned by hand or by an Assign Owner workflow.
-    if(object === 'contacts') return createContact({...vals, owner:'', source: formSource || ''});
-    if(object === 'deals') return createDeal({id:null}, {amount:'', ...firstStage('deals'), ...vals, owner:'', source: formSource || ''}).id;
+    // Source: the form's, else Manual — Leads, Deals and Customers alike (2026-11-27).
+    if(object === 'contacts') return createContact({...firstStage('contacts'), ...vals, owner, source: formSource || 'Manual'});
+    if(object === 'deals') return createDeal({id:null}, {amount:'', ...firstStage('deals'), ...vals, owner, source: formSource || 'Manual'}).id;
     const id = newRecordId('customers');
     setCustomerActivities(m => ({...m, [id]:[]}));
-    setCustomers(cs => [...cs, {id, ...firstStage('customers'), ...vals, owner:'', source: formSource || 'Manual', contactIds:[], dealIds:[], created:dealStamp(new Date())}]);
+    setCustomers(cs => [...cs, {id, ...firstStage('customers'), ...vals, owner, source: formSource || 'Manual', contactIds:[], dealIds:[], created:dealStamp(new Date())}]);
     return id;
   };
   // A record's property edited in place (record side panels).
   const updateRecord = (object, id, patch) => object === 'contacts' ? engine.setContacts(cs => cs.map(c => String(c.id) === String(id) ? {...c, ...patch} : c))
     : object === 'deals' ? setDeals(ds => ds.map(d => d.id === id ? {...d, ...patch} : d))
     : object === 'customers' ? setCustomers(cs => cs.map(c => c.id === id ? {...c, ...patch} : c)) : null;
-  const hubValue = {data:settingsData, records:{contacts:contactsWithDeals, deals:dealsView, customers:customersView}, updateRecord,
+  const hubValue = {settingsHistory, data:settingsData, records:{contacts:contactsWithDeals, deals:dealsView, customers:customersView}, updateRecord,
+    // The records the signed-in person may see (Records → View) — what screens list, pick, name and open; `records` is every record (rules, hosts).
+    visible:{contacts:visContacts, deals:visDeals, customers:visCustomers}, canSee,
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities},
     add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord, workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings,
     merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords},
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},
+    // Add and Edit forms of Leads, Deals and Customers (2026-11-27): one way to save a new record with its associated records, and a record's links.
+    recordForms:{saveNew:saveFormRecord, setLinks:setRecordLinks},
     // A CRM page opened from anywhere (the bell's Notification Settings).
     openPage:(pageId) => { setScreen('crm'); setCrmActive(pageId); },
     // A workflow violation's details: its Object's page with Workflow Violations open and it selected.
     openViolation:(object, id) => { setCrmActive(object); engine.value.openViolation(object, id); }};
   const withEngine = (el) => (
     <WorkflowEngineCtx.Provider value={engineValue}>
-      <RecordHubProvider value={hubValue}><ProfileFormsCtx.Provider value={profileFormsStore}>{el}</ProfileFormsCtx.Provider><PublicFormInbox/><DocumentSignInbox/><QuoteViewInbox/><QuoteExpiryWatch/><InvoiceIssuer/><DictationHost/><MentionsHost/><NotificationHost/></RecordHubProvider>
+      {/* Customer Profile forms around the hub too: Run Customer Profile from its call window (recordHub.jsx). */}
+      <ProfileFormsCtx.Provider value={profileFormsStore}><RecordHubProvider value={hubValue}>{el}<PublicFormInbox/><DocumentSignInbox/><QuoteViewInbox/><QuoteExpiryWatch/><InvoiceIssuer/><DictationHost/><MentionsHost/><NotificationHost/><GmailHost/><BookingHost/></RecordHubProvider></ProfileFormsCtx.Provider>
       {engine.openPromptId && <WorkflowPromptModal key={engine.openPromptId} promptId={engine.openPromptId} direct={engine.promptDirect} onClose={engine.closePrompt} hidden={eventAway}/>}
       <WorkflowNotices notices={engine.notices} onDismiss={engine.dismissNotice} onView={engine.value.openEvent}/>
       {engine.event && <AutomaticActionModal key={engine.event.id} event={engine.event} onClose={engine.closeEvent} hidden={eventAway}/>}
     </WorkflowEngineCtx.Provider>
   );
-  if(screen !== 'crm' && !crmOpened) return withEngine(<>{main}{people}{saveNotice && <CopyToast message={saveNotice.message} action={saveNotice.action}/>}</>);
+  if(screen !== 'crm' && !crmOpened) return withEngine(<>{adminConsole}{main}{people}{saveNotice && <CopyToast message={saveNotice.message} action={saveNotice.action}/>}</>);
 
   // CRM screen: the nav spans the full viewport height on the left; the header belongs only
   // to the right-hand content pane (not the sidebar), so it never duplicates the sidebar's
   // own branch label. Hidden (still mounted) while the ERP home or People is shown.
   return withEngine(<>
+    {adminConsole}
     {main}
     {people}
     <PageVisibleCtx.Provider value={screen === 'crm'}>
     <div style={{display: screen === 'crm' ? 'flex' : 'none', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
-      <CrmSidebar active={inSettings ? 'settings' : inReports ? 'reports' : crmActive === 'analytics' && !dashIsHome() ? 'dashboard' : crmActive} setActive={selectCrm} onBack={()=>setScreen('main')} nav={crmNavWithObjects} setNav={setCrmNav}/>
+      <CrmSidebar active={inSettings ? 'settings' : inReports ? 'reports' : crmActive} setActive={selectCrm} onBack={()=>setScreen('main')} nav={crmNavWithObjects} setNav={navOwnCan() ? setMyNav : null}/>
       {inSettings && settingsNavOpen && <CrmSettingsNav active={crmActive} setActive={setCrmActive} onClose={()=>setSettingsNavOpen(false)} data={settingsData} onOpenEntity={openSettingsEntity}/>}
+      <RoutePageCtx.Provider value={crmActive}>
       <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0, position:'relative'}}>
         <CrmHeader session={session} setSession={setSession}/>
         {/* Spring full screen over the content, under the header; leaves when another page is picked (spring.jsx). */}
         <SpringHost page={crmActive}/>
-        {keepAlivePane('contacts', <ContactsModule contactProperties={objectFormProperties(settingsData, 'contacts')} contacts={contactsWithDeals} setContacts={engine.setContacts}
+        {keepAlivePane('contacts', <ContactsModule contactProperties={objectFormProperties(settingsData, 'contacts')} contacts={visContacts} setContacts={engine.setContacts}
           activities={contactActivities} setActivities={setContactActivities} profileStore={profileStore}
-          dealData={settingsData} deals={dealsView} dealsFor={dealsFor} onCreateDeal={createDeal} onLinkDeal={linkDeal} onOpenDeal={(id, mode)=>openRecord('deals', id, mode)}
+          dealData={settingsData} deals={visDeals} dealsFor={dealsFor} onCreateDeal={createDeal} onLinkDeal={linkDeal} onOpenDeal={(id, mode)=>openRecord('deals', id, mode)}
           dealActivitiesFor={dealActivitiesFor} updateDealActivity={(id, patch) => engine.value.api.updateDealActivity(id, patch)}
-          customers={customers} customersFor={customersFor} onCreateCustomer={startCustomer} onLinkCustomer={linkCustomer} onOpenCustomer={(id, mode)=>openRecord('customers', id, mode)} onRecordDeleted={unlinkDeleted}
+          customers={visCustomersRaw} customersFor={customersFor} onCreateCustomer={startCustomer} onLinkCustomer={linkCustomer} onOpenCustomer={(id, mode)=>openRecord('customers', id, mode)} onRecordDeleted={unlinkDeleted}
           openRequest={recordLink && recordLink.object === 'contacts' ? recordLink : null}/>)}
-        {keepAlivePane('deals', <DealsModule data={settingsData} deals={dealsView} setDeals={setDeals} activities={dealActivities} setActivities={setDealActivities}
-          contacts={contactsWithDeals} contactActivities={contactActivities} profileStore={profileStore}
+        {keepAlivePane('deals', <DealsModule data={settingsData} deals={visDeals} setDeals={setDeals} activities={dealActivities} setActivities={setDealActivities}
+          contacts={visContacts} contactActivities={contactActivities} profileStore={profileStore}
           openRequest={recordLink && recordLink.object === 'deals' ? recordLink : null}
           onOpenContact={(id, mode)=>openRecord('contacts', id, mode)} updateContactActivity={patchActivityIn(setContactActivities)} onCreateContact={createContact}
-          customers={customers} onCreateCustomer={startCustomer} onLinkCustomer={linkCustomer} onOpenCustomer={(id, mode)=>openRecord('customers', id, mode)} onRecordDeleted={unlinkDeleted}/>)}
-        {keepAlivePane('customers', <CustomersModule data={settingsData} customers={customersView} setCustomers={setCustomers} activities={customerActivities} setActivities={setCustomerActivities}
-          deals={deals} contacts={contactsWithDeals} contactActivities={contactActivities} profileStore={profileStore}
+          customers={visCustomersRaw} onCreateCustomer={startCustomer} onLinkCustomer={linkCustomer} onOpenCustomer={(id, mode)=>openRecord('customers', id, mode)} onRecordDeleted={unlinkDeleted}/>)}
+        {keepAlivePane('customers', <CustomersModule data={settingsData} customers={visCustomers} setCustomers={setCustomers} activities={customerActivities} setActivities={setCustomerActivities}
+          deals={visDealsRaw} contacts={visContacts} contactActivities={contactActivities} profileStore={profileStore}
           openRequest={recordLink && recordLink.object === 'customers' ? recordLink : null}
           onOpenDeal={(id, mode)=>openRecord('deals', id, mode)} onOpenContact={(id, mode)=>openRecord('contacts', id, mode)}
           onAddCustomer={saveCustomer} onCreateDeal={createDealRecord} onRecordDeleted={unlinkDeleted}
@@ -1547,7 +1812,8 @@ function App(){
           addActivity={(id, act) => engine.value.api.addDealActivity(id, act)} updateActivity={(actId, patch) => engine.value.api.updateDealActivity(actId, patch)}/>)}
         {KEEP_ALIVE.includes(crmActive) ? null
           : SETTINGS_PAGES[crmActive] ? <CrmSettingsPage pageId={crmActive} data={settingsData} setData={setSettingsData} navigate={setCrmActive} records={{contacts, deals, customers}} nav={crmNavWithObjects}
-              updateRecords={(object, fn) => object === 'contacts' ? setContacts(fn) : object === 'deals' ? setDealsRaw(fn) : object === 'customers' ? setCustomersRaw(fn) : null} setNav={setCrmNav}
+              updateRecords={(object, fn) => object === 'contacts' ? setContacts(fn) : object === 'deals' ? setDealsRaw(fn) : object === 'customers' ? setCustomersRaw(fn) : null} setNav={setMyNav}
+              branchNav={branchNavWithObjects} setBranchNav={setCrmNav}
               onWorkflowOpen={(open)=>setSettingsNavOpen(!open)} target={settingsTarget} onTargetDone={()=>setSettingsTarget(null)}/>
           // Reports (reports.jsx): its landing page, or the report opened from it.
           : inReports ? (crmActive === 'reports' ? <ReportsHome navigate={setCrmActive}/> : <ReportPage key={crmActive} pageId={crmActive} navigate={setCrmActive}/>)
@@ -1567,11 +1833,14 @@ function App(){
           : crmActive === 'invoices' ? <InvoicesPage/>
           : crmActive === 'documents' ? <DocumentsPage/>
           : crmActive === 'services' ? <ServicesPage/>
-          // Dashboard: Financial KPIs, Wall of Fame, Business Velocity (dashboard.jsx).
-          : crmActive === 'analytics' && dashIsHome() ? <AnalyticsPage key="analytics"/>
-          : crmActive === 'dashboard' || crmActive === 'analytics' ? <DashboardPage key={crmActive} part={crmActive === 'analytics' ? 'analytics' : 'day'}/>
+          // Dashboard and My Day (dashboard.jsx, myDay.jsx) — two nav items since 2026-11-26.
+          : crmActive === 'dashboard' && navCan('dashboard') ? <DashboardPage key="dashboard" part="full"/>
+          : crmActive === 'myDay' && navCan('myDay') ? <DashboardPage key="myDay" part="day"/>
+          // Team Call Performance: Spring AI's — the placeholder for the dev team (2026-11-26).
+          : crmActive === 'callPerformance' && navCan('callPerformance') ? <SpringPlaceholder title="Team Call Performance"/>
           : <EmptyCrmCanvas activeId={crmActive} label={(settingsData.objects.find(o => o.id === crmActive) || {}).name}/>}
       </div>
+      </RoutePageCtx.Provider>
       {customerForm && <CustomerFormModal data={settingsData} initial={customerForm.initial} links={customerForm.links} contacts={contactsWithDeals} deals={deals} customers={customers}
         onCancel={()=>setCustomerForm(null)} onSave={saveCustomer}/>}
       {!saveNotice && <CopyToast message={appToast && appToast.message} action={appToast && appToast.action}/>}
@@ -1580,6 +1849,18 @@ function App(){
     {/* Saving trouble, on every screen, until it's resolved. */}
     {saveNotice && <CopyToast message={saveNotice.message} action={saveNotice.action}/>}
   </>);
+}
+
+// The screen an address opens (router.jsx): ERP Settings for the Organization's Super Admins, the companies for ERP Admins, else the ERP home.
+const screenOfRoute = (r) => r.area === 'crm' ? 'crm' : r.area === 'people' ? 'people' : r.area === 'erpSettings' ? (isOrgAdmin() ? 'erpSettings' : 'main')
+  : r.area === 'companies' || r.area === 'erpAdmins' ? (isErpAdmin() ? r.area : 'main') : 'main';
+// The open People branch in the address (the People switcher changes it without a reload — workspaces.jsx).
+function PeopleBranchRoute(){
+  useOrg();
+  const id = activePeople().id, first = React.useRef(true);
+  React.useEffect(() => { routePart('peopleBranch', id, {push:!first.current}); first.current = false; }, [id]);
+  React.useEffect(() => () => ROUTER.drop('peopleBranch'), []);
+  return null;
 }
 
 /* A form's public link (#f~<CRM instance>~<form>, forms.jsx) opens the form alone, signed in or not;
@@ -1596,7 +1877,9 @@ window.addEventListener('hashchange', () => { if(JSON.stringify(formPublicRoute(
    first instance they have opens instead (workspaces.jsx). */
 function CrmGate(){
   const to = React.useMemo(crmRedirect, []);
+  const none = React.useMemo(crmNoAccess, []);
   React.useEffect(() => { if(to) reloadInto({crmId:to}); }, []);
+  if(none) return <div style={{height:'100vh', display:'flex', alignItems:'center', justifyContent:'center', background:T.pageBg}}><EmptyState title="You don't have access to a CRM"/></div>;
   return to ? null : <App/>;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(PUBLIC_FORM_ROUTE ? <PublicFormPage route={PUBLIC_FORM_ROUTE}/> : PUBLIC_SIGN_ROUTE ? <PublicSignPage route={PUBLIC_SIGN_ROUTE}/> : PUBLIC_QUOTE_ROUTE ? <PublicQuotePage route={PUBLIC_QUOTE_ROUTE}/> : SESSION ? <CrmGate/> : <LoginScreen/>);

@@ -55,7 +55,12 @@ const SAMPLE_RATES_AED = {AED:1, USD:3.6725, EUR:4, GBP:4.65, CAD:2.65, AUD:2.4,
 // The sample rates against another default currency (each rounded to 6 significant digits).
 const sampleRatesIn = (cur) => Object.fromEntries(CURRENCY_LIST.map(c => [c.code, Number((SAMPLE_RATES_AED[c.code] / (SAMPLE_RATES_AED[cur] || 1)).toPrecision(6))]));
 let MONEY = {currency:LEGACY_CURRENCY, rates:null};
-const setMoneyDefaults = (defaults) => { MONEY = {currency:(defaults && defaults.currency) || LEGACY_CURRENCY, rates:(defaults && defaults.rates) || null}; };
+// `multi`: Multi-currency (Settings → Defaults, 2026-11-26) — on unless switched off.
+const setMoneyDefaults = (defaults) => { MONEY = {currency:(defaults && defaults.currency) || LEGACY_CURRENCY, rates:(defaults && defaults.rates) || null, multi:!defaults || defaults.multiCurrency !== false}; };
+const multiCurrencyOn = () => MONEY.multi !== false;
+/* The currencies a quote or payment plan may take: every one with Multi-currency on; off, the default
+   only — and the one it already has (`keep`), so a record saved in another keeps it. */
+const quoteCurrencyOptions = (keep) => multiCurrencyOn() ? currencyOptions() : currencyOptions().filter(o => o.value === MONEY.currency || o.value === keep);
 const defaultCurrency = () => MONEY.currency;
 const currencyRate = (code) => { const c = code || LEGACY_CURRENCY; if(c === MONEY.currency) return 1;
   const r = Number((MONEY.rates || {})[c]); return r > 0 ? r : sampleRatesIn(MONEY.currency)[c] || 1; };
@@ -117,6 +122,7 @@ const PT_OPS = {
   isTrue:{id:'isTrue', label:'Is true', noValue:true}, isFalse:{id:'isFalse', label:'Is false', noValue:true},
   containsAny:{id:'containsAny', label:'Contains any of', multi:true}, containsAll:{id:'containsAll', label:'Contains all of', multi:true},
   notContainsAny:{id:'notContainsAny', label:'Does not contain', multi:true},
+  isAnyOf:{id:'isAnyOf', label:'Is any of', multi:true},
   isEmpty:{id:'isEmpty', label:'Is empty', noValue:true}, isNotEmpty:{id:'isNotEmpty', label:'Is not empty', noValue:true},
   changed:{id:'changed', label:'Changed', noValue:true, change:true}, notChanged:{id:'notChanged', label:'Did not change', noValue:true, change:true},
 };
@@ -231,7 +237,11 @@ const defOf = (p) => propertyTypeDef(typeof p === 'string' ? p : p && p.type);
 const propOf = (p) => typeof p === 'string' ? {type:p} : p || {};
 
 /* The API every screen uses — by property (its type, and its settings: options, range, …). */
-const propertyOperators = (p, {withChange = true} = {}) => { const d = defOf(p), ops = d.opsFor ? d.opsFor(propOf(p)) : d.ops; return withChange ? ops : ops.filter(o => !o.change); };
+/* `anyOf` on a choice property (opt-in, e.g. the workflows' First Owner Status, 2026-11-27): Is any of
+   after Is not — the value a list of its options. */
+const propertyOperators = (p, {withChange = true} = {}) => { const d = defOf(p), base = d.opsFor ? d.opsFor(propOf(p)) : d.ops;
+  const ops = propOf(p).anyOf && d.compare === 'choice' ? base.flatMap(o => o.id === 'notEquals' ? [o, PT_OPS.isAnyOf] : [o]) : base;
+  return withChange ? ops : ops.filter(o => !o.change); };
 const propertyCompare = (p) => { const d = defOf(p); return d.compareFor ? d.compareFor(propOf(p)) : d.compare; };
 const propertyIsEmpty = (p, v) => { const d = defOf(p); return d.empty ? d.empty(v, propOf(p)) : ptBlank(v); };
 const storePropertyValueOf = (p, v) => defOf(p).store(v, propOf(p));
@@ -320,6 +330,7 @@ function propertyValueMatches(p, opId, actual, value){
     return {equals:a === b, notEquals:a !== b, gt:a > b, lt:a < b}[opId] ?? false;
   }
   const a = ptText(actual).trim().toLowerCase(), b = ptText(value).trim().toLowerCase();
+  if(opId === 'isAnyOf'){ const want = Array.isArray(value) ? value : ptList(value); return !want.length || want.some(w => ptText(w).trim().toLowerCase() === a); }
   if(opId === 'contains') return a.includes(b);
   if(opId === 'notContains') return !a.includes(b);
   if(opId === 'equals') return a === b;
@@ -330,14 +341,20 @@ function propertyValueMatches(p, opId, actual, value){
 /* ── Inputs ── */
 const ptInputStyle = (invalid) => ({...fieldInput, borderColor: invalid ? T.red : T.borderStrong});
 // Multi-Selection: a menu of the options, each ticked on or off; the chosen ones show on the control.
-/* A long list (more than eight) gets a search on top; an option's `section` (Teams, Users) heads its run. */
-function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Select options'}){
+/* A long list (more than eight) gets a search on top; an option's `section` (Teams, Users) heads its run.
+   `pickAll` (or MultiSelectPickAllCtx — the workflow builder, 2026-11-27): the search always, and
+   Select All first (the options the search shows), then a line. */
+const MultiSelectPickAllCtx = React.createContext(false);
+function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Select options', pickAll}){
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
+  const extras = !!(pickAll || React.useContext(MultiSelectPickAllCtx));
   const chosen = ptList(value), all = (options || []).map(o => typeof o === 'string' ? {value:o, label:o} : o);
-  const long = all.length > 8, f = q.trim().toLowerCase();
+  const long = extras || all.length > 8, f = q.trim().toLowerCase();
   const opts = f ? all.filter(o => String(o.label).toLowerCase().includes(f)) : all;
   const toggle = (v) => onChange(chosen.includes(v) ? chosen.filter(x => x !== v) : [...chosen, v]);
+  const allOn = opts.length > 0 && opts.every(o => chosen.includes(o.value));
+  const toggleAll = () => onChange(allOn ? chosen.filter(v => !opts.some(o => o.value === v)) : [...chosen, ...opts.map(o => o.value).filter(v => !chosen.includes(v))]);
   return (
     <div style={{position:'relative'}}>
       <button type="button" onMouseDown={e=>e.stopPropagation()} onClick={()=>setOpen(o => !o)}
@@ -353,6 +370,12 @@ function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Sele
         </div>}
         <div style={{maxHeight:260, overflowY:'auto'}}>
         {!opts.length && <div style={{padding:'8px 10px', fontSize:12.5, color:T.gray400}}>{f ? 'No matches' : 'No options'}</div>}
+        {extras && opts.length > 0 && <>
+          <label onClick={toggleAll} style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}>
+            <RowCheckbox checked={allOn} indeterminate={!allOn && opts.some(o => chosen.includes(o.value))} onChange={toggleAll}/>Select All
+          </label>
+          <div style={{height:1, background:T.border, margin:'4px 0'}}/>
+        </>}
         {opts.map((o, i) => (<React.Fragment key={o.value}>
           {o.section && (i === 0 || opts[i - 1].section !== o.section) && <div style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>{o.section}</div>}
           <label onClick={()=>toggle(o.value)} style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}>
@@ -519,7 +542,28 @@ function ConditionValueInput({prop, op, value, onChange, options, compact}){
   return <input type="text" value={ptText(value)} onChange={e=>onChange(e.target.value)} placeholder="Value" style={style}/>;
 }
 
-Object.assign(window, {dateShown, LEGACY_CURRENCY, sampleRatesIn, setMoneyDefaults, defaultCurrency, currencyRate, toDefaultCurrency, convertAmount, moneyText, amountCurrencyKey, COUNTRY_LIST, CURRENCY_LIST, LANGUAGE_LIST, countryOptions, currencyOptions, dialOptions, flagOf, LOCATION_FIELDS,
+/* ── URL values as links (2026-11-30, Mohsin) ── a URL property's value, when it is a web address,
+   opens it: in a table it's the address as a blue link (as an email is — REACH_LINK_CLASS); in a
+   record's side panel and on a board card it's a button, "Click here to access". Anything else
+   (not a web address) shows as text. Opens in a new tab, never this one. */
+const URL_VALUE_RE = /^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(:\d+)?(\/\S*)?$/i;
+const urlProp = (p) => !!p && propertyTypeId(p.type) === 'URL';
+const urlHref = (v) => { const t = ptText(v).trim(); if(!t || !URL_VALUE_RE.test(t)) return null;
+  const href = /^https?:\/\//i.test(t) ? t : `https://${t}`; try { const u = new URL(href); return /^https?:$/.test(u.protocol) ? u.href : null; } catch(e){ return null; } };
+const stopOpen = {onMouseDown:(e) => e.stopPropagation(), onClick:(e) => e.stopPropagation()};
+function UrlLink({href, children}){
+  return <a href={href} target="_blank" rel="noopener noreferrer" className={REACH_LINK_CLASS} title={href} {...stopOpen}
+    style={{maxWidth:'100%', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', display:'inline-block', verticalAlign:'bottom'}}>{children || href}</a>;
+}
+function UrlButton({href, small}){
+  const [hover, setHover] = React.useState(false);
+  return <a href={href} target="_blank" rel="noopener noreferrer" title={href} {...stopOpen} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
+    style={{display:'inline-flex', alignItems:'center', gap:6, height:small ? 26 : 28, padding:small ? '0 10px' : '0 12px', borderRadius:8, border:`1px solid ${T.borderStrong}`,
+      background:hover ? T.headerBg : '#fff', color:T.black, fontSize:small ? 12.5 : 13, fontWeight:500, textDecoration:'none', whiteSpace:'nowrap', flexShrink:0}}>
+    Click here to access<Icon name="externalLink" size={small ? 12 : 13} color={T.gray600}/></a>;
+}
+
+Object.assign(window, {urlProp, urlHref, UrlLink, UrlButton, multiCurrencyOn, quoteCurrencyOptions, dateShown, LEGACY_CURRENCY, sampleRatesIn, setMoneyDefaults, defaultCurrency, currencyRate, toDefaultCurrency, convertAmount, moneyText, amountCurrencyKey, COUNTRY_LIST, CURRENCY_LIST, LANGUAGE_LIST, countryOptions, currencyOptions, dialOptions, flagOf, LOCATION_FIELDS,
   PT_OPS, PROPERTY_TYPE_DEFS, LEGACY_PROPERTY_TYPES, CREATABLE_PROPERTY_TYPES, propertyTypeId, propertyTypeDef, propertyOperators, propertyCompare, propertyIsEmpty,
   storePropertyValueOf, loadPropertyValueOf, formatPropertyValueOf, validatePropertyValue, propertyValueError, samePropertyValue, formatValue, propertyValueMatches,
-  MultiSelectMenu, TypedPropertyInput, ConditionValueInput, convertPropertyValue, ptList, ptBool, ptMoney, ptPhone, ptDay});
+  MultiSelectMenu, MultiSelectPickAllCtx, TypedPropertyInput, ConditionValueInput, convertPropertyValue, ptList, ptBool, ptMoney, ptPhone, ptDay});

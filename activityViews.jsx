@@ -26,10 +26,10 @@ const ACTIVITY_TAB_NOUNS = {activity:'activity', calls:'calls', email:'emails', 
 const ACTIVITY_FEED_OBJECTS = ['contacts', 'deals', 'customers'];
 // The feeds of a tab, one per record type of the workspace (HOF Partners: Lead and Customer).
 // Title Case: "Contact Calls", "Deal Activity".
-const activityFeeds = (tabId) => ACTIVITY_FEED_OBJECTS.filter(workspaceHasType).map(o => ({id:o, name:`${HUB_NOUN[o]} ${ACTIVITY_TAB_NOUNS[tabId].replace(/^./, c => c.toUpperCase())}`}));
+const activityFeeds = (tabId) => ACTIVITY_FEED_OBJECTS.filter(workspaceHasType).filter(recordTypeCan).map(o => ({id:o, name:`${HUB_NOUN[o]} ${ACTIVITY_TAB_NOUNS[tabId].replace(/^./, c => c.toUpperCase())}`}));
 /* A record's associated records of each type (its own type: none — that feed is its own activity). */
 function associatedRecords(hub, object, record){
-  const all = (o) => (hub && hub.records[o]) || [];
+  const all = (o) => hubSeen(hub)[o] || [];   // the linked records they may see
   const byId = (o, id) => id == null ? null : all(o).find(r => String(r.id) === String(id)) || null;
   const self = byId(object, record.id) || record;
   const listsMe = (r) => contactIdsOf(r).some(id => sameId(id, self.id)), contactsOf = (r) => contactIdsOf(r).map(id => byId('contacts', id)).filter(Boolean);
@@ -167,14 +167,19 @@ const RECORD_TAB_PRIMARY = {
   // Calls (2026-11-23): All Calls, and Call Reviews — Spring AI's, a placeholder until the dev team defines it.
   // Notes (2026-11-23): by note type — All, Client Request, Support, General (noteTools.jsx).
   notes:    {views:NOTE_TYPE_TABS, in:(a, level) => noteInTab(a, level), tabs:false},
-  calls:    {views:[{id:'all', name:'All Calls'}, {id:'reviews', name:'Call Reviews'}], in:() => true, tabs:false, placeholder:{reviews:'Call Reviews'}},
+  // Call Reviews is a Spring feature (2026-11-26): Spring's logo on its tab, shown only with Edit Permissions → Spring → Call Reviews.
+  calls:    {get views(){ return [{id:'all', name:'All Calls'}, ...(springCan('callReviews') ? [{id:'reviews', name:'Call Reviews', spring:true}] : [])]; }, in:() => true, tabs:false, placeholder:{reviews:'Call Reviews'}},
 };
 // A record tab's secondary tabs: filled pills on their own row, under the search and Filters (2026-11-23).
 // `inset` 'page': the Tools pages' wider side padding.
-function SecondaryPills({items, active, onSelect, inset}){
+// `right`: what sits at the row's right (a record tab's Add — the pills are its first row since 2026-11-26).
+function SecondaryPills({items, active, onSelect, inset, right}){
   // Clear of the toolbar's line above them (Mohsin 2026-11-23: they stuck to it).
-  return <div role="tablist" style={{display:'flex', flexWrap:'wrap', gap:8, padding: inset === 'page' ? '12px 20px 12px' : '12px 16px 4px'}}>
-    {items.map(it => <button key={it.id} role="tab" aria-selected={it.id === active} onClick={()=>onSelect(it.id)} style={viewPillStyle(it.id === active)}>{it.name}</button>)}
+  return <div role="tablist" style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:8, padding: inset === 'page' ? '12px 20px 12px' : right ? '12px 16px 0' : '12px 16px 4px'}}>
+    {items.map(it => <button key={it.id} role="tab" aria-selected={it.id === active} onClick={()=>onSelect(it.id)} style={viewPillStyle(it.id === active)}>
+      {/* A Spring feature carries Spring's logo (Call Reviews). */}
+      {it.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{it.name}</button>)}
+    {right && <div style={{marginLeft:'auto', display:'flex', alignItems:'center', gap:12}}>{right}</div>}
   </div>;
 }
 /* ── Feeds area ─────────────────────────────────────────────────────────────────────────── */
@@ -201,10 +206,13 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
 
   const tabType = ACTIVITY_TAB_TYPES[tabId];   // a type tab lists that type only
   // The search names what it searches: Search Activity (Overview), Search Calls, Search Notes …
-  const searchLabel = `Search ${tabId === 'activity' ? 'Activity' : (CONTACT_TABS.find(t => t.id === tabId) || {}).label || 'Activity'}`;
+  const searchLabel0 = `Search ${tabId === 'activity' ? 'Activity' : (CONTACT_TABS.find(t => t.id === tabId) || {}).label || 'Activity'}`;
   // The first level (Email, Meetings tabs): which folder / time it lists — remembered per tab.
   const primary = RECORD_TAB_PRIMARY[tabId];
-  const level = primary ? ((store.state[tabId] || {}).level || primary.views[0].id) : null;
+  // A view no longer offered (Call Reviews without Spring) falls back to the first.
+  const level = primary ? (((v) => primary.views.some(x => x.id === v) ? v : primary.views[0].id)((store.state[tabId] || {}).level)) : null;
+  // On Call Reviews the search reads "Search Call Reviews" (Mohsin, 2026-11-26).
+  const searchLabel = tabId === 'calls' && level === 'reviews' ? 'Search Call Reviews' : searchLabel0;
   const setLevel = (id) => store.setState(s => ({...s, [tabId]:{...(s[tabId] || {}), level:id}}));
   const base = ((own ? sources.own : related) || []).filter(r => (!tabType || r._act.type === tabType) && (!primary || primary.in(r._act, level)));
   const q = st.search.trim().toLowerCase();
@@ -214,6 +222,8 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
   const shown = filtered.map(r => r._act).sort((a, b) => primary && primary.soonestFirst === level ? when(a) - when(b) : new Date(b.at) - new Date(a.at));
   const recOf = React.useMemo(() => new Map(filtered.filter(r => r._rec).map(r => [r._act.id, r._rec])), [filtered]);
 
+  const pillsTop = !!(primary && !primary.tabs && ra);
+  const actions = <div style={{display:'flex', alignItems:'center', gap:12}}>{viewSwitch}{ra && !own && <JourneyGoTo hub={hub} object={feedId} records={associatedRecords(hub, ownObject, ra.record)[feedId] || []}/>}{controls}</div>;
   return (
     <RecordSchema.Provider value={schema}>
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
@@ -225,14 +235,16 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
         {primary && primary.tabs && <PrimaryTabs inset="settings" items={primary.views} active={level} onSelect={setLevel}/>}
         {/* On a record: its journey in place of the feed pills (2026-11-19). */}
         {ra && <RecordJourney hub={hub} object={ownObject} record={ra.record} active={feedId} onSelect={setFeed}/>}
+        {/* A record tab with secondary tabs (Calls, Emails, Meetings, Notes): those filled pills first, the tab's actions (Go to, Add) at their right;
+            then the search and Filters (Mohsin, 2026-11-26 — it was the other way round). */}
+        {pillsTop && <SecondaryPills items={primary.views} active={level} onSelect={setLevel} right={actions}/>}
         <RecordToolbar inset="settings" views={primary && !primary.tabs && !ra ? primary.views : ra ? [] : feeds} activeViewId={primary && !primary.tabs && !ra ? level : feedId}
           onSelectView={primary && !primary.tabs && !ra ? setLevel : setFeed} oneRow={!!heading || !!ra} searchInRow={!!ra} searchPlaceholder={searchLabel}
-          controls={<div style={{display:'flex', alignItems:'center', gap:12}}>{viewSwitch}{ra && !own && <JourneyGoTo hub={hub} object={feedId} records={associatedRecords(hub, ownObject, ra.record)[feedId] || []}/>}{controls}</div>}
+          controls={pillsTop ? null : actions}
           search={st.search} onSearch={(v)=>patch({search:v})}
           filters={st.filters} setFilters={(f)=>patch({filters:typeof f === 'function' ? f(st.filters) : f})}
           appliedFilterCount={countAppliedFilters(st.filters, schema.filterProps)}/>
         {primary && !primary.tabs && !ra && <SubPills items={feeds} active={feedId} onSelect={setFeed}/>}
-        {primary && !primary.tabs && ra && <SecondaryPills items={primary.views} active={level} onSelect={setLevel}/>}
         {/* On a record, its activity names no record and links to none (`all`: every record name plain). */}
         {primary && primary.placeholder && primary.placeholder[level] ? <SpringPlaceholder title={primary.placeholder[level]}/>
           : ra ? <OpenRecordCtx.Provider value={{all:true}}>{render(shown, base.length && !shown.length ? 'No activity matches these filters' : null, own ? null : (a) => recOf.get(a.id) || null)}</OpenRecordCtx.Provider>

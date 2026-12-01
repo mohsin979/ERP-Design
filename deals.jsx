@@ -10,11 +10,11 @@
    pipeline and every pipeline can bring its own stages. Dragging a card writes the stage through
    `withStage`, the same path pipeline logic would use later. A move into a Lost stage — a card
    dragged there, or Deal Stage changed on the Edit form — first asks for the deal's Lost Reason
-   (board.jsx withLostReason); Cancel leaves the deal where it was (the Edit form stays open).
+   (board.jsx withLostReason — the same for Leads and Customers since 2026-11-27); Cancel leaves the deal where it was (the Edit form stays open).
    No other stage logic (requirements, entry / exit / backward rules, automation) is implemented here.
 
    The Deal card is the Contact card's structure on the Deal object: Name on top, then the
-   configurable sections Quick Actions, Tags (Deal Health, Deal Score), Properties, Smart Features
+   configurable sections Quick Actions, Properties, Smart Features
    (Smart Summary, Smart Actions), Dropdowns and Related Properties — configured per view through
    the shared Card Settings modal (DEAL_CARD_KIND). Nothing on it is specific to a pipeline: stage
    and pipeline come from the deal's own pipeline, and the card's property list is the Deal
@@ -27,7 +27,8 @@
    A deal opens its record (DealDetail, dealDetail.jsx — the Contact Detail experience) and is
    linked to the contact it was created from (`contactIds`: its contacts, as many as the link's type
    allows; the first is its person — emails, calls, Customer Profile); Contact → Deal is
-   CreateDealModal, and Edit Deal picks its contacts. Create Customer makes a customer linked to the
+   CreateDealModal; Edit Deal picks its leads and customers, and Add Deal takes an associated lead and
+   / or customer, existing or new (2026-11-27 — as on Leads and Customers; App's recordForms). Create Customer makes a customer linked to the
    deal; deleting a deal keeps its customers, unlinked. Create Referral Deal (2026-11-23, the deal's
    ⋯ menu): the Add Deal form under that title, empty (its Associated Lead — an existing lead or a
    new one — is the referred person, never the source deal's); the saved deal keeps the deal it was
@@ -133,7 +134,7 @@ const dealFilterType = (t) => propertyFilterType(t);   // the one mapping (dataM
 function dealSchema(props, pipelines, users){
   return {
     // Money (Deal Amount, a Currency property) reads right-aligned.
-    properties:props.map(p => ({key:p.key, label:p.label, width:p.width || 170, money:p.key === 'amount' || (propertyTypeId(p.type) === 'Currency' && !p.currencyOnly)})),
+    properties:props.map(p => ({key:p.key, label:p.label, type:p.type, width:p.width || 170, money:p.key === 'amount' || (propertyTypeId(p.type) === 'Currency' && !p.currencyOnly)})),
     filterProps:props.map(propertyFilterMeta),
     selectValues:{
       // The Pipeline property's values: the record's own (manual) pipelines.
@@ -143,7 +144,7 @@ function dealSchema(props, pipelines, users){
       currency:CURRENCY_LIST.map(c => c.code),
       ...Object.fromEntries(props.filter(p => p.options).map(p => [p.key, p.options])),
     },
-    noun:typeNoun('deals', 'deal'), searchKeys:['name', 'owner'],
+    noun:typeNoun('deals', 'deal'), searchKeys:RECORD_SEARCH_KEYS,
   };
 }
 
@@ -157,13 +158,15 @@ const dealRowOf = (data, d) => {
 /* The Deal form's choices and rules — the Deals page's Add / Edit deal, and a new deal created
    through a contact. A stage belongs to its pipeline: changing the pipeline clears a stage that
    isn't in it. */
-// The same choices and rule for any Object with pipelines (Deals, Customers).
+// The same choices and rule for every record type with pipelines (Leads too, since 2026-11-27).
 const pipelineFormOptions = (data, object) => (p, v) => {
   const pipelines = recordPipelines(data, object);
   return ({
     pipeline:pipelines.map(pl => ({value:pl.id, label:pl.label})),
     stage:((pipelines.find(pl => pl.id === v.pipeline) || {}).stages || []).map(s => ({value:s.id, label:s.label})),
     owner:ownerUserOptions(data.users),
+    // Leads' Type of Lead: its pipeline's values.
+    ...(object === 'contacts' ? {contactType:CONTACT_TYPE_STAGES.map(s => s.value)} : {}),
   })[p.key];
 };
 const pipelineFormAdjust = (data, object) => (next, key) => key === 'pipeline' && !((recordPipelines(data, object).find(pl => pl.id === next.pipeline) || {}).stages || []).some(s => s.id === next.stage) ? {...next, stage:''} : next;
@@ -176,7 +179,6 @@ const dealFilterSchema = (data) => dealSchema(objectFormProperties(data, 'deals'
 
 const DEAL_CARD_SECTIONS = {
   quickActions:      'Quick Actions',
-  tags:              'Tags',
   properties:        'Properties',
   smartFeatures:     'Smart Features',
   dropdowns:         'Dropdowns',
@@ -184,18 +186,10 @@ const DEAL_CARD_SECTIONS = {
 };
 // A deal's quick actions: the shared set (contactActions.jsx) — Go to Contact in place of Create Deal.
 const DEAL_QUICK_ACTIONS = Object.fromEntries(OBJECT_QUICK_ACTIONS.deals.map(k => [k, {label:quickActionLabel('deals', k), icon:QUICK_ACTION_DEFS[k].icon}]));
-const DEAL_TAGS = [
-  {key:'health',    get label(){ return `${typeSingular('deals', 'Deal')} Health`; }, hint:'At Risk · Needs Attention · Healthy'},
-  {key:'dealScore', get label(){ return `${typeSingular('deals', 'Deal')} Score`; }},
-];
-const DEAL_DROPDOWNS = [
-  ...CARD_DROPDOWNS,
-  {key:'meeting', setting:'Meetings', label:'Meetings', icon:'calendar', type:'meeting', link:'View all meetings', empty:'No meetings yet'},
-];
-const DEAL_RELATED_FIELDS = [
-  {key:'owner',         get label(){ return `${typeSingular('deals', 'Deal')} Owner`; }},
-  {key:'ownerAssigned', label:'Owner Assignment Date'},
-];
+// The activity dropdowns, the same on every record's card and side panel (Meetings among them — cardSettings.jsx).
+const DEAL_DROPDOWNS = CARD_DROPDOWNS;
+// Related Properties: the same on every record type (cardSettings.jsx recordRelatedFields).
+const DEAL_RELATED_FIELDS = recordRelatedFields('deals');
 // Card properties: every Deal property but Deal Name (always on top) and Currency (always AED).
 const DEAL_CARD_EXCLUDED = ['name', 'currency'];
 const dealCardProperties = (props) => props.filter(p => !DEAL_CARD_EXCLUDED.includes(p.key)).map(p => ({key:p.key, label:p.label}));
@@ -204,9 +198,8 @@ const dealCardProperties = (props) => props.filter(p => !DEAL_CARD_EXCLUDED.incl
    Deal property, the All Activity dropdown and the owner row; tags, smart features and the other
    actions and dropdowns are off until someone switches them on in Card Settings. */
 const DEFAULT_DEAL_CARD_SETTINGS = () => ({
-  order: ['quickActions', 'tags', 'properties', 'smartFeatures', 'dropdowns', 'relatedProperties'],
+  order: ['quickActions', 'properties', 'smartFeatures', 'dropdowns', 'relatedProperties'],
   quickActions: defaultQuickActions('deals'),
-  tags: {health:false, dealScore:false},
   // Ordered: card properties reorder by drag on Deals.
   properties: ['pipeline', 'stage', 'owner', 'amount', 'closeDate', 'created'].map(key => ({key, enabled:true})),
   smartFeatures: {summary:false, actions:false},
@@ -237,11 +230,6 @@ function RecordCard({kind, record, row, acts = [], settings, properties, onQuick
         </div>
       );
     },
-    tags: () => {
-      const tags = (kind.tags ? kind.tags(record, cs) : []).filter(Boolean);
-      if(!tags.length) return null;
-      return <div style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:6, padding:'8px 16px', ...rule}}>{tags}</div>;
-    },
     properties: () => {
       const props = cs.properties.filter(x => x.enabled).map(x => (properties || []).find(p => p.key === x.key)).filter(Boolean);
       if(!props.length) return null;
@@ -250,7 +238,10 @@ function RecordCard({kind, record, row, acts = [], settings, properties, onQuick
           {props.map(p => (
             <div key={p.key} style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:12}}>
               <span style={{fontSize:12.5, color:T.attioMuted, flexShrink:0}}>{p.label}</span>
-              <span style={{fontSize:12.5, color:T.attioText, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{(p.extended ? extendedValueText(p.key, record) : formatPropertyValueOf(p, r[p.key])) || '—'}</span>
+              {p.key === 'mergeStatus' && record.mergeStatus
+                ? <span {...stop} style={{fontSize:12.5, color:T.attioText, minWidth:0}}><MergeStatusValue object={kind.object} id={record.id} value={record.mergeStatus}/></span>
+                : urlProp(p) && urlHref(r[p.key]) ? <UrlButton href={urlHref(r[p.key])} small/>
+                : <span style={{fontSize:12.5, color:T.attioText, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{(p.extended ? extendedValueText(p.key, record) : formatPropertyValueOf(p, r[p.key])) || '—'}</span>}
             </div>
           ))}
         </div>
@@ -319,12 +310,7 @@ function RecordCard({kind, record, row, acts = [], settings, properties, onQuick
     </div>
   );
 }
-const DEAL_RECORD_KIND = {object:'deals', get noun(){ return typeNoun('deals', 'deal'); }, dataAttr:'data-deal-id', defaults:() => DEFAULT_DEAL_CARD_SETTINGS(), dropdowns:DEAL_DROPDOWNS, cardRow:(row) => dealCardRow(row),
-  tags:(deal, cs) => {
-    const hc = DEAL_HEALTH[deal.health];
-    return [cs.tags.health && hc && <span key="h" title={`Deal Health: ${deal.health}`} style={{...cardTag, padding:'0 9px', border:`1.5px solid ${hc}`, color:hc}}>{deal.health}</span>,
-      cs.tags.dealScore && <LeadScoreTag key="s" title="Deal Score" value={deal.dealScore}/>];   // not calculated yet: 0
-  }};
+const DEAL_RECORD_KIND = {object:'deals', get noun(){ return typeNoun('deals', 'deal'); }, dataAttr:'data-deal-id', defaults:() => DEFAULT_DEAL_CARD_SETTINGS(), dropdowns:DEAL_DROPDOWNS, cardRow:(row) => dealCardRow(row)};
 function DealCard({deal, ...rest}){ return <RecordCard kind={DEAL_RECORD_KIND} record={deal} {...rest}/>; }
 
 /* `contacts`, `contactActivities`, `profileStore`: the shared Contact records, their activity and
@@ -340,6 +326,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   const cardProps = React.useMemo(()=>[...dealCardProperties(props), ...extendedProps()], [props]);
   // Deal Owner: activated users (names still resolve for owners who were deactivated later).
   const owners = data.users.filter(u => u.status === 'Activated');
+  const assignable = assignableUsers(data.users, data);   // who may be picked as owner or assignee: a seat holder (decision 20)
   const ownerName = (id) => (data.users.find(u => u.id === id) || {}).name || '';
   const pipelineOf = (id) => pipelines.find(p => p.id === id);
 
@@ -348,7 +335,9 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   const [stub, setStub] = React.useState(null);
   /* Deal Detail: which deal is open and how (side panel / full screen), by id like Contacts. */
   // A deal opens straight on its detail page (2026-11-17), not in the side panel first; the page can still be collapsed into the side panel and expanded again.
-  const [detail, setDetail] = React.useState(null);   // {id, mode:'panel'|'full', tab?}
+  // The address keeps the open deal, its mode and tab (router.jsx): a reload opens it again, Back / Forward move between them.
+  const [detail, setDetail] = React.useState(() => routeRecordAtLoad('deals', routeFindIn(deals)));   // {id, mode:'panel'|'full', tab?}
+  useRouteRecord('deals', detail, setDetail, routeFindIn(deals));
   // Deal side panel layout (Layout Settings from the deal's ⋯ menu) — one setting for every deal.
   const [panelSettings, setPanelSettings] = usePersistedState('panel:deals', () => defaultDealPanelSettings(props), quietPanelSettings);
   const [panelDraft, setPanelDraft] = React.useState(null);
@@ -371,14 +360,17 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   /* Filter by associated object → Contacts: every Contact filter property (Contacts' own list),
      read from the deal's contact — each row carries it. */
   const contactAssoc = React.useMemo(()=>assocFilterSchema('Contacts', typeSingular('contacts', 'Lead'), customContactSchema(objectFormProperties(data, 'contacts')), undefined, typePlural('contacts', 'Leads')), [data.properties, data.objects]);
+  // …and → Customers (2026-11-27 — every record type filters on the other two, as Customers did).
+  const customerAssoc = React.useMemo(()=>assocFilterSchema('Customers', typeSingular('customers', 'Customer'), customerFilterSchema(data),
+    `Has associated ${typePlural('customers', 'Customers').toLowerCase()}`, typePlural('customers', 'Customers')), [data.properties, data.pipelines, data.users, data.objects]);
   // A deal's contacts; the first is its person (Customer Profile, emails, calls).
   const contactsOfDeal = (d) => contactIdsOf(d).map(id => contacts.find(c => sameId(c.id, id))).filter(Boolean);
   // With the worked-out Deal properties: Associated Contact / Customer and Last Activity Date.
-  const rows = React.useMemo(()=>deals.map(d => { const cs = contactsOfDeal(d);
-    return withAssocRecords({...toRow(d), contact:cs.map(c => c.name).join(', '), customers:customers.filter(x => (x.dealIds || []).includes(d.id)).map(x => x.name).join(', '), lastActivity:latestActivityDate((activities || {})[d.id])},
-      'Contacts', cs.map(contactView)); }), [deals, pipelines, data.users, contacts, customers, activities]);
+  const rows = React.useMemo(()=>deals.map(d => { const cs = contactsOfDeal(d), custs = customers.filter(x => (x.dealIds || []).includes(d.id));
+    return withAssocRecords(withAssocRecords({...toRow(d), contact:cs.map(c => c.name).join(', '), customers:custs.map(x => x.name).join(', '), lastActivity:latestActivityDate((activities || {})[d.id])},
+      'Contacts', cs.map(contactView)), 'Customers', custs.map(x => customerRowOf(data, x, contacts, deals))); }), [deals, pipelines, data.users, contacts, customers, activities]);
   const byId = React.useMemo(()=>new Map(deals.map(d => [d.id, d])), [deals]);
-  const schema = React.useMemo(()=>withScopeFilters(withAssocFilters(dealSchema(props, pipelines, owners), contactAssoc), data, 'deals'), [props, pipelines, data, contactAssoc]);
+  const schema = React.useMemo(()=>withScopeFilters(withAssocFilters(withAssocFilters(dealSchema(props, pipelines, owners), contactAssoc), customerAssoc), data, 'deals'), [props, pipelines, data, contactAssoc, customerAssoc]);
 
   // `returnTo`: opened from a workflow event, which comes back when the deal closes.
   // While the side panel is open, another deal clicked in the list takes its place there.
@@ -397,11 +389,11 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   /* The deal ⋯ menu — the one record menu (DealActionsMenu); Layout Settings only on the
      deal itself. Same menu on the table row, the board card and the deal. */
   const dealMenu = (d, onViewSettings) => <DealActionsMenu deal={byId.get(d.id) || d} contact={contactOf(d)} onTool={(key)=>dealToolAction(key, d)}
-    onCreateCustomer={onCreateCustomer && (()=>onCreateCustomer({deal:byId.get(d.id), contact:contactOf(d)}))}
+    onCreateCustomer={onCreateCustomer && (()=>associatedCreateCan('deals', byId.get(d.id) || d) ? onCreateCustomer({deal:byId.get(d.id), contact:contactOf(d)}) : showToast(`You can't create records from this ${typeNoun('deals', 'deal')}`))}
     // Create Referral Deal: the Add Deal form, empty — the referral is another person's deal; the new deal keeps this one as its referrer.
     onCreateReferral={()=>setForm({mode:'add', initial:null, referredBy:{object:'deals', id:d.id}})}
     onEdit={()=>setForm({mode:'edit', id:d.id, initial:byId.get(d.id)})} onOwner={()=>setChangingOwner(byId.get(d.id))}
-    onEnrich={()=>setStub(`Enrich deal · ${d.name}`)} onDelete={()=>setPendingDelete(byId.get(d.id))}
+    onEnrich={()=>setStub(`Enrich deal · ${d.name}`)} onDelete={()=>recordCan('deals', byId.get(d.id) || d, 'delete') ? setPendingDelete(byId.get(d.id)) : showToast(`You can't delete this ${typeNoun('deals', 'deal')}`)}
     onStub={(t)=>setStub(`${t} · ${d.name}`)} onCopied={showToast} onViewSettings={onViewSettings}/>;
   /* Tools in the ⋯ menu: Task and Note open the deal on that tab with its form; File and Quote, on
      the Files and Quotes tabs. Calling, Email and Meeting aren't defined for deals yet (placeholder). */
@@ -418,8 +410,8 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   const [pendingDelete, setPendingDelete] = React.useState(null);   // the deal being deleted
   // Quick actions: Change Deal Owner and Go to contact work; the others aren't defined for Deals yet.
   // Quick actions run what their ⋯ menu items run.
-  const onQuick = (key, d) => runQuickAction(key, {onTool:(k)=>dealToolAction(k, d), onOwner:()=>setChangingOwner(byId.get(d.id)), onGoToContact:()=>goToContact(d),
-    onCreateCustomer: onCreateCustomer && (()=>onCreateCustomer({deal:byId.get(d.id), contact:contactOf(d)})), onStub:(l)=>setStub(`${l} · ${d.name}`)}, quickActionLabel('deals', key));
+  const onQuick = (key, d) => runQuickAction(key, {onTool:(k)=>dealToolAction(k, d), onOwner:()=>setChangingOwner(byId.get(d.id)), onGoToContact:()=>goToContact(d), goTo:(t)=>goToLinked('deals', byId.get(d.id) || d, t),
+    onCreateCustomer: onCreateCustomer && (()=>associatedCreateCan('deals', byId.get(d.id) || d) ? onCreateCustomer({deal:byId.get(d.id), contact:contactOf(d)}) : showToast(`You can't create records from this ${typeNoun('deals', 'deal')}`)), onStub:(l)=>setStub(`${l} · ${d.name}`)}, quickActionLabel('deals', key));
   // The pipelines in view (Violations): the Board's, or those of the listed deals.
   const viewPipelines = (v) => v.mode === 'board' ? [v.pipelineId] : [...new Set(v.rows.map(r => (byId.get(r.id) || {}).pipeline).filter(Boolean))];
   /* Bulk Actions (bulkActions.jsx): edit through setDeals (owner history, workflows); delete as the
@@ -439,6 +431,8 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
     renderCell: (key, r) => key === 'name' ? <span data-deal-id={r.id} style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%'}}>
         <ContactName name={r.name} onOpen={()=>openDeal(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
       : key === 'amount' ? moneyText(r.amount, r.currency) || '—'
+      // Status: the pill Leads and Customers show (2026-11-27).
+      : key === 'status' && r.status ? <StatusPill status={r.status} map={STATUS_PILLS}/>
       // Referred By: the referrer's name, opening that record.
       : key === 'referrer' && r.referrer && r.referredBy ? <HubRecordLink object={r.referredBy.object} id={r.referredBy.id} name={r.referrer}/> : undefined,
     renderActions: (r) => dealMenu(r),
@@ -459,15 +453,19 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
     if(form.mode !== 'edit') return saveNow(vals, assocList, links);
     const before = byId.get(form.id) || form.initial || {};
     const typed = vals.lostReason && vals.lostReason !== before.lostReason ? vals.lostReason : undefined;
-    withLostReason(data, before, vals, (extra) => saveNow({...vals, ...extra}, assocList, links), typed);
+    withLostReason(data, before, vals, (extra) => saveNow({...vals, ...extra}, assocList, links), typed, 'deals');
   };
   const saveNow = (vals, assocList, links) => {
     const assoc =(assocList || []).find(a => a.object === 'contacts'), custLink = (assocList || []).find(a => a.object === 'customers');
     const amount = vals.amount === '' || vals.amount == null ? '' : Number(vals.amount);
     if(form.mode === 'edit'){
-      // Its contacts, as picked on the form (Associated Contact).
-      const picked = editLinks.length ? linkFieldIds(editLinks, links || {}).contacts : null;
-      setDeals(ds => ds.map(d => d.id === form.id ? {...d, ...vals, amount, ...(picked ? {contactIds:picked} : {})} : d));
+      // Its leads and customers, as picked on the form (App's recordForms, 2026-11-27).
+      setDeals(ds => ds.map(d => d.id === form.id ? {...d, ...vals, amount} : d));
+      if(links && editLinks.length && hub && hub.recordForms) hub.recordForms.setLinks('deals', form.id, linkFieldIds(editLinks, links));
+    } else if(hub && hub.recordForms){
+      /* Add Deal (and Create Referral Deal): saved as every Add form is — its associated leads and
+         customers, existing or new (App's recordForms.saveNew, 2026-11-27). */
+      hub.recordForms.saveNew('deals', vals, assocList, form.referredBy ? {referredBy:form.referredBy} : undefined);
     } else {
       const id = newRecordId('deals');   // never reused (store.jsx)
       // Its contact: none, the one chosen, or the one created with it — else, linked to a customer, that customer's person.
@@ -492,17 +490,10 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   const creatable = creationAssociations(data, 'deals');
   const linkRecs = {contacts, deals, customers};
   const takesDeal = (object, r) => canLink(linkRecs, object, r, 'deals', NEW_RECORD);
-  // Edit deal: its Associated Contact(s), as many as the link allows.
-  const editLinks = React.useMemo(() => form && form.mode === 'edit' && form.initial ? recordLinkFields(linkRecs, 'deals', form.initial, ['contacts']) : [], [form]);
-  const association = [
-    ...(creatable.includes('contacts') ? [{object:'contacts', noun:'lead',
-      existing:contacts.filter(c => takesDeal('contacts', c)).map(c => recordOption(c)),
-      pull:(id) => { const c = contacts.find(x => x.id === id) || {}; return {name:c.name || '', email:c.email || '', phone:c.phone || ''}; },
-      fields:objectFormProperties(data, 'contacts').filter(p => p.onCreate),
-      optionsFor:(p) => ({owner:ownerUserOptions(data.users), contactType:CONTACT_TYPE_STAGES.map(s => s.value)})[p.key] || p.options || []}] : []),
-    ...(creatable.includes('customers') ? [{object:'customers', noun:'customer', existingOnly:true,
-      existing:customers.filter(c => takesDeal('customers', c)).map(c => recordOption(c))}] : []),
-  ];
+  // Edit deal: its Associated Leads and Customers, as many as the links allow (2026-11-27).
+  const editLinks = React.useMemo(() => form && form.mode === 'edit' && form.initial ? recordFormLinkFields(linkRecs, 'deals', byId.get(form.id) || form.initial) : [], [form]);
+  // Add Deal: an associated lead and / or customer — existing or new (contactActions.jsx recordFormAssociation).
+  const association = recordFormAssociation(data, linkRecs, 'deals');
 
   // A deal's activity as the acting user may see it (tool permissions on the deal).
   const actsFor = (d) => visibleActivities('deals', d, activities[d.id]);
@@ -511,7 +502,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   // Card Settings: the shared modal with the Deal card kind; the preview is a real deal's card.
   const sample = deals.find(d => d.health === 'At Risk' && (activities[d.id] || []).length) || deals[0];
   const dealCardKind = {object:'deals', sections:DEAL_CARD_SECTIONS, quickActionLabels:quickActionLabels('deals'),
-    tags:DEAL_TAGS, dropdowns:DEAL_DROPDOWNS, smartFeatures:CARD_SMART_FEATURES,
+    dropdowns:DEAL_DROPDOWNS, smartFeatures:CARD_SMART_FEATURES,
     relatedOptions:(ps) => [...DEAL_RELATED_FIELDS, ...ps.filter(p => !p.extended && !DEAL_RELATED_FIELDS.some(f => f.key === p.key))],
     renderPreview:(draft) => sample && <DealCard deal={sample} row={toRow(sample)} acts={actsFor(sample)} settings={draft} properties={cardProps}/>};
 
@@ -528,27 +519,27 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
             const pipeline = pipelineOf(pipelineId) || pipelines[0];
             // The board shows the selected pipeline's deals; the filters and search still apply.
             const onBoard = filtered.map(r => byId.get(r.id)).filter(d => d && recordInPipeline(pipeline, d));
-            return <ContactBoard rows={onBoard} search={search} pipeline={pipeline} searchKeys={['name']} noun={typeNoun('deals', 'deal')} bulk={dealBulk.board(pipeline)}
+            return <ContactBoard rows={onBoard} search={search} pipeline={pipeline} searchKeys={RECORD_SEARCH_KEYS} noun={typeNoun('deals', 'deal')} bulk={dealBulk.board(pipeline)}
               onChangeStage={(id, stageId)=>{
                 const d0 = deals.find(d => d.id === id);
-                if(d0 && !stageMoveCan('deals', d0)) return hub && hub.toast(`You can't move this ${typeNoun('deals', 'deal')} between stages`);
+                if(d0 && !stageMoveCan('deals', d0, pipeline.id)) return hub && hub.toast(`You can't move this ${typeNoun('deals', 'deal')} between stages`);
                 // Into a Lost stage: its Lost Reason first (board.jsx withLostReason).
-                withLostReason(data, d0, {pipeline:pipeline.id, stage:stageId}, (extra) => setDeals(ds => ds.map(d => d.id === id ? {...withStage(pipeline, d, stageId), ...extra} : d)));
+                withLostReason(data, d0, {pipeline:pipeline.id, stage:stageId}, (extra) => setDeals(ds => ds.map(d => d.id === id ? {...withStage(pipeline, d, stageId), ...extra} : d)), undefined, 'deals');
               }}
-              onAddToStage={(pl, stageId)=>setForm({mode:'add', initial:withStage(pl, {}, stageId)})}
+              onAddToStage={recordCreateCan('deals') ? (pl, stageId)=>setForm({mode:'add', initial:withStage(pl, {}, stageId)}) : undefined}
               renderCard={(d, ui) => card(d, cardSettings, ui)}/>;
           }}}
         actions={(btn, view) => <>
-          <button onClick={()=>{ const r = view.exportCsv(); logExport('deals', r.count, `${typePlural('deals', 'Deals')} → ${r.name}`); }} style={btn}><Icon name="export" size={13} color={T.gray600}/> Export</button>
-          <NewButton label={`New ${typeSingular('deals', 'Deal')}`} onClick={()=>setForm({mode:'add', initial:null})}/>
+          <RecordExportMenu object="deals" style={btn} onExport={()=>{ const r = view.exportCsv(); logExport('deals', r.count, `${typePlural('deals', 'Deals')} → ${r.name}`); }}/>
+          {recordCreateCan('deals') && <NewButton label={`New ${typeSingular('deals', 'Deal')}`} onClick={()=>setForm({mode:'add', initial:null})}/>}
         </>}
         filterControls={(v) => <><MergeCasesButton object="deals"/><ViolationsButton object="deals" pipelines={viewPipelines(v)} active={violationMode} onClick={()=>setViolationMode(!violationMode)}/></>}
         overlay={(v) => violationMode && <ViolationPanel object="deals" pipelines={viewPipelines(v)} onClose={()=>setViolationMode(false)}/>}/>
       {form && <ContactFormModal mode={form.mode} initial={form.initial} properties={props} noun={typeNoun('deals', 'deal')} title={form.referredBy ? createReferralLabel('deals') : undefined}
         canEditField={form.mode === 'edit' ? (p)=>fieldEditCan('deals', form.initial, p) : undefined}
         optionsFor={formOptions} adjust={adjust} association={association} onCancel={()=>setForm(null)} onSave={save}
-        links={editLinks} initialLinks={linkFieldValues(editLinks, {contacts:contactIdsOf(form.initial)})}/>}
-      {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('deals', 'Deal')} users={owners} ownerName={ownerName} onClose={()=>setChangingOwner(null)}
+        links={editLinks} initialLinks={linkFieldValues(editLinks, recordFormLinkIds(linkRecs, 'deals', form.mode === 'edit' ? byId.get(form.id) || form.initial : null))}/>}
+      {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('deals', 'Deal')} users={assignable} ownerName={ownerName} onClose={()=>setChangingOwner(null)}
         onSave={(owner) => { changeOwner(changingOwner.id, owner); setChangingOwner(null); }}/>}
       {dealBulk.bulkModal}
       {/* Delete Deal: its activity goes with it; its customers stay, no longer linked to it. */}
@@ -580,7 +571,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
         return <RecordAccessCtx.Provider value={{object:'deals', record:dd}}><DealDetail key={dd.id} mode={detail.mode} deal={dd} view={view} acts={acts} contact={contact} contacts={dcontacts} activityViews={activityViews}
           profiles={profileStore ? profileStore.profiles[profileHolderId('deals', dd)] : undefined} props={props} settings={settings}
           menu={dealMenu(dd, ()=>setPanelDraft(JSON.parse(JSON.stringify(settings))))}
-          requestedTab={detail.tab} team={owners.map(u => u.name)}
+          requestedTab={detail.tab} team={assignable.map(u => u.name)}
           customers={customersOf(dd.id).map(c => customerListRow(c, data))} onOpenCustomer={(x)=>onOpenCustomer && onOpenCustomer(x.id, detail.mode)}
           onQuick={(key)=>onQuick(key, dd)}
           onOpenContact={(c)=>onOpenContact ? onOpenContact(c.id, detail.mode) : setStub(c.name)} onCopied={showToast}
@@ -631,4 +622,4 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   );
 }
 
-Object.assign(window, {pipelineFormOptions, pipelineFormAdjust, RecordCard, DealCard, DEAL_RECORD_KIND, dealCardRow, DEAL_DROPDOWNS, DEAL_CARD_SECTIONS, dealCardProperties, DEAL_TAGS, DEAL_RELATED_FIELDS, dealFormOptions, dealFormAdjust, dealRowOf, dealFilterSchema, withWorkflowSampleCalls, DealsModule, SAMPLE_DEALS, SAMPLE_DEAL_ACTIVITIES, DEFAULT_DEAL_CARD_SETTINGS, DEAL_CURRENCY});
+Object.assign(window, {pipelineFormOptions, pipelineFormAdjust, RecordCard, DealCard, DEAL_RECORD_KIND, dealCardRow, DEAL_DROPDOWNS, DEAL_CARD_SECTIONS, dealCardProperties, DEAL_RELATED_FIELDS, dealFormOptions, dealFormAdjust, dealRowOf, dealFilterSchema, withWorkflowSampleCalls, DealsModule, SAMPLE_DEALS, SAMPLE_DEAL_ACTIVITIES, DEFAULT_DEAL_CARD_SETTINGS, DEAL_CURRENCY});

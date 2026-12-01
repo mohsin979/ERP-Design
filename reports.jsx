@@ -16,6 +16,11 @@
    or PDF — kept in `reportSends`), Share (with users and teams — AssignPeopleModal; it shows under
    their Shared with Me with its search and filters, and they're told in their bell — kept in
    `reportShares`). The email composer's attachments also offer Attach Report (CSV and / or PDF).
+   Permissions (2026-11-26, Edit Permissions → Reports — usersTeams.jsx reportCan, reportActionCan;
+   the Ask Spring box is Spring → Reports, springCan — Spring opens only reports the person may view): per
+   report, View, Download & Export (Download PDF, Export CSV), Send (Send and the composer's Attach
+   Report), Share. A report shared with the person opens whatever its toggle. Nothing ticked and
+   nothing shared: no Reports in the navigation (nav.jsx).
 
    Counted from what the viewer may see (each record's View permission, each activity's
    visibility). His definitions: Lead Conversion Rate = leads that became a customer ÷ leads
@@ -59,7 +64,8 @@ function rptRecordRows(hub, object){
 }
 // Every call, email, meeting, task and note the viewer may see, with the record it's on and who did it.
 function rptActivityRows(hub){
-  return hubActivities(hub).filter(e => RPT_TYPES.includes(e.act.type) && visibleActivities(e.object, e.record, [e.act]).length).map(e => {
+  // Only on records the viewer may see (Records → View — 2026-12-01, the audit), with that tool's View.
+  return hubActivities(hub).filter(e => RPT_TYPES.includes(e.act.type) && recordSeen(e.object, e.record.id) && visibleActivities(e.object, e.record, [e.act]).length).map(e => {
     const a = e.act, at = rptDate(a.at), view = {...e.record, owner:rptOwner(e.record)};
     const actor = activityActor(a, view);
     const rep = a.type === 'task' ? (a.assignee || (actor && actor.name) || '') : actor && actor.kind !== 'customer' ? actor.name : '';
@@ -223,7 +229,8 @@ function rptGoal(def, hub, rows){
   const data = hub.data, g = goalsOf(data), period = g.period || 'monthly', [from, to] = goalPeriodRange(period);   // [start, end) in ms
   const inPeriod = rows.filter(r => r.createdAt && r.createdAt.getTime() >= from && r.createdAt.getTime() < to);
   const users = (data.users || []).filter(u => u.status === 'Activated' || !u.status);
-  const target = (level, id) => typeof dealsGoalTarget === 'function' ? dealsGoalTarget(data, {level, id, period}) : null;
+  // Targets show with Settings → Goals → View Goals (2026-12-01, the audit); without it the report counts deals only.
+  const target = (level, id) => typeof dealsGoalTarget === 'function' && goalsCan('view') ? dealsGoalTarget(data, {level, id, period}) : null;
   let groups = users.map(u => { const mine = inPeriod.filter(r => r.owner === u.name), goal = target('user', u.id);
     return {key:u.id, label:u.name, rows:mine, count:mine.length, goal:goal == null ? null : Math.round(goal), value:goal ? Math.round(mine.length / goal * 1000) / 10 : null}; })
     .filter(x => x.count || x.goal);
@@ -368,7 +375,8 @@ function reportForRequest(text){
   const ask = [...new Set(rptWords(text))];
   if(!ask.length) return null;
   let best = null;
-  REPORTS.forEach(r => {
+  // Only the reports the person may view (Edit Permissions → Reports, 2026-11-26).
+  REPORTS.filter(r => reportCan(r.id)).forEach(r => {
     const own = [...new Set(rptWords(r.name))];
     const hit = ask.filter(w => own.includes(w)).length;
     if(!hit) return;
@@ -383,7 +391,7 @@ function ReportPickerModal({onPick, onClose}){
   const hub = useRecordHub();
   const [query, setQuery] = React.useState('');
   const q = query.trim().toLowerCase();
-  const groups = [...REPORT_GROUPS.map(g => ({id:g.id, label:g.label, items:REPORTS.filter(r => r.group === g.id).map(r => ({page:`reports.${r.id}`, name:r.name}))})),
+  const groups = [...REPORT_GROUPS.map(g => ({id:g.id, label:g.label, items:REPORTS.filter(r => r.group === g.id && reportCan(r.id)).map(r => ({page:`reports.${r.id}`, name:r.name}))})),
     {id:'shared', label:'Shared with Me', items:sharedWithMe(hub.data).map(x => ({page:`reports.shared.${x.id}`, name:x.name, sub:`Shared by ${x.by}`}))}]
     .map(g => ({...g, items:g.items.filter(it => !q || it.name.toLowerCase().includes(q))})).filter(g => g.items.length);
   return ReactDOM.createPortal(
@@ -431,9 +439,10 @@ function ReportsHome({navigate}){
     <div style={{flex:1, minWidth:0, minHeight:0, overflowY:'auto', background:T.pageBg}}>
       <div style={{maxWidth:760, margin:'0 auto', padding:'72px 24px 40px', display:'flex', flexDirection:'column', gap:20}}>
         <span style={{fontSize:22, fontWeight:600, color:T.attioText, textAlign:'center'}}>Reports</span>
-        <SpringAsk onAsk={ask} placeholder="Ask Spring to generate reports"/>
+        {/* Spring Access and the reports the person may view (or that were shared with them) — Edit Permissions → Reports. */}
+        {springCan('reports') && <SpringAsk onAsk={ask} placeholder="Ask Spring to generate reports"/>}
         {missed && <div role="status" style={{fontSize:13, color:T.attioText, textAlign:'center'}}>Spring couldn't find a report for "{missed.length > 80 ? missed.slice(0, 77) + '…' : missed}".</div>}
-        <div style={{display:'flex', justifyContent:'center'}}><StSecondary label="See Existing Reports" onClick={()=>setPicking(true)}/></div>
+        {(REPORTS.some(r => reportCan(r.id)) || sharedWithMe(hub.data).length > 0) && <div style={{display:'flex', justifyContent:'center'}}><StSecondary label="See Existing Reports" onClick={()=>setPicking(true)}/></div>}
       </div>
       {picking && <ReportPickerModal onPick={(page)=>{ setPicking(false); navigate(page); }} onClose={()=>setPicking(false)}/>}
     </div>
@@ -448,7 +457,9 @@ const rptFiltersText = (filters, props) => (filters && filters.nodes || []).filt
 function ReportPage({pageId, navigate}){
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), logExport = useRecordExportLog();
   const shareId = pageId.startsWith('reports.shared.') ? pageId.slice('reports.shared.'.length) : null;
-  const share = shareId ? reportSharesOf(hub.data).find(s => s.id === shareId) : null;
+  // A shared report opens for the people it was shared with (and whoever shared it) — not for anyone with its address (2026-12-01, the audit).
+  const share = shareId ? (() => { const x = reportSharesOf(hub.data).find(s => s.id === shareId), me = accessUser();
+    return x && (!me || x.by === me.name || x.by === CURRENT_USER.name || assignedUserIds(x.to, hub.data).includes(me.id)) ? x : null; })() : null;
   const def = reportById(share ? share.reportId : pageId.replace(/^reports\./, '')) || REPORTS[0];
   const [search, setSearch] = React.useState(share ? share.search || '' : '');
   const [filters, setFilters] = React.useState(() => share && share.filters ? share.filters : EMPTY_FILTERS());
@@ -462,14 +473,20 @@ function ReportPage({pageId, navigate}){
   const res = React.useMemo(() => runReport(def, hub, {search, filters, unit}), [def, hub.records, hub.activities, hub.data, search, filters, unit]);
   const drill = drillKey != null && res.groups ? res.groups.find(g => g.key === drillKey) || null : null;
   const filtersText = rptFiltersText(filters, res.filterProps);
+  /* A report that lists records exports, downloads and sends only with that record type's Export tick
+     too, and each is logged in Import & Export History (2026-12-01, decision 15). */
+  const srcObject = rptSourceObject(def.source), recordExportOk = !srcObject || exportCan(srcObject);
+  const logOut = (how) => { if(srcObject) logExport(srcObject, (drill ? drill.rows : res.rows).length, `Reports → ${def.name}${how ? ` · ${how}` : ''}`); };
   const exportCsv = () => {
+    if(!recordExportOk) return hub.toast("You can't export these records");
     downloadCsv(rptLines(def, res, drill), rptFileName(def, drill));
-    const object = rptSourceObject(def.source);
-    if(object) logExport(object, (drill ? drill.rows : res.rows).length, `Reports → ${def.name}`);
+    logOut('CSV');
     hub.toast('Report exported');
   };
   const downloadPdf = async () => {
     if(pdfBusy) return;
+    if(!recordExportOk) return hub.toast("You can't export these records");
+    logOut('PDF');
     setPdfBusy(true);
     try {
       const blob = await reportPdfBlob(def, res, drill, filtersText);
@@ -482,11 +499,12 @@ function ReportPage({pageId, navigate}){
   const controls = (
     <div style={{display:'flex', alignItems:'center', gap:8}}>
       {def.by === 'time' && !drill && <div style={{width:110}}><Dropdown value={res.unit} options={RPT_TIME_UNITS} onChange={(v)=>v && setUnit(v)} ariaLabel="Group by"/></div>}
-      <button onClick={downloadPdf} disabled={pdfBusy} style={{...toolbarButton, ...(pdfBusy ? {cursor:'default', color:T.gray600} : {})}}>
-        {pdfBusy ? <Spinner size={13} color={T.gray600}/> : <Icon name="files" size={13} color={T.gray600}/>} Download PDF</button>
-      <button onClick={exportCsv} style={toolbarButton}><Icon name="export" size={13} color={T.gray600}/> Export CSV</button>
-      <button onClick={()=>setSending(true)} style={toolbarButton}><Icon name="envelope" size={13} color={T.gray600}/> Send</button>
-      <button onClick={()=>setSharing(true)} style={toolbarButton}><Icon name="usersThree" size={13} color={T.gray600}/> Share</button>
+      {/* Download & Export, Send, Share — each its own permission, per report (Edit Permissions → Reports, 2026-11-26). */}
+      {reportActionCan('export', def.id) && recordExportOk && <button onClick={downloadPdf} disabled={pdfBusy} style={{...toolbarButton, ...(pdfBusy ? {cursor:'default', color:T.gray600} : {})}}>
+        {pdfBusy ? <Spinner size={13} color={T.gray600}/> : <Icon name="files" size={13} color={T.gray600}/>} Download PDF</button>}
+      {reportActionCan('export', def.id) && recordExportOk && <button onClick={exportCsv} style={toolbarButton}><Icon name="export" size={13} color={T.gray600}/> Export CSV</button>}
+      {reportActionCan('send', def.id) && recordExportOk && <button onClick={()=>setSending(true)} style={toolbarButton}><Icon name="envelope" size={13} color={T.gray600}/> Send</button>}
+      {reportActionCan('share', def.id) && <button onClick={()=>setSharing(true)} style={toolbarButton}><Icon name="usersThree" size={13} color={T.gray600}/> Share</button>}
     </div>
   );
   const shareTo = (to) => {
@@ -497,6 +515,8 @@ function ReportPage({pageId, navigate}){
     if(engineCtx && engineCtx.api && engineCtx.api.notifyUsers) engineCtx.api.notifyUsers(ids, def.name, `${CURRENT_USER.name} shared the report ${def.name} with you.`, null, null, 'reportShared');
     setSharing(false); hub.toast(`Shared with ${bulkPlural(ids.length, 'person', 'people')}`);
   };
+  // A report the person may not view (and that wasn't shared with them) doesn't open (Edit Permissions → Reports).
+  if(!share && !reportCan(def.id)) return <div style={{flex:1, display:'flex', alignItems:'center', justifyContent:'center'}}><EmptyState title="You don't have access to this report"/></div>;
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', background:'#fff'}}>
       <RecordSchema.Provider value={{properties:[], filterProps:res.filterProps, selectValues:res.selectValues, noun:'record', associated:false, boards:false, selectable:false}}>
@@ -582,7 +602,7 @@ function ReportRecordsTable({def, rows}){
 
 /* Send: to any email addresses, the report attached as CSV and / or PDF; kept in `reportSends`. */
 function SendReportModal({def, res, drill, filtersText, onClose}){
-  const hub = useRecordHub();
+  const hub = useRecordHub(), logExport = useRecordExportLog();
   const [to, setTo] = React.useState('');
   const [subject, setSubject] = React.useState(`Report: ${def.name}${drill ? ` · ${drill.label}` : ''}`);
   const [message, setMessage] = React.useState('');
@@ -595,6 +615,8 @@ function SendReportModal({def, res, drill, filtersText, onClose}){
     setBusy(true);
     try {
       const files = await reportAttachments(def, res, drill, fmt, filtersText);
+      // Logged in Import & Export History, as an export (decision 15).
+      { const object = rptSourceObject(def.source); if(object) logExport(object, (drill ? drill.rows : res.rows).length, `Reports → ${def.name} · Sent`); }
       const entry = {id:`rsend-${Date.now().toString(36)}`, reportId:def.id, to:addresses, subject:subject.trim(), message:message.trim(),
         attachments:files.map(f => ({name:f.name, size:f.size, mime:f.mime})), by:CURRENT_USER.name, at:new Date().toISOString()};
       hub.setData(d => ({...d, reportSends:[entry, ...((d.reportSends) || [])].slice(0, 200)}));
@@ -619,10 +641,12 @@ function SendReportModal({def, res, drill, filtersText, onClose}){
 /* Attach Report (the email composer's attachments): a report, as CSV and / or PDF, counted for the sender. */
 function ReportAttachModal({onAttach, onClose}){
   const hub = useRecordHub();
-  const [reportId, setReportId] = React.useState(REPORTS[0].id);
+  // Only the reports the person may view and send (Edit Permissions → Reports).
+  const viewable = REPORTS.filter(r => reportCan(r.id) && reportActionCan('send', r.id));
+  const [reportId, setReportId] = React.useState((viewable[0] || {}).id || '');
   const [fmt, setFmt] = React.useState({csv:true, pdf:false});
   const [busy, setBusy] = React.useState(false);
-  const options = REPORTS.map(r => ({value:r.id, label:r.name, sub:(REPORT_GROUPS.find(g => g.id === r.group) || {}).label}));
+  const options = viewable.map(r => ({value:r.id, label:r.name, sub:(REPORT_GROUPS.find(g => g.id === r.group) || {}).label}));
   const attach = async () => {
     const def = reportById(reportId); if(!def || busy || !(fmt.csv || fmt.pdf)) return;
     setBusy(true);

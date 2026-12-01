@@ -46,7 +46,7 @@ const TOOL_PAGES = {
     row:(a) => ({subject:a.title || 'Meeting', meetingType:a.logged ? 'Meeting log' : 'Meeting', platform:a.platform || '', when: isOngoing(a) ? 'Ongoing' : isUpcoming(a) ? 'Upcoming' : 'Past',
       organiser:a.organizer || a.by || ''}),
     columns:[{key:'when', label:'When', width:110, filter:'select'}, {key:'meetingType', label:'Meeting Type', width:140, filter:'select'},
-      {key:'platform', label:'Platform', width:130, filter:'select'}, {key:'organiser', label:'Organizer', width:160, filter:'select'}],
+      {key:'platform', label:'Where', width:130, filter:'select'}, {key:'organiser', label:'Organizer', width:160, filter:'select'}],
     views:[viewFilter('tmeet-up', 'Upcoming', 'when', 'Upcoming'), viewFilter('tmeet-past', 'Past', 'when', 'Past'), {id:'tmeet-all', name:'All Meetings', sort:{key:'date', dir:'desc'}}],
     create:['Schedule Meeting', 'Log Meeting']},
   notes: {type:'note', noun:'note', label:'Note', first:{key:'subject', label:'Note', width:320},
@@ -158,10 +158,10 @@ function ToolActivityPage({pageId}){
 // The workspace's record types only, by their names (HOF Partners: Lead calls, Customer calls).
 // Title Case: "All Calls", "Contact Calls".
 const titleWord = (w) => w.charAt(0).toUpperCase() + w.slice(1);
-const RECORD_FEEDS = (noun) => [{id:'all', name:`All ${titleWord(noun)}s`}, ...hubObjects().map(o => ({id:o, name:`${HUB_NOUN[o]} ${titleWord(noun)}s`}))];
+const RECORD_FEEDS = (noun) => [{id:'all', name:`All ${titleWord(noun)}s`}, ...hubObjects().filter(recordTypeCan).map(o => ({id:o, name:`${HUB_NOUN[o]} ${titleWord(noun)}s`}))];   // only the record types they may see
 const byRecordFeed = (e, feed) => feed === 'all' || e.object === feed;
 // Emails' and Meetings' second level: by the record each is on.
-const SECOND_LEVEL = (plural) => [{id:'all', name:`All ${plural}`}, ...hubObjects().map(o => ({id:o, name:`${HUB_NOUN[o]} ${plural}`}))];
+const SECOND_LEVEL = (plural) => [{id:'all', name:`All ${plural}`}, ...hubObjects().filter(recordTypeCan).map(o => ({id:o, name:`${HUB_NOUN[o]} ${plural}`}))];
 const emailFolder = (a) => a.status === 'scheduled' ? 'scheduled' : a.direction === 'received' ? 'inbox' : 'sent';
 // Which emails a folder tab lists: Threads every sent and received email (not one still scheduled); the others their own.
 const emailInFolder = (a, folder) => folder === 'threads' ? emailFolder(a) !== 'scheduled' : emailFolder(a) === folder;
@@ -190,7 +190,7 @@ const LIST_PAGES = {
     inFeed:(e, feed) => meetingWhen(e.act) === feed, line:(a) => a.title || 'Meeting',
     when:(a) => new Date(a.scheduledFor || a.at), added:'Meeting added', byRecordType:true, search:(a) => [a.title, byName(a), a.body, a.platform],
     fields:(a) => ({meetingType:a.logged ? 'Meeting log' : 'Meeting', platform:a.platform || ''}),
-    filters:[{key:'meetingType', label:'Meeting Type', type:'select', ops:['is', 'isNot'], values:['Meeting', 'Meeting log']}, {key:'platform', label:'Platform', type:'select', ops:['is', 'isNot', 'isAnyOf']}],
+    filters:[{key:'meetingType', label:'Meeting Type', type:'select', ops:['is', 'isNot'], values:['Meeting', 'Meeting log']}, {key:'platform', label:'Where', type:'select', ops:['is', 'isNot', 'isAnyOf']}],
     byLabel:'Organizer', dateLabel:'Meeting Date'},
   // `tabs`: the record types as the tab strip, the note types — All, Client Request, Support, General — as the pills (2026-11-23).
   notes: {type:'note', noun:'note', addTab:'notes', feeds:NOTE_TYPE_TABS, get secondary(){ return SECOND_LEVEL('Notes'); }, tabs:true, inFeed:(e, feed) => noteInTab(e.act, feed), line:(a) => richTextPlain(a.body) || 'Note',
@@ -216,7 +216,7 @@ function listFilterSchema(page, rows){
    contact, a task's assignee, an email's sender (a received one: its record's owner), a meeting's
    organiser, a note's author. "My" keeps the current user's view; the others lead with the
    person, as on record pages, with the record beside it. */
-const VISIBILITY_TOOL = {call:'callLogs', task:'tasks', meeting:'meetings', note:'notes', email:null};
+const VISIBILITY_TOOL = {call:'callLogs', task:'tasks', meeting:'meetings', note:'notes', email:'emails'};   // emails: their own tool since 2026-12-01
 const SCOPE_RANK = {own:0, team:1, all:2};
 function visibilityScope(type){
   if(!ACCESS.user || !ACCESS.perms) return 'all';
@@ -227,14 +227,11 @@ function visibilityScope(type){
     if(!p || !p.enabled) return;
     const v = tool ? (p.tools && p.tools.enabled && p.tools[tool] && p.tools[tool].view) : p.view;
     if(!v || !v.on) return;
-    let rank = SCOPE_RANK[v.scope] ?? 0;
-    /* Emails have no tool permission of their own (they follow the record's View): on this page
-       they go no wider than the person's other activity tools — Call Logs, Meetings, Notes, Tasks
-       (2026-11-23: an employee's switch is My and My Team on every Tools page). */
-    if(!tool && p.tools && p.tools.enabled) Object.values(VISIBILITY_TOOL).filter(Boolean).forEach(k => { const t = p.tools[k] && p.tools[k].view;
-      if(t && t.on) rank = Math.min(rank, SCOPE_RANK[t.scope] ?? 0); });
+    // No wider than the record's own View (2026-12-01): a tool can't reach records the person can't see.
+    let rank = Math.min(SCOPE_RANK[v.scope] ?? 0, p.view && p.view.on ? SCOPE_RANK[p.view.scope] ?? 0 : 0);
     best = Math.max(best, rank);
   });
+  // Nothing they may view: just their own (the list is filtered by record and tool View anyway — useVisibility keep).
   return ['own', 'team', 'all'][Math.max(best, 0)];
 }
 // The person an activity belongs to (a user's name).
@@ -256,6 +253,8 @@ function useVisibility(hub, type){
   const [value, setValue] = React.useState({mode:'my', people:[]});
   const v = scope === 'own' ? {mode:'my', people:[]} : value;
   const keep = (e) => {
+    // First what the record's own tab would show (2026-12-01): a record they may see, and this tool's View on it.
+    if(e.record && (!recordSeen(e.object, e.record.id) || !activityVisible(e.object, e.record, e.act))) return false;
     const who = activityPerson(e);
     return v.mode === 'my' ? who === CURRENT_USER.name : v.mode === 'team' ? team.includes(who)
       : v.mode === 'specific' ? v.people.includes(who) : true;
@@ -343,7 +342,9 @@ function NewActivityPanel({what, initialObject, initialTarget, team, prefill, on
   const record = target.id != null ? hubRecord(hub, target.object, target.id) : null;
   const view = record && {...record, owner:userLabel(record.owner) || record.owner};
   const added = React.useRef(null);
-  const onAdd = (a) => { added.current = a; return record && hub.add(target.object, target.id, a); };
+  // Only on a record whose Tools → Create covers it (2026-12-01 — the page's "+ New …" added to any record).
+  const may = !record || canAdd(target.object, record, what);
+  const onAdd = (a) => { if(!may){ hub.toast(`You can't add this to that ${(HUB_NOUN[target.object] || 'record').toLowerCase()}`); return null; } added.current = a; return record && hub.add(target.object, target.id, a); };
   const finish = (id) => onDone(id, target, added.current);
   const phone = record ? (hubRecordPerson(hub, target.object, target.id) || {}).phone : null;
   const recordField = <CreateRecordField value={target} onChange={setTarget}/>;
@@ -415,7 +416,7 @@ function ListToolPage({pageId}){
     return what && canTrail(a, what) ? {what, el:<button key="primary" onClick={()=>runTrail(a, what)} style={btnPrimarySm()}>{TRAIL_ACTION_LABEL[what]}</button>} : null; };
   /* Notes (2026-11-23): tick notes — or Select All — and Ask Spring (noteTools.jsx); General and
      Client Request notes only. Spring's suggested actions open the usual forms on the note's record. */
-  const noteMode = pageId === 'notes';
+  const noteMode = pageId === 'notes' && springCan('notes');   // the ticks and Ask Spring are Spring's (Edit Permissions → Spring → Notes)
   const [picked, setPicked] = React.useState(() => new Set());
   const [spring, setSpring] = React.useState(false), [springTask, setSpringTask] = React.useState(null);
   const pickable = noteMode ? shown.filter(e => noteTypeOf(e.act) !== 'support') : [], pickedList = pickable.filter(e => picked.has(e.act.id));
@@ -423,6 +424,9 @@ function ListToolPage({pageId}){
     setSpring(false);
     if(action.kind === 'call') return hub.startCall(target);
     if(action.kind === 'email'){ setAdding(null); return setCompose({...target, draft:{subject:action.subject, body:action.body}}); }
+    // Spring's Schedule Meeting / Add Task: only where Tools → Create covers the record (2026-12-01).
+    { const rec = (hub.records[e.object] || []).find(r => String(r.id) === String(e.recordId));
+      if(rec && !canAdd(e.object, rec, action.kind === 'meeting' ? 'Schedule Meeting' : 'Task')) return hub.toast(`You can't add a ${action.kind === 'meeting' ? 'meeting' : 'task'} on this record`); }
     setCompose(null); setMeetingOn(target);
     if(action.kind === 'meeting') return setAdding('Schedule Meeting');
     setSpringTask({title:action.title, taskType:'To-do'}); setAdding('Task'); };
@@ -552,6 +556,7 @@ function TaskCard({e, onOpen, onDragStart, dragging, showAssignee}){
 /* The board — Not Started, In Progress, On Hold, Overdue (automatic), Completed —  — the Tasks module's and a record's Tasks tab's. `entries`: tasks as
    {act, object, recordId, record}; `onUpdate(entry, patch)`; `onOpen(entry)`. */
 function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
+  const hub = useRecordHub(), ra = useRecordAccess();
   const [drag, setDrag] = React.useState(null);     // the dragged task's id
   const [over, setOver] = React.useState(null);     // the column it's over
   const [rescheduling, setRescheduling] = React.useState(null);   // {e, date, time, status}: an overdue task moved to an open column needs a new due date
@@ -561,6 +566,9 @@ function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
     const e = entries.find(x => x.act.id === drag);
     setDrag(null); setOver(null);
     if(!e || state === 'overdue' || taskState(e.act) === state) return;
+    // Dragging changes the task: Tools → Tasks → Edit on its record, as its Start / Complete buttons (2026-12-01).
+    { const o = e.object || (ra && ra.object), r = e.record || (ra && ra.record);
+      if(o && r && !taskStatusCan(o, r, e.act)) return hub && hub.toast && hub.toast("You can't change this task"); }   // its assignee always may (decision 9)
     if(state === 'completed') return onUpdate(e, {status:'completed'});
     // Not Started, In Progress, On Hold: an overdue task needs a new due date first.
     if(isPastDue(e.act)) return setRescheduling({e, date:'', time:'', status:state});

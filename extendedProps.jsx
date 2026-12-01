@@ -74,6 +74,8 @@ function extendedValue(key, record){
     return v == null ? '' : Array.isArray(v) ? v.join(', ') : v;
   }
   const [, formId, fieldId] = key.split(':');
+  // A profile answer the person may not view is no value at all — not shown, sorted or filtered on (2026-12-01, the audit).
+  if(!profilePropViewCan(formId, fieldId)) return '';
   const cid = profileHolderId(object, record);
   if(cid == null) return '';
   const v = ((((WF_LIVE.profiles || {})[cid] || {})[formId] || {}).values || {})[fieldId];
@@ -93,6 +95,8 @@ function extendedValueText(key, record){
     return String(v);
   }
   if(key.startsWith('fm:')) return String(v);
+  // A profile answer the person may not view (Customer Profile Properties → View) shows blank.
+  if(key.startsWith('pf:')){ const [, formId, fieldId] = key.split(':'); if(!profilePropViewCan(formId, fieldId)) return ''; }
   const field = extendedFormField(key);
   const t = field ? pfFormat(field, v) : String(v);
   return t === '—' ? '' : t;

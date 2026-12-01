@@ -38,6 +38,9 @@
    For now everyone is a Super Admin with every branch (EVERYONE_SUPER_ADMIN) — and joins each CRM
    branch as a Super Admin on a Full Seat (usersTeams.jsx withSessionMember): the product is
    designed from that view; narrower access comes later.
+   ERP Admins (2026-11-26, ERP_ADMIN, erpAdmin.jsx): the vendor's admins — a hard-coded default
+   and those invited; every branch, no Organization or CRM user behind them, hidden from the
+   client; they start on their companies; only they change seats.
    Design-system pattern (ERP Settings): a settings page carries no title or explanation that
    repeats the menu it's opened from — only its controls (search, actions, the table).
 
@@ -51,10 +54,10 @@ const ALLOWED_EMAIL_DOMAINS = ['hofmigration.com', 'hof-global.com'];
 const ALLOWED_EMAIL_ADDRESSES = [];
 const emailDomain = (email) => String(email || '').trim().toLowerCase().split('@')[1] || '';
 const signInAllowed = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())
-  && (ALLOWED_EMAIL_DOMAINS.includes(emailDomain(email)) || ALLOWED_EMAIL_ADDRESSES.includes(String(email).trim().toLowerCase()));
+  && (ALLOWED_EMAIL_DOMAINS.includes(emailDomain(email)) || ALLOWED_EMAIL_ADDRESSES.includes(String(email).trim().toLowerCase()) || isErpAdminEmail(email));   // an ERP Admin's address too
 // Administrators of the open CRM instance (their Permission Preset) — Brand.
 const CRM_ADMIN_PRESETS = ['Super Admin', 'Admin'];
-const isCrmAdmin = () => CRM_ADMIN_PRESETS.includes(CURRENT_USER.role);
+const isCrmAdmin = () => isErpAdmin() || CRM_ADMIN_PRESETS.includes(CURRENT_USER.role);
 function signOut(){ reloadInto({session:null}); }
 
 /* The registry as React state: a change (ERP Settings, Brand, the People switcher) re-renders
@@ -68,7 +71,10 @@ function useOrg(){
 function setOrg(patch){ saveOrgRegistry(patch); window.dispatchEvent(new Event(ORG_EVENT)); }
 const updateOrg = (patch) => setOrg({org:{...ORG_REGISTRY.org, ...patch}});
 // Brand edits are the open CRM branch's own (a branch without one starts from the Organization's).
-const updateBrand = (patch) => setOrg({crm:ORG_REGISTRY.crm.map(c => c.id === ORG_REGISTRY.crmId ? {...c, brand:{...crmBrandOf(c.id), ...patch}} : c)});
+// Each change is kept in Settings History (settingsHistory.jsx logSettingsChange, 2026-11-26).
+const updateBrand = (patch) => { const before = crmBrandOf(ORG_REGISTRY.crmId);
+  setOrg({crm:ORG_REGISTRY.crm.map(c => c.id === ORG_REGISTRY.crmId ? {...c, brand:{...crmBrandOf(c.id), ...patch}} : c)});
+  if(typeof logSettingsChange === 'function') logSettingsChange('Brand', before, {...before, ...patch}); };
 
 /* An image file as a data URL (logos), at most `max` bytes. */
 const LOGO_MAX_BYTES = 400 * 1024;
@@ -180,7 +186,33 @@ function LogoField({value, onChange, disabled, fallback}){
 const orgUsers = () => ORG_REGISTRY.users || [];
 const sameEmail = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const orgUserByEmail = (email) => orgUsers().find(u => sameEmail(u.email, email)) || null;
-const signedInOrgUser = () => SESSION ? orgUserByEmail(SESSION.email) : null;
+/* ERP Admins (2026-11-26; "Pulse Admin" for its first hours): the company that sells Pulse
+   administers each client company (Organization) through its ERP Admins — not the client's
+   people. One is hard-coded, the default (ERP_ADMIN), in every company; any ERP Admin invites
+   more (erpAdmin.jsx — Companies → Access ERP Admins), kept with the company (`erpAdmins`: name,
+   email, Pending until their first sign-in, then Activated; invited by, on). An ERP Admin has
+   access to everything, in every branch, and Users & Teams doesn't control them: never among the
+   Organization's users or a CRM branch's Users (hidden from the client: no row, no seat, in no
+   picker or team). With no CRM user behind them, every permission check allows (usersTeams.jsx
+   ACCESS: no acting user). Only they change a branch's seats (usersTeams.jsx SeatsModule). They
+   start on their companies (erpAdmin.jsx), not the ERP home. The default is signed in, in the
+   prototype, from the Persona Switcher (app.jsx); an invited one with their email. */
+const ERP_ADMIN = {id:'erp-admin', name:'ERP Admin', email:'admin@pulse-erp.com'};
+// Every ERP Admin of the company: the default first, then the invited.
+const erpAdmins = () => [{...ERP_ADMIN, status:'Activated', isDefault:true}, ...(ORG_REGISTRY.erpAdmins || [])];
+const erpAdminByEmail = (email) => erpAdmins().find(a => sameEmail(a.email, email)) || null;
+const isErpAdminEmail = (email) => !!erpAdminByEmail(email);
+const isErpAdmin = () => !!SESSION && isErpAdminEmail(SESSION.email);
+const erpAdminSelf = () => SESSION ? erpAdminByEmail(SESSION.email) : null;
+const setErpAdmins = (list) => setOrg({erpAdmins:list});
+// An invited ERP Admin's first sign-in accepts the invite.
+function acceptErpAdminInvite(){
+  const me = erpAdminSelf();
+  if(me && me.status === 'Pending') setErpAdmins((ORG_REGISTRY.erpAdmins || []).map(a => a.id === me.id ? {...a, status:'Activated', activatedAt:new Date().toISOString()} : a));
+}
+const erpAdminOrgUser = () => { const me = erpAdminSelf() || ERP_ADMIN;
+  return {id:me.id, name:me.name, email:me.email, role:'Super Admin', peopleId:ORG_REGISTRY.people[0].id, peopleAccess:ORG_REGISTRY.people.map(p => p.id), crm:ORG_REGISTRY.crm.map(c => c.id)}; };
+const signedInOrgUser = () => !SESSION ? null : isErpAdmin() ? erpAdminOrgUser() : orgUserByEmail(SESSION.email);
 // The Organization's Super Admins: ERP Settings — its users and instances — and several People instances.
 const isOrgAdmin = () => { const u = signedInOrgUser(); return !!u && u.role === 'Super Admin'; };
 const peopleInstance = (id) => ORG_REGISTRY.people.find(p => p.id === id) || null;
@@ -192,6 +224,9 @@ const peopleInstancesOf = (u) => !u ? [] : ORG_REGISTRY.people.filter(p => p.id 
 const myPeopleInstances = () => peopleInstancesOf(signedInOrgUser());
 // Where the signed-in person's CRM opens instead of the open instance (no access to it), or null (none at all: the ERP home only).
 function crmRedirect(){ const mine = myCrmInstances(); return !mine.length || mine.some(c => c.id === ACTIVE_CRM.id) ? null : mine[0].id; }
+/* A known user of the Organization with no CRM branch at all doesn't get into one from its address
+   (2026-12-01, the audit — they kept their old branch's access). ERP Admins have every branch. */
+const crmNoAccess = () => { const me = signedInOrgUser(); return !!me && !(typeof isErpAdmin === 'function' && isErpAdmin(me.email)) && myCrmInstances().length === 0; };
 const setOrgUsers = (users) => setOrg({users});
 /* For now everyone is a Super Admin with every instance — the product is designed from the Super
    Admin's view; narrower access comes later (then: off, and each user's role and instances set in
@@ -323,7 +358,8 @@ function SettingsMenuHead({label, title, onBack}){
 const settingsMenuScroll = {flex:1, minHeight:0, overflowY:'auto', margin:'0 -12px', padding:'0 12px 8px'};
 const settingsMenuColumn = {width:200, background:'#fff', borderRight:`1px solid ${T.border}`, display:'flex', flexDirection:'column', flexShrink:0, padding:'16px 12px'};
 function ErpSettingsScreen({onBack, data, setData}){
-  const [page, setPage] = React.useState('erp.organization');
+  // The open page is in the address (router.jsx): #/erp-settings/<page>.
+  const [page, setPage] = useRoutedState('tab', 'erp.organization', (id) => id === 'erp.users' || (id.startsWith(BRANCH_PAGE) && branchModules().some(m => BRANCH_PAGE + m.id === id)));
   const [branchesMenuOpen, setBranchesMenuOpen] = React.useState(true);   // the Branches column (its ← collapses it)
   const [usersFocus, setUsersFocus] = React.useState(null);               // Users opened filtered to a branch's members
   const branchModule = page.startsWith(BRANCH_PAGE) ? page.slice(BRANCH_PAGE.length) : null;
@@ -461,7 +497,7 @@ function UserAccessPanel({userId, onClose, onSaved, crmUsers}){
     onSaved(crm.includes(ACTIVE_CRM.id) ? crmUsersToAdd(crmUsers) : []);
   };
   return (
-    <CreatePanelFrame title={isNew ? 'Add User' : 'Edit Access'} onClose={onClose} placement="fixed" width={480} actions={<>
+    <CreatePanelFrame title={isNew ? 'Add User' : 'Edit Access'} onClose={onClose} placement="fixed" actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
       <StCta label={isNew ? 'Add User' : 'Save Changes'} disabled={!ok} onClick={save}/>
     </>}>
@@ -561,7 +597,7 @@ function BranchPanel({label, module, branch, others, onClose, onSave}){
   const taken = others.some(x => (!branch || x.id !== branch.id) && x.name.trim().toLowerCase() === name.trim().toLowerCase());
   const ok = !!name.trim() && !taken && (!branch || name.trim() !== branch.name);
   return (
-    <CreatePanelFrame title={branch ? `Rename ${label} Branch` : `Add ${label} Branch`} onClose={onClose} placement="fixed" width={480} actions={<>
+    <CreatePanelFrame title={branch ? `Rename ${label} Branch` : `Add ${label} Branch`} onClose={onClose} placement="fixed" actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
       <StCta label={branch ? 'Save Changes' : 'Add Branch'} disabled={!ok} onClick={()=>onSave(name.trim(), branch)}/>
     </>}>
@@ -623,13 +659,17 @@ function LoginScreen(){
   );
 }
 
-/* ── Brand (CRM → Settings → Brand) ── four sections, switched with the Settings tabs (as in
-   Users & Teams): Logo, Color System, Email Signature, Digital Letterhead. Each is saved on the
-   open CRM branch's brand (updateBrand); CRM administrators edit, everyone else sees them. */
+/* ── Brand (CRM → Settings → Brand) ── sections switched with the Settings tabs (as in Users &
+   Teams): Logo, Email Signature, Digital Letterhead (Color System hidden). Logo and Digital
+   Letterhead are the branch's (updateBrand), shown with View Brand and edited with Edit Company
+   Logo / Edit Digital Letterhead (Bank Details: Edit Bank Details); Email Signature is each
+   person's own, edited with Edit Own Email Signature (Mohsin 2026-11-27: it came back from My
+   Settings) — Edit Permissions → Settings & Administration → Brand. */
 const BRAND_SECTIONS = [
   // Color System (BrandColorsSection) is hidden for now; its saved colours still apply.
-  {id:'logo', label:'Logo', icon:'profile'},
-  {id:'signature', label:'Email Signature', icon:'envelope'}, {id:'letterhead', label:'Digital Letterhead', icon:'files'},
+  {id:'logo', label:'Logo', icon:'profile', can:() => brandCan('view')},
+  {id:'signature', label:'Email Signature', icon:'brand', can:() => brandCan('signature')},
+  {id:'letterhead', label:'Digital Letterhead', icon:'files', can:() => brandCan('view')},
 ];
 const BRAND_COLOR_FIELDS = [{key:'primary', label:'Primary color'}, {key:'secondary', label:'Secondary color'}];
 const validHex = (v) => /^#[0-9a-f]{6}$/i.test(v);
@@ -719,12 +759,14 @@ function BrandLogoMark({brand, height = 28}){
   return <Logo variant="main" height={height * .7}/>;
 }
 /* Email Signature and Digital Letterhead share the call interface's split: the form on the
-   left, a second pane on the right (here, the live preview) behind a divider. */
+   left, a second pane on the right (here, the live preview) behind a divider. Where it's narrow
+   the form gives way first, so the preview keeps 480px — a signature's full width without wrapping
+   (2026-11-27). */
 function BrandSplit({form, preview}){
   return (
     <div style={{display:'flex', minHeight:520, marginTop:16, border:`1px solid ${T.border}`, borderRadius:12, overflow:'hidden', background:'#fff'}}>
-      <div style={{flex:'0 0 440px', minWidth:0, padding:20, display:'flex', flexDirection:'column', gap:10}}>{form}</div>
-      <div style={{flex:1, minWidth:0, borderLeft:`1px solid ${T.border}`, background:T.headerBg, padding:20, display:'flex', flexDirection:'column', gap:12}}>
+      <div style={{flex:'0 1 440px', minWidth:280, padding:20, display:'flex', flexDirection:'column', gap:10}}>{form}</div>
+      <div style={{flex:'1 0 480px', minWidth:0, borderLeft:`1px solid ${T.border}`, background:T.headerBg, padding:20, display:'flex', flexDirection:'column', gap:12}}>
         <span style={{fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4}}>Preview</span>
         {preview}
       </div>
@@ -829,7 +871,7 @@ function BrandSignatureSection({brand, toast, setActions, data, setData}){
   // A CTA is its text and its link together: one without the other can't be saved.
   const ctaHalf = !!String(sig.ctaLabel || '').trim() !== !!String(sig.ctaUrl || '').trim();
   const dirty = JSON.stringify(sig) !== JSON.stringify(saved), valid = !!sig.name.trim() && brandEmailOk(sig.email) && !ctaHalf;
-  React.useEffect(() => setActions(<BrandActions admin={!!me && !!setData} dirty={dirty} valid={valid} onCancel={()=>setSig(saved)}
+  React.useEffect(() => setActions(<BrandActions admin={!!me && !!setData && brandCan('signature')} dirty={dirty} valid={valid} onCancel={()=>setSig(saved)}
     onSave={()=>{ const mine = Object.fromEntries(Object.entries(sig).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
       setData(d => ({...d, users:(d.users || []).map(u => u.id === me.id ? {...u, signature:mine} : u)})); setSig(mine); toast('Email signature saved'); }}/>),
     [JSON.stringify(sig), JSON.stringify(saved)]);
@@ -901,7 +943,8 @@ function BrandLetterheadSection(props){
         ))}
         <div style={{borderTop:`1px solid ${T.border}`, margin:'8px 0 2px'}}/>
         <span style={{fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4}}>Bank Details</span>
-        {LETTERHEAD_BANK_FIELDS.map(f => <Field key={f.key} label={f.label}>{brandTextField(lh[f.key] || '', (v)=>set(f.key, v), '', {multiline:f.multiline, disabled:!admin})}</Field>)}
+        {/* Bank Details: Edit Bank Details (2026-11-26). */}
+        {LETTERHEAD_BANK_FIELDS.map(f => <Field key={f.key} label={f.label}>{brandTextField(lh[f.key] || '', (v)=>set(f.key, v), '', {multiline:f.multiline, disabled:!admin || !brandCan('bank')})}</Field>)}
       </>}
       preview={
         <div style={{background:'#fff', border:`1px solid ${T.attioLine}`, borderRadius:4, width:'100%', maxWidth:460, aspectRatio:'1 / 1.414', alignSelf:'center',
@@ -931,21 +974,22 @@ function BrandLetterheadSection(props){
 function BrandPage({data, setData}){
   useOrg();
   const brand = orgBrand();
-  const admin = isCrmAdmin();
-  const [section, setSection] = React.useState('logo');
+  const sections = BRAND_SECTIONS.filter(t => t.can());
+  const [picked, setSection] = React.useState(null);
+  const section = (sections.find(t => t.id === picked) || sections[0] || {}).id;
+  // Each section's own Edit tick (2026-11-27).
+  const admin = section === 'logo' ? brandCan('logo') : section === 'letterhead' ? brandCan('letterhead') : brandCan('signature');
   const [actions, setActions] = React.useState(null);
   const [message, setMessage] = React.useState(null);
   const toast = (m) => { setMessage(m); setTimeout(()=>setMessage(null), TOAST_MS); };
   const Section = {logo:BrandLogoSection, colors:BrandColorsSection, signature:BrandSignatureSection, letterhead:BrandLetterheadSection}[section];
   return (
     <SettingsPage>
-      <div style={{display:'flex', alignItems:'flex-end', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
-        {BRAND_SECTIONS.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={section === t.id} onClick={()=>{ setActions(null); setSection(t.id); }}/>)}
-        <div style={{flex:1}}/>
-        {actions && <div style={{display:'flex', alignItems:'center', gap:8, paddingBottom:8}}>{actions}</div>}
-      </div>
+      <SettingsTabsRow right={actions}>
+        {sections.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={section === t.id} onClick={()=>{ setActions(null); setSection(t.id); }}/>)}
+      </SettingsTabsRow>
       <div style={{maxWidth: section === 'signature' || section === 'letterhead' ? 'none' : 820, marginTop:4}}>
-        <Section key={section} brand={brand} admin={admin} toast={toast} setActions={setActions} data={data} setData={setData}/>
+        {Section && <Section key={section} brand={brand} admin={admin} toast={toast} setActions={setActions} data={data} setData={setData}/>}
       </div>
       <CopyToast message={message}/>
     </SettingsPage>
@@ -955,7 +999,7 @@ function BrandPage({data, setData}){
 // Brand is a CRM Settings page (Settings → Brand; nav.jsx).
 SETTINGS_PAGES['settings.brand'] = BrandPage;
 
-Object.assign(window, {useOrg, setOrg, updateOrg, updateBrand, orgUsers, orgUserByEmail, signedInOrgUser, isOrgAdmin, isCrmAdmin, instanceName, peopleInstance,
-  myCrmInstances, myPeopleInstances, peopleInstancesOf, activePeople, crmRedirect, setOrgUsers, joinOrganization, leaveCrm, syncOrgUsers, crmUsersToAdd, allEmployees, hasEmployeeStores, saveEmployees,
+Object.assign(window, {useOrg, setOrg, updateOrg, updateBrand, orgUsers, orgUserByEmail, signedInOrgUser, ERP_ADMIN, erpAdmins, erpAdminByEmail, isErpAdminEmail, isErpAdmin, erpAdminSelf, setErpAdmins, acceptErpAdminInvite, isOrgAdmin, isCrmAdmin, instanceName, peopleInstance,
+  myCrmInstances, myPeopleInstances, peopleInstancesOf, activePeople, crmRedirect, crmNoAccess, setOrgUsers, joinOrganization, leaveCrm, syncOrgUsers, crmUsersToAdd, allEmployees, hasEmployeeStores, saveEmployees,
   WORKSPACE_TEMPLATES, crmTemplate, LEAD_OUTCOMES, ErpSettingsScreen, OrganizationSettingsPage, ErpUsersPage, UserAccessPanel, BranchesPage, BranchPanel,
   ALLOWED_EMAIL_DOMAINS, signInAllowed, signOut, MarkTile, OrgLockup, BrandLockup, SwitcherMenu, PeopleSwitcher, CrmSwitcher, LoginScreen, BrandPage, LogoField, readImageFile});

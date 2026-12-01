@@ -165,12 +165,14 @@ function GoalTargetInput({target, ariaLabel, onChange, count, width = 160, inval
   );
 }
 function GoalsSettings({data, setData}){
-  const can = goalsCan('edit');
+  /* Edit Goals (2026-11-26): Their Team Goals — their team's row and its members'; All Goals — every
+     row, the Company's only with All (usersTeams.jsx goalEditCan). */
+  const can = ['company', 'teams'].some(l => goalEditCan(l, l === 'teams' ? (accessUser() || {}).teamId : null)) || goalEditCan('company');
   const hub = useRecordHub();
   const dash = useDashBusinessData(hub);
   const {draft:g, set, actions} = useSettingsForm(goalsOf(data), v => setData(x => ({...x, goals:v})));
   // The goal shown: Cash Received (goals' own company / teams / users), Deals Created (goals.deals) or Daily Activity (goals.activity).
-  const [kind, setKind] = React.useState('cash'), deals = kind === 'deals', activity = kind === 'activity';
+  const [kind, setKind] = useRoutedState('tab', 'cash', (id) => GOAL_KINDS.some(k => k.id === id)), deals = kind === 'deals', activity = kind === 'activity';
   const src = deals ? goalDealsOf(g) : g;
   const t = deals ? dealsGoalTargets({...data, goals:g}, g.period) : goalTargets({...data, goals:g}, g.period), p = g.period;
   const range = goalPeriodRange(p, new Date(dash.now)), money = accountingViewAny();
@@ -180,8 +182,11 @@ function GoalsSettings({data, setData}){
       : {...(src[level] || {}), [id]:{...((src[level] || {})[id] || {}), [p]:v === '' ? undefined : Number(v)}}};
     set(deals ? {deals:{...src, ...at}} : at);
   };
+  // The team a row belongs to: a team's own; a user's, their team.
+  const rowTeam = (level, id) => level === 'teams' ? id : level === 'users' ? ((data.users || []).find(u => u.id === id) || {}).teamId : null;
+  const rowCan = (level, id) => goalEditCan(level === 'company' ? 'company' : 'team', rowTeam(level, id));
   const input = (level, id, target, ariaLabel) => (
-    <GoalTargetInput key={`${kind}:${level}:${id}:${p}`} target={target} ariaLabel={ariaLabel} count={deals} onChange={(v)=>setAt(level, id, v)}/>
+    <ReadOnlySettings key={`${kind}:${level}:${id}:${p}`} on={rowCan(level, id)}><GoalTargetInput target={target} ariaLabel={ariaLabel} count={deals} onChange={(v)=>setAt(level, id, v)}/></ReadOnlySettings>
   );
   const fmtTarget = (n) => deals ? formatAmount(n || 0) : fmtMoney(n);
   const progress = (target, ids) => {
@@ -196,10 +201,10 @@ function GoalsSettings({data, setData}){
     set({activity:{...a, [level]: id == null ? at(a[level]) : {...(a[level] || {}), [id]:at((a[level] || {})[id])}}});
   };
   const activityCells = (level, id, name) => DAY_ACTIVITY_METRICS.map(m => (
-    <div key={m.id} role="cell" style={cell}>
+    <div key={m.id} role="cell" style={cell}><ReadOnlySettings on={rowCan(level, id)}>
       <GoalTargetInput count width={88} target={level === 'company' ? act.companyTarget(m.id) : level === 'teams' ? act.teamTarget(id, m.id) : act.userTarget(id, m.id)}
         ariaLabel={`${name} ${m.label} target`} onChange={(v)=>setActivityAt(level, id, m.id, v)}/>
-    </div>
+    </ReadOnlySettings></div>
   ));
   const cols = activity ? `minmax(140px, 1fr) repeat(${DAY_ACTIVITY_METRICS.length}, 112px)` : `minmax(0, 1fr) 200px 200px 220px`;
   const cell = {padding:'8px 12px', minWidth:0, display:'flex', alignItems:'center', fontSize:13, color:T.attioText, minHeight:46};
@@ -222,13 +227,11 @@ function GoalsSettings({data, setData}){
   );
   const teamsWithUsers = [...t.teams.map(tm => ({id:tm.id, name:tm.name, users:t.members(tm.id)})), ...(t.users.some(u => !u.teamId) ? [{id:null, name:'No team', users:t.users.filter(u => !u.teamId)}] : [])];
   return (
-    <SettingsPage actions={can && actions}>
+    // The goals' tabs and Save in one row (2026-11-30 — settings.jsx SettingsTabsRow).
+    <SettingsPage actions={can && actions} tabs={GOAL_KINDS.map(k => <UtTab key={k.id} label={k.label} active={kind === k.id} onClick={()=>setKind(k.id)}/>)}>
       <ReadOnlySettings on={can}>
       <div style={{display:'flex', flexDirection:'column', gap:20}}>
-        <div style={{display:'flex', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
-          {GOAL_KINDS.map(k => <UtTab key={k.id} label={k.label} active={kind === k.id} onClick={()=>setKind(k.id)}/>)}
-        </div>
-        {!activity && <StField label="Period" width={200} required><StSelect value={p} options={GOAL_PERIODS.map(x => ({value:x.id, label:x.label}))} onChange={v=>set({period:v})}/></StField>}
+        {!activity && <StField label="Period" width={200} required><ReadOnlySettings on={goalEditCan('company')}><StSelect value={p} options={GOAL_PERIODS.map(x => ({value:x.id, label:x.label}))} onChange={v=>set({period:v})}/></ReadOnlySettings></StField>}
         {table('Company', row('company', <>
           <div role="cell" style={{...cell, fontWeight:500}}>{ACTIVE_CRM.name}</div>
           {activity ? activityCells('company', null, 'Company') : <>

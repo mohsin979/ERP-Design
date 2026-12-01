@@ -14,8 +14,9 @@
      Triggers  — the events that start a run, added in the Trigger node from a nested menu (the
                  Add Action pattern): Property Events, Stage Events, Record Events (New Record,
                  Associated Record, Record Is Changed / Not Changed, Form Submitted, Record Is
-                 Duplicated — a Form Refill or a Duplicate, where the record type reports merge
-                 cases), Activity Events; one or more, each configured on its own in the Trigger panel. Each
+                 Duplicated — its Merge Status any of Form Refill / Duplicate (a multi-select since
+                 2026-11-27; one saved as a single value is a one-item list), where the record type
+                 reports merge cases), Activity Events; one or more, each configured on its own in the Trigger panel. Each
                  trigger carries its own settings in `triggerConfig` (a property and its
                  condition; a stage — unless the context has one — and Stay at Stage's duration;
                  an activity property), adapted to the trigger and the context. With two or more,
@@ -61,7 +62,28 @@
    A workflow is {id, type:'enforce'|'track', context:{object, pipeline, stage}, triggers:[{id, trigger, triggerConfig}],
    triggerMatch, triggerScope:'new'|'all', scopeSince, actions:[{id, type, config:{…, behavior?}, wait}], createdBy,
    active, version, origin}, saved to
-   settingsData.workflows. Email templates are settingsData.emailTemplates. */
+   settingsData.workflows. Email templates are settingsData.emailTemplates.
+
+   2026-11-27: the owner's property group is Owner Property (it was User Property; scope `owner`
+   unchanged) and has First Owner Status (workflowEngine.jsx firstOwnerStatusOf) with Is any of.
+   Every team or user picker in the builder is a multi-select with a search and Select All
+   (MultiSelectPickAllCtx; Assign to a Person and a meeting's Organizer stay one person).
+
+   IF / ELSE IF (2026-11-27): a workflow is an IF and any number of ELSE IFs (no final ELSE), each
+   with its own triggers, Run when (All / Any) and THEN actions; the IF is the workflow's own
+   `triggers` / `triggerMatch` / `actions` (a workflow saved before is one IF), the others
+   `elseIfs:[{id, triggers, triggerMatch, actions}]` (saved only when there are some). When a
+   trigger event happens the branches are checked left to right and only the first whose triggers
+   hold runs (workflowEngine.jsx). Each branch is read as a one-IF workflow (workflowIfBranches);
+   Save / Activate need every branch complete. On the canvas the branches sit side by side under
+   CONTEXT — IF · TRIGGER, ELSE IF · TRIGGER … over THEN · ACTION —, level: every card hugs its
+   content, every tab starts at one top, the n-th triggers of branches that both have one share a
+   top (Run when sits under the triggers, so no spacers), the actions start below the tallest
+   trigger card (each connector filling its column's gap); a rail with a drop to each; + Add Else
+   If on the right; an ELSE IF's "Checked when …" is its tab's tooltip, its delete on the tab's
+   row (TabTrash). The links to Workflow control run level from each node to a bus just left of
+   it, then upright, through no card or tab — with ELSE IFs, the context's line only. Notify picks teams above users (`teams`:
+   each team's activated members, everyone once — notifyTeamMembers). */
 
 /* ── Triggers ── a registry: each trigger declares its settings; the engine (workflowEngine.jsx)
    declares how each one matches an event. New triggers are added here and there. */
@@ -133,11 +155,11 @@ const ACTIVITY_TRIGGER_TYPES = {
 /* Property-trigger scopes and kinds (workflowEngine.jsx reads them too). */
 const WORKFLOW_SCOPES = {
   record:{label:'Property', prefix:''}, profile:{label:'Customer Profile', prefix:'Customer Profile '},
-  accounting:{label:'Accounting', prefix:'Accounting '}, owner:{label:'User Property', prefix:'User '}, form:{label:'Form', prefix:'Form '},
+  accounting:{label:'Accounting', prefix:'Accounting '}, owner:{label:'Owner Property', prefix:'Owner '}, form:{label:'Form', prefix:'Form '},
 };
 const scopeOf = (c) => WORKFLOW_SCOPES[(c || {}).scope] ? c.scope : 'record';
 /* A property trigger's conditions — chosen after its property — are its type's (propertyTypes.jsx:
-   the same for Record, Customer Profile, Accounting and User Properties, and the same as the
+   the same for Record, Customer Profile, Accounting and Owner Properties, and the same as the
    filters'); Changed / Did not change take a duration (or In this stage). */
 // Where a property trigger's changes are kept: the record's own key, else "<scope>:<key>".
 const scopedPropertyKey = (c) => scopeOf(c) === 'record' ? c.property : `${scopeOf(c)}:${c.property}`;
@@ -150,7 +172,7 @@ const activityTriggerProperty = (triggerKey, value) => ((ACTIVITY_TRIGGER_TYPES[
    `needsStage` — a Stage in the context (stage triggers); `noStage` — not at a Stage (pipeline
    events). Everything else needs a Record in the context. Property Events: one item, its four
    categories in a submenu — the record's own properties, its Customer Profile, its Accounting, its
-   owner's User Properties — one trigger (propertyUpdate) with `scope`; the property is chosen
+   owner's Owner Properties ("User Property" until 2026-11-27) — one trigger (propertyUpdate) with `scope`; the property is chosen
    first, then its condition. In a Property context only Record Property; Company-wide only User
    Property. */
 const PROPERTY_TRIGGER_SCOPES = [
@@ -159,7 +181,7 @@ const PROPERTY_TRIGGER_SCOPES = [
   {key:'accounting', scope:'accounting', label:'Accounting Property', icon:'coins'},
   // The form submission that created the record: Form Name, Submission Date and Source, its answers.
   {key:'form', scope:'form', label:'Form Property', icon:'forms'},
-  {key:'owner', scope:'owner', label:'User Property', icon:'user', company:true},
+  {key:'owner', scope:'owner', label:'Owner Property', icon:'user', company:true},
 ];
 const propertyScopeOf = (scope) => PROPERTY_TRIGGER_SCOPES.find(s => s.scope === scope) || PROPERTY_TRIGGER_SCOPES[0];
 const propertyScopeAvailable = (scope, context) => { const ctx = context || {}, s = propertyScopeOf(scope);
@@ -206,6 +228,8 @@ const WORKFLOW_TRIGGER_GROUPS = [
   ]},
 ];
 const DUPLICATE_TYPES = ['Form Refill', 'Duplicate'];
+/* Its Merge Status values: one or more (is any of — 2026-11-27); one saved before as a single value is a one-item list. */
+const duplicateTypesOf = (c) => { const v = (c || {}).duplicateType; return (Array.isArray(v) ? v : v ? [v] : []).filter(x => DUPLICATE_TYPES.includes(x)); };
 // A trigger offered in the Add Trigger menu: Record Is Duplicated only with Merge Cases Reporting on for the record type.
 const triggerOffered = (key, data, context) => key !== 'recordDuplicated' || mergeReportingOn(data, (context || {}).object);
 const hasDuplicateTrigger = (w) => ((w && w.triggers) || []).some(t => t.trigger === 'recordDuplicated') || (w && w.trigger === 'recordDuplicated');
@@ -342,7 +366,8 @@ const saveWorkflowIn = (setData, w, newTemplates = []) => setData(d => {
 /* Revert: an earlier version's configuration becomes the next version (the current one joins the
    history). The name, permissions and on / off stay as they are now — they aren't the version's
    configuration. */
-const WORKFLOW_KEPT_ON_RESTORE = ['id', 'name', 'createdBy', 'active', 'excludedUsers'];
+// Applies To is the workflow's permission level (Company-wide, a team's, someone's), so it isn't restored either (2026-12-01, the audit).
+const WORKFLOW_KEPT_ON_RESTORE = ['id', 'name', 'createdBy', 'active', 'excludedUsers', 'appliesTo'];
 const restoreWorkflowVersionIn = (setData, id, version) => setData(d => ({...d, workflows:(d.workflows || []).map(w => {
   const snap = w.id === id && (w.history || []).find(h => h.version === version);
   if(!snap) return w;
@@ -380,7 +405,8 @@ const withTypeBehavior = (actions, typeKey) => { const t = workflowTypeOf(typeKe
    workflowCan): View, Create, Edit, Delete, by who created the workflow. Edit covers changing its
    configuration, renaming it, turning it on and off and restoring a version; without it the builder
    is view-only. (The per-workflow Edit / Stop / Revert lists were replaced by these.) */
-const canWorkflow = (data, w, key) => workflowCan(key === 'stop' ? 'edit' : key);
+// By the workflow's section — its Applies To (usersTeams.jsx workflowCan, 2026-11-26); `stop` (Turn On / Off) goes with edit.
+const canWorkflow = (data, w, key) => workflowCan(key, w);
 /* ── Identical workflows targeting the same people ── two workflows are identical when everything
    but their name, Applies To and saved details matches: type, context, triggers (and how they
    relate), Trigger Scope and actions. Saving one whose people overlap an identical saved one asks
@@ -394,8 +420,11 @@ const stableJson = (v) => Array.isArray(v) ? `[${v.map(stableJson).join(',')}]`
 const withoutIds = (v) => Array.isArray(v) ? v.map(withoutIds) : v && typeof v === 'object' && !(v instanceof Date)
   ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'id').map(([k, x]) => [k, withoutIds(x)])) : v;
 const workflowSignature = (w) => { const n = normalizeWorkflow(w);
+  const trig = (list) => (list || []).map(t => ({trigger:t.trigger, config:t.triggerConfig || {}}));
   return stableJson(withoutIds({type:n.type, context:n.context, triggerMatch:n.triggerMatch, triggerScope:n.triggerScope,
-    triggers:(n.triggers || []).map(t => ({trigger:t.trigger, config:t.triggerConfig || {}})), actions:n.actions || []})); };
+    triggers:trig(n.triggers), actions:n.actions || [],
+    // ELSE IFs only when there are some (a one-IF workflow's signature is as before).
+    ...(n.elseIfs.length ? {elseIfs:n.elseIfs.map(b => ({triggerMatch:b.triggerMatch, triggers:trig(b.triggers), actions:b.actions}))} : {})})); };
 // The people a workflow applies to (activated users).
 const workflowTargets = (data, w) => (data.users || []).filter(u => u.status === 'Activated' && appliesToOwner(w, u.id)).map(u => u.id);
 const workflowOverlaps = (data, w) => {
@@ -410,7 +439,8 @@ function WorkflowOverlapModal({data, name, overlaps, onCancel, onResolve}){
   const [pick, setPick] = React.useState({});   // '<workflowId>:<userId>' → 'this' | 'other'
   const keyOf = (o, uid) => `${o.workflow.id}:${uid}`;
   const all = overlaps.flatMap(o => o.users.map(uid => keyOf(o, uid)));
-  const mayChangeOther = workflowCan('edit');
+  // Choosing this workflow changes the OTHER one: Edit on that workflow itself (2026-12-01, the audit — it was any Edit).
+  const mayChangeOther = (o) => workflowCan('edit', o && o.workflow);
   const radio = (k, v, label, disabled) => (
     <label style={{display:'flex', alignItems:'center', gap:6, fontSize:13, color: disabled ? T.gray400 : T.attioText, cursor: disabled ? 'default' : 'pointer'}}>
       <input type="radio" name={k} checked={pick[k] === v} disabled={disabled} onChange={()=>setPick(p => ({...p, [k]:v}))} style={{margin:0, accentColor:T.black}}/>{label}
@@ -428,13 +458,13 @@ function WorkflowOverlapModal({data, name, overlaps, onCancel, onResolve}){
             return (
               <div key={uid} style={{display:'grid', gridTemplateColumns:'1fr auto auto', alignItems:'center', gap:16, padding:'6px 0', borderTop:`1px solid ${T.attioLine}`}}>
                 <span style={{fontSize:13, color:T.attioText}}>{userName(data, uid)}</span>
-                {radio(k, 'this', name || 'This workflow', !mayChangeOther)}
+                {radio(k, 'this', name || 'This workflow', !mayChangeOther(o))}
                 {radio(k, 'other', o.workflow.name || 'The other workflow')}
               </div>
             ); })}
         </div>
       ))}
-      {!mayChangeOther && <div style={stTextB}>Keeping someone in this workflow changes the other one, which needs Workflows → Edit.</div>}
+      {overlaps.some(o => !mayChangeOther(o)) && <div style={stTextB}>Keeping someone in this workflow changes the other one, which needs Workflows → Edit.</div>}
     </StModal>
   );
 }
@@ -463,12 +493,16 @@ const normalizeWorkflow = (w) => {
   };
   /* Suggestive is no longer a Behavior: an action saved as Suggestive (it waited for a person) is
      Required now. */
-  const actions = (w.actions || []).map(a0 => {
+  const normActions = (list) => (list || []).map(a0 => {
     const a = a0.config && a0.config.behavior === 'suggestive' ? {...a0, config:{...a0.config, behavior:'required'}} : a0;
     const opts = behaviorOptions(a.type, a.config);
     const was = opts && !(a.config || {}).behavior && legacy(a);
     return was ? {...a, config:{...(a.config || {}), behavior: opts.includes(was) ? was : opts[0]}} : a;
   });
+  const actions = normActions(w.actions);
+  /* ELSE IF branches (2026-11-27): the top-level triggers / triggerMatch / actions are the IF; each
+     ELSE IF keeps its own. A workflow saved before has none. */
+  const elseIfs = (Array.isArray(w.elseIfs) ? w.elseIfs : []).filter(Boolean).map(b => ({id:b.id, triggers:(b.triggers || []).map(normalizeTriggerEntry), triggerMatch:b.triggerMatch || 'all', actions:normActions(b.actions)}));
   // Per-workflow permission lists and Override no longer exist — dropped (Workflows permissions apply).
   const {overrides:oldOverrides, permissions:oldPermissions, ...rest2} = kept;
   /* Trigger Scope: a workflow starts on All Records (decided 2026-11-13 — it acts on the records
@@ -482,8 +516,33 @@ const normalizeWorkflow = (w) => {
     : null;
   const name = w.name;
   return {...rest2, ...(name !== undefined ? {name} : {}), type, context:w.context || {}, triggers, triggerMatch: w.triggerMatch || 'all', triggerScope, actions:withTypeBehavior(actions, type),
-    appliesTo:Array.isArray(w.appliesTo) ? w.appliesTo : []};
+    elseIfs:elseIfs.map(b => ({...b, actions:withTypeBehavior(b.actions, type)})), appliesTo:Array.isArray(w.appliesTo) ? w.appliesTo : []};
 };
+/* ── IF / ELSE IF (2026-11-27) ── a workflow is an IF and any number of ELSE IFs, checked left to
+   right when a trigger event happens: only the first whose triggers hold runs its actions. Stored:
+   the IF as the workflow's own `triggers` / `triggerMatch` / `actions` (so a workflow saved before
+   is one IF, unchanged), each ELSE IF in `elseIfs:[{id, triggers, triggerMatch, actions}]`. Each
+   branch is read as a one-IF workflow — its view (workflowIfBranches): the workflow with that
+   branch's triggers, match and actions, plus `ifBranchId` / `ifBranchIndex` — which is what every
+   per-trigger and per-action helper, the engine's runs and its violations work on. Trigger and
+   action ids are unique across the branches. */
+const IF_BRANCH_ID = 'if';
+const ifBranchLabel = (i) => i ? `ELSE IF ${i}` : 'IF';
+const workflowIfBranches = (w) => {
+  if(!w) return [];
+  if(w.ifBranchId) return [w];   // already one branch's view
+  const n = normalizeWorkflow(w);
+  return [{...n, ifBranchId:IF_BRANCH_ID, ifBranchIndex:0},
+    ...n.elseIfs.map((b, i) => ({...n, triggers:b.triggers, triggerMatch:b.triggerMatch, actions:b.actions, ifBranchId:b.id, ifBranchIndex:i + 1}))];
+};
+// One branch's view (the IF when the id is missing or gone — runs from before branches).
+const workflowIfBranch = (w, id) => { const bs = workflowIfBranches(w); return bs.find(b => b.ifBranchId === id) || bs[0] || null; };
+// Every branch's actions / trigger views (each view knows its branch).
+const workflowAllActions = (w) => workflowIfBranches(w).flatMap(b => b.actions || []);
+const workflowAllTriggerViews = (w) => workflowIfBranches(w).flatMap(b => workflowTriggerViews(b));
+// The branch an action belongs to.
+const workflowBranchOfAction = (w, actionId) => workflowIfBranches(w).find(b => (b.actions || []).some(a => a.id === actionId)) || null;
+const hasElseIfs = (w) => !!w && (normalizeWorkflow(w).elseIfs || []).length > 0;
 /* Trigger Scope options (what a "new" record is in each context: see the header). */
 const TRIGGER_SCOPES = [{key:'all', label:'All Records'}, {key:'new', label:'New Record'}];
 /* Each trigger as a single-trigger view of its workflow ({...workflow, trigger, triggerConfig,
@@ -492,9 +551,9 @@ const workflowTriggerViews = (w) => { const n = normalizeWorkflow(w); return n.t
 // 'all' relates the triggers only when there are two or more.
 const triggersMatchAll = (w) => w.triggerMatch === 'all' && (w.triggers || []).length > 1;
 // Properties a property trigger can watch: Deal Stage and Pipeline belong to Stage Events. Of the
-// automatic ones, only the association properties the engine reads (associatedNames: a deal's
-// Associated Customer, a customer's Associated Deal, a contact's deals and customers).
-const TRIGGER_ASSOCIATION_KEYS = {deals:['customers'], customers:['deals'], contacts:['deals', 'customers']};
+// automatic ones, only the association properties the engine reads (associatedNames: each record
+// type's associated records of the other two — Associated Lead, Deal, Customer; 2026-11-27).
+const TRIGGER_ASSOCIATION_KEYS = {deals:['contact', 'customers'], customers:['contact', 'deals'], contacts:['deals', 'customers']};
 const triggerProperties = (data, objectId) => objectProperties(data, objectId).filter(p => (!p.auto || (TRIGGER_ASSOCIATION_KEYS[objectId] || []).includes(p.key)) && !['stage', 'pipeline'].includes(p.key));
 
 /* Context levels, in order: label, what they need (`after`), options (from the level above), and
@@ -524,8 +583,8 @@ const triggerIssue = (data, w) => {
   if(!t) return null;
   const ctx = w.context || {}, c = w.triggerConfig || {}, g = triggerGroupOf(w.trigger);
   if(t.key === 'propertyUpdate' && !propertyScopeAvailable(scopeOf(c), ctx)) return {message: !ctx.object
-    ? `${propertyScopeOf(scopeOf(c)).label} needs a Record in the context — Company-wide workflows use User Property triggers.` : 'A Property context offers Record Property triggers only.'};
-  if(!triggerGroupAvailable(g, ctx)) return {message: !ctx.object ? `${g.label} need a Record in the context — Company-wide workflows use User Property triggers.`
+    ? `${propertyScopeOf(scopeOf(c)).label} needs a Record in the context — Company-wide workflows use Owner Property triggers.` : 'A Property context offers Record Property triggers only.'};
+  if(!triggerGroupAvailable(g, ctx)) return {message: !ctx.object ? `${g.label} need a Record in the context — Company-wide workflows use Owner Property triggers.`
     : ctx.property ? `A Property context offers property triggers only.` : g.needsStage ? `${g.label} need a Stage in the context.`
     : g.noStage ? `${g.label} aren't available at a Stage — use the Record or Pipeline context.` : `${g.label} aren't available here.`};
   const objName = objectName(data, ctx.object);
@@ -591,7 +650,7 @@ const actionIssue = (data, a, context, typeKey, w) => {
     if(c.stage && !pl.stages.some(s => s.id === c.stage)) return {message:`The destination stage isn't in ${pl.label} any more. Choose a stage.`};
   }
   // Every action needs what it acts with — none saves empty (it would only ever be skipped).
-  if(a.type === 'notify' && !((c.recipients || []).length || (c.users || []).length)) return {message:'Choose who to notify.', explained:true};
+  if(a.type === 'notify' && !((c.recipients || []).length || (c.users || []).length || (c.teams || []).length)) return {message:'Choose who to notify.', explained:true};
   if(a.type === 'moveToStage' && !c.stage) return {message:'Choose the stage to move to.', explained:true};
   if(PROPERTY_ACTIONS.includes(a.type) && !(c.properties || []).some(e => e.property)) return {message:'Choose a property.', explained:true};
   if(a.type === 'createTask' && !(c.tasks || []).some(t => (t.name || '').trim())) return {message:'Name the task.', explained:true};
@@ -642,9 +701,12 @@ const countConditionComplete = (c) => !!c.op && c.value !== '' && c.value != nul
    decrement below it (5, 4, 3… for < 6). Not with Equals. */
 const countRepeatable = (c) => !!c && (c.op === 'gt' || c.op === 'lt');
 const repeatStepLabel = (c) => (c || {}).op === 'lt' ? 'decrement' : 'increment';
-const triggersReady = (w, data) => { const views = workflowTriggerViews(w); return views.length > 0 && views.every(v => triggerReady(v, data)); };
-// Actions ready (what Go to Workflow Control needs): the triggers ready, and at least one action, none needing attention.
-const actionsReady = (w, data) => triggersReady(w, data) && (w.actions || []).length > 0 && w.actions.every(a => !actionIssue(data, a, w.context, w.type, w));
+// Every branch (IF and each ELSE IF) needs its own triggers, all ready.
+const branchTriggersReady = (b, data) => { const views = workflowTriggerViews(b); return views.length > 0 && views.every(v => triggerReady(v, data)); };
+const triggersReady = (w, data) => workflowIfBranches(w).every(b => branchTriggersReady(b, data));
+// Actions ready (what Go to Workflow Control needs): the triggers ready, and in every branch at least one action, none needing attention.
+const branchActionsReady = (b, data) => (b.actions || []).length > 0 && b.actions.every(a => !actionIssue(data, a, b.context, b.type, b));
+const actionsReady = (w, data) => triggersReady(w, data) && workflowIfBranches(w).every(b => branchActionsReady(b, data));
 // Save: the actions ready, and a workflow type (chosen in Workflow Control) that fits every one.
 const workflowReady = (w, data) => !!workflowTypeOf(w.type) && actionsReady(w, data);
 /* An action's Behavior, set beneath the action: the options each action offers (the first is
@@ -708,6 +770,7 @@ const triggerReady = (w, data) => {
       : f === 'agoDuration' ? Number(c.agoAmount) > 0
       : f === 'countCondition' ? countConditionComplete(c)
       : f === 'assocTiming' ? conditionWhenReady(c, w.context)
+      : f === 'duplicateType' ? duplicateTypesOf(c).length > 0
       : !!c[f]));
   return settings && (!t.requiresCondition || (!!data && triggerConditionComplete(data, w)));
 };
@@ -789,7 +852,7 @@ const triggerSummary = (data, w) => {
   }
   if(t.key === 'recordNotChanged') return durationLabel(c) ? `Record is not changed for ${durationLabel(c).toLowerCase()}` : '';
   if(t.key === 'formSubmitted') return c.form ? `Form ${wfQuote(c.formName || 'selected')} is submitted` : 'Any form is submitted';
-  if(t.key === 'recordDuplicated') return c.duplicateType ? `Merge Status is ${wfQuote(c.duplicateType)}` : '';
+  if(t.key === 'recordDuplicated'){ const ds = duplicateTypesOf(c); return !ds.length ? '' : ds.length === 1 ? `Merge Status is ${wfQuote(ds[0])}` : `Merge Status is any of ${ds.map(wfQuote).join(', ')}`; }
   if(t.key === 'associatedRecord') return associatedRecordSummary(data, w);
   if(STAGE_SUMMARIES[t.key]){
     const stage = workflowStage(w);
@@ -904,7 +967,8 @@ const actionSummary = (data, a, context) => {
     case 'createTask': {
       const tasks = (c.tasks || []).filter(t => (t.name || '').trim());
       if(!tasks.length) return label;
-      const who = tasks.length === 1 && tasks[0].assignee ? ` for ${assigneeLabel(data, tasks[0].assignee)}` : '';
+      const as = tasks.length === 1 ? assigneeListOf(tasks[0].assignee).map(v => assigneeLabel(data, v)).filter(Boolean) : [];
+      const who = as.length ? ` for ${list(as)}` : '';
       return tasks.length === 1 ? `Create task \u201c${tasks[0].name.trim()}\u201d${who}` : `Create ${tasks.length} tasks: ${list(tasks.map(t => `\u201c${t.name.trim()}\u201d`))}`;
     }
     case 'scheduleEmail': {
@@ -930,7 +994,7 @@ const actionSummary = (data, a, context) => {
       return `Schedule a meeting${bits.length ? ` (${bits.join(', ')})` : ''}${m.organizer ? ` with ${assigneeLabel(data, m.organizer)}` : ''}`;
     }
     case 'notify': {
-      const who = [...(c.recipients || []).map(k => assigneeLabel(data, k)), ...(c.users || []).map(id => assigneeLabel(data, id))].filter(Boolean);
+      const who = [...(c.recipients || []).map(k => assigneeLabel(data, k)), ...(c.teams || []).map(id => ((data.teams || []).find(t => t.id === id) || {}).name), ...(c.users || []).map(id => assigneeLabel(data, id))].filter(Boolean);
       return who.length ? `Notify ${list(who)}` : label;
     }
     case 'createAssociatedObject': {
@@ -960,8 +1024,11 @@ const actionSummary = (data, a, context) => {
     case 'classifyRecord': return c.property ? `Classify ${propName(c.property)} with AI` : label;
     case 'assignOwner': {
       if(c.method === 'person' && c.user) return `Assign owner: ${assigneeLabel(data, c.user)}`;
-      if(c.method === 'team' && c.team) return `Assign owner in turn within ${((data.teams || []).find(t => t.id === c.team) || {}).name || 'the team'}`;
-      if(c.method === 'roundRobin' && (c.users || []).length) return `Assign owner round-robin (${plural(c.users.length, 'person')})`;
+      const teamNames = assignTeamsOf(c).map(id => ((data.teams || []).find(t => t.id === id) || {}).name || 'Deleted team');
+      if(c.method === 'team' && teamNames.length) return `Assign owner in turn within ${teamNames.join(', ')}`;
+      // Round-Robin: its teams and people (2026-11-27).
+      if(c.method === 'roundRobin' && (teamNames.length || (c.users || []).length))
+        return `Assign owner round-robin (${[teamNames.length && (teamNames.length === 1 ? teamNames[0] : plural(teamNames.length, 'team')), (c.users || []).length && peopleCount(c.users.length)].filter(Boolean).join(' + ')})`;
       if(c.method === 'properties' && (c.rules || []).length) return 'Assign owner by properties';
       return label;
     }
@@ -1096,14 +1163,20 @@ const WORKFLOW_CARD_W = 300;   // close to the CRM's board cards
 /* One block of the flow: a tab (TRIGGER in blue; CONTEXT and ACTION neutral) over a white card. A
    selected block takes the blue border. */
 // `dark`: a black tab (the event cards' Current Parameters); `width`, `bodyRef`, `bodyStyle`: for the event trace.
-function WorkflowCard({tab, icon, accent, dark, selected, onSelect, children, width = WORKFLOW_CARD_W, bodyRef, bodyStyle}){
+// Cards hug their content (2026-11-27: no stretching to a row's height). `tabTitle`: the tab's
+// tooltip (an ELSE IF's "Checked when …"); `tabEnd`: a small control on the tab's row at the
+// card's right edge (an ELSE IF's delete).
+function WorkflowCard({tab, icon, accent, dark, selected, onSelect, children, width = WORKFLOW_CARD_W, bodyRef, bodyStyle, tabTitle, tabEnd}){
   const solid = accent || dark, bg = dark ? T.black : T.blue;
+  const tabEl = (
+    <div title={tabTitle} style={{display:'inline-flex', alignItems:'center', gap:5, height:WORKFLOW_TAB_H, padding:'0 8px', borderRadius:'6px 6px 0 0', fontSize:11, fontWeight:600, letterSpacing:.4,
+      background: solid ? bg : T.headerBg, color: solid ? '#fff' : T.gray600, border: solid ? 'none' : `1px solid ${T.borderStrong}`, borderBottom:'none', boxSizing:'border-box'}}>
+      {icon && <Icon name={icon} size={11} color={solid ? '#fff' : T.gray600}/>}{tab}
+    </div>
+  );
   return (
     <div style={{width, maxWidth:'100%'}}>
-      <div style={{display:'inline-flex', alignItems:'center', gap:5, height:WORKFLOW_TAB_H, padding:'0 8px', borderRadius:'6px 6px 0 0', fontSize:11, fontWeight:600, letterSpacing:.4,
-        background: solid ? bg : T.headerBg, color: solid ? '#fff' : T.gray600, border: solid ? 'none' : `1px solid ${T.borderStrong}`, borderBottom:'none'}}>
-        {icon && <Icon name={icon} size={11} color={solid ? '#fff' : T.gray600}/>}{tab}
-      </div>
+      {tabEnd ? <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', height:WORKFLOW_TAB_H, flexShrink:0}}>{tabEl}{tabEnd}</div> : tabEl}
       <div ref={bodyRef} onClick={onSelect} style={{background:'#fff', border:`1.5px solid ${selected ? T.blue : T.borderStrong}`, borderRadius:'0 10px 10px 10px', padding:10,
         display:'flex', flexDirection:'column', gap:8, boxShadow:'0 1px 2px rgba(16,24,40,.05)', cursor: onSelect ? 'pointer' : 'default', transition:'border-color 200ms ease', ...(bodyStyle || {})}}>{children}</div>
     </div>
@@ -1115,6 +1188,10 @@ function WorkflowCard({tab, icon, accent, dark, selected, onSelect, children, wi
 const WORKFLOW_LINK_GAP = 36;   // one card → the next card's tab
 const WORKFLOW_TAB_H = 22;
 const WORKFLOW_CONTROL_GAP = 128;   // the nodes → Workflow control
+const WORKFLOW_BRANCH_GAP = 40;     // between the IF / ELSE IF columns
+const WORKFLOW_BRANCH_RAIL = 40;    // context → the rail → the drops to each branch
+// A trigger's box around its measured content (padding 8 + 8, border 1.5 + 1.5; boxes are border-box): level rows set its min height to content + this.
+const WORKFLOW_ROW_PAD = 19;
 const WorkflowConnector = () => (
   <div style={{position:'relative', width:WORKFLOW_CARD_W, maxWidth:'100%', height:WORKFLOW_LINK_GAP}} aria-hidden="true">
     <div style={{position:'absolute', left:'65%', top:0, width:1.5, height:WORKFLOW_LINK_GAP + WORKFLOW_TAB_H, background:T.borderStrong}}/>
@@ -1137,6 +1214,16 @@ const blockLine = (icon, title, detail, trailing) => (
   </div>
 );
 /* A node's delete control: the trash icon at the node's right edge (doesn't select the node). */
+// An ELSE IF's delete, on its tab's row at the card's right edge: small, muted, red on hover.
+function TabTrash({label, onDelete}){
+  const [h, setH] = React.useState(false);
+  return (
+    <button title={label} aria-label={label} onClick={e=>{ e.stopPropagation(); onDelete(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+      style={{width:20, height:20, borderRadius:5, border:'none', padding:0, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
+      <Icon name="trash" size={13} color={h ? T.red : T.attioMuted}/>
+    </button>
+  );
+}
 const nodeTrash = (label, onDelete) => (
   <button title={label} aria-label={label} onClick={e=>{ e.stopPropagation(); onDelete(); }}
     style={{width:24, height:24, borderRadius:6, border:'none', background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
@@ -1273,6 +1360,8 @@ const assigneeOptions = (data) => [
   {group:'Record', options:RECORD_PEOPLE.map(p => ({value:p.key, label:p.label}))},
   {group:'Users', options:workflowUsers(data).map(u => ({value:u.id, label:u.name}))},
 ];
+// A task's Assign To: one or more (2026-11-27 — a task each); one saved before is a one-item list.
+const assigneeListOf = (v) => Array.isArray(v) ? v : v ? [v] : [];
 const assigneeLabel = (data, v) => (RECORD_PEOPLE.find(p => p.key === v) || {}).label || ((data.users || []).find(u => u.id === v) || {}).name || '';
 
 /* ── Email ── recipients, and the email as a compact row (View Email) or "Choose email template";
@@ -1394,7 +1483,7 @@ function EmailChoice({entry, setEntry, data, onStub}){
     ) : <UnderlineAction label="Choose email template" onClick={()=>setModal('choose')}/>}
     {modal === 'choose' && <EmailPickerModal title="Choose Email Template" empty="No email templates yet" searchPlaceholder="Search email templates"
       createLabel="Add Email Template" onCreate={()=>onStub('Add Email Template')} onClose={()=>setModal(null)}
-      items={templates.map(t => ({id:t.id, title:t.name, detail:t.subject}))}
+      items={templates.filter(t => templateUsable(t) || t.id === entry.templateId).map(t => ({id:t.id, title:t.name, detail:t.subject}))}   /* only usable ones (2026-11-26) */
       onPick={(id)=>{ setEntry({...entry, templateId:id, email:null}); setModal(null); }}/>}
     {modal === 'view' && tpl && <ViewEmailModal name={tpl.name} email={entry.email && !entry.email.format ? entry.email   // its own edited HTML; else the template (or a sequence's own copy) as it reads
         : {subject:(entry.email || tpl).subject || tpl.name, html:emailHtmlOf(templateContentOf(entry.email || tpl))}} onClose={()=>setModal(null)}
@@ -1439,13 +1528,13 @@ function ScheduleEmailConfig({config, setConfig, data, onStub}){
       {behaviorField('scheduleEmail', config, setConfig)}
       {choosing && <EmailPickerModal title="Choose Email Sequence Template" empty="No email sequences yet" searchPlaceholder="Search email sequences"
         createLabel="Add Email Sequence" onCreate={()=>onStub('Add Email Sequence')} onClose={()=>setChoosing(false)}
-        items={sequences.map(q => ({id:q.id, title:q.name, detail:`${plural(q.emails.length, 'email')} | ${sequenceSpan(q)}`}))} onPick={useSequence}/>}
+        items={sequences.filter(q => templateCan('emailSequences', 'use', q)).map(q => ({id:q.id, title:q.name, detail:`${plural(q.emails.length, 'email')} | ${sequenceSpan(q)}`}))} onPick={useSequence}/>}
     </div>
   );
 }
 
 /* ── Create Task ── Task 1, Task 2… each in two sections: Details (Task Name, Description, Task
-   Type, Assign To — the New Task fields) and Due (After N units, At a time). */
+   Type, Assign To — the New Task fields; Assign To one or more people, a task each) and Due (After N units, At a time). */
 const newWorkflowTask = () => ({id:newEntryId('wt'), name:'', description:'', taskType:'To-do', assignee:'', due:newSchedule()});
 function CreateTaskConfig({config, setConfig, data}){
   return (
@@ -1456,7 +1545,8 @@ function CreateTaskConfig({config, setConfig, data}){
             {cfgField('Task Name', <input value={t.name} onChange={e=>set({...t, name:e.target.value})} placeholder="What needs doing" style={fieldInput}/>, true)}
             {cfgField('Description', <textarea rows={3} value={t.description} onChange={e=>set({...t, description:e.target.value})} style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/>)}
             {cfgField('Task Type', <FormSelect value={t.taskType} placeholder="Select task type" options={TASK_TYPES} onChange={(v)=>set({...t, taskType:v || 'To-do'})}/>, true)}
-            {cfgField('Assign To', <FormSelect value={t.assignee} placeholder="Select person" options={assigneeOptions(data)} onChange={(v)=>set({...t, assignee:v})}/>)}
+            {cfgField('Assign To', <MultiSelectMenu pickAll value={assigneeListOf(t.assignee)} placeholder="Select people"
+              options={assigneeOptions(data).flatMap(g => g.options.map(o => ({...o, section:g.group})))} onChange={(v)=>set({...t, assignee:v})}/>)}
           </>))}
           {cfgSection('Due', <ScheduleRows value={t.due} onChange={(d)=>set({...t, due:d})}/>)}
         </>)}/>
@@ -1479,7 +1569,7 @@ function ScheduleMeetingConfig({config, setConfig, data}){
       <EntryStack config={config} setConfig={setConfig} listKey="meetings" make={newWorkflowMeeting} noun="meeting" title="Meeting"
         render={(m, set) => (<>{cfgSection('Details', (<>
           {cfgField('Organizer', <FormSelect value={m.organizer} placeholder="Select organizer" options={assigneeOptions(data)} onChange={(v)=>set({...m, organizer:v})}/>)}
-          {cfgField('Platform', <FormSelect value={m.platform} placeholder="Select platform" options={MEETING_PROVIDERS.map(p => p.label)} onChange={(v)=>set({...m, platform:v})}/>)}
+          {cfgField('Where', <FormSelect value={m.platform} placeholder="Select where" options={MEETING_PROVIDERS.map(p => p.label)} onChange={(v)=>set({...m, platform:v})}/>)}
           {cfgField('Duration', <FormSelect value={m.duration} placeholder="Select duration" options={MEETING_DURATIONS} onChange={(v)=>set({...m, duration:v})}/>)}
           {cfgField('Description', <textarea rows={3} value={m.description} onChange={e=>set({...m, description:e.target.value})} style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/>)}
           {cfgField('Attendees', <CheckList options={EMAIL_RECIPIENTS} value={m.attendees} onChange={(a)=>set({...m, attendees:a})}/>)}
@@ -1511,24 +1601,22 @@ function AddNoteConfig({config, setConfig}){
 
 /* ── Notify ── an in-app notification: Recipients (the record's people, and users added by name)
    → Message. */
+/* Notify's teams (2026-11-27): `teams` beside `users`; a team notifies each of its activated members,
+   everyone once (a config with users only works as before). → user ids */
+const notifyTeamMembers = (data, c) => ((c && c.teams) || []).flatMap(tid => (data.users || []).filter(u => u.teamId === tid && !u.deleted && (!u.status || u.status === 'Activated')).map(u => u.id));
 function NotifyConfig({config, setConfig, data}){
-  const c = {recipients:[], users:[], message:'', ...config};
-  const users = workflowUsers(data);
+  const c = {recipients:[], users:[], teams:[], message:'', ...config};
+  const users = workflowUsers(data), teams = (data.teams || []).filter(t => !t.deleted);
+  // Teams above the people, one multi-select with a search and Select All (as the builder's other pickers).
+  const picked = [...(c.teams || []).map(t => `team:${t}`), ...(c.users || [])];
+  const options = [...teams.map(t => ({value:`team:${t.id}`, label:t.name, section:'Teams'})), ...users.map(u => ({value:u.id, label:u.name, section:'Users'}))];
+  const pick = (v) => setConfig({...c, teams:v.filter(x => String(x).startsWith('team:')).map(x => x.slice(5)), users:v.filter(x => !String(x).startsWith('team:'))});
   return (
     <div style={{padding:'4px 20px 20px', display:'flex', flexDirection:'column', gap:20}}>
       {cfgPart(<>Recipients<Req/></>, (<>
         <CheckList options={RECORD_PEOPLE} value={c.recipients} onChange={(r)=>setConfig({...c, recipients:r})}/>
-        {c.users.map(id => (
-          <div key={id} style={{display:'flex', alignItems:'center', gap:10, fontSize:13, color:T.attioText}}>
-            <Avatar name={assigneeLabel(data, id)} size={20}/>
-            <span style={{flex:1, minWidth:0}}>{assigneeLabel(data, id)}</span>
-            <button title={`Remove ${assigneeLabel(data, id)}`} onClick={()=>setConfig({...c, users:c.users.filter(x => x !== id)})}
-              style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={12} color={T.gray600}/></button>
-          </div>
-        ))}
-        <SearchableSelect value="" placeholder="Add a user" searchPlaceholder="Search users"
-          options={users.filter(u => !c.users.includes(u.id)).map(u => ({value:u.id, label:u.name}))}
-          onChange={(id)=>id && setConfig({...c, users:[...c.users, id]})}/>
+        {/* Teams and users: a multi-select with a search and Select All (2026-11-27). */}
+        <MultiSelectMenu pickAll value={picked} placeholder="Select teams or users" options={options} onChange={pick}/>
       </>))}
       {cfgField('Message', <textarea rows={4} value={c.message} onChange={e=>setConfig({...c, message:e.target.value})} placeholder="What should they know?" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/>)}
       {behaviorField('notify', config, setConfig, 'The workflow automatically notifies the selected recipients.')}
@@ -1708,7 +1796,7 @@ function CreateEmailActivityConfig({config, setConfig, data, onStub}){
 function ExitSequenceConfig({config, setConfig, data}){
   const c = config || {};
   return cfgPad(<>
-    {cfgField('Email Sequence', <FormSelect value={c.sequenceId || ''} placeholder="Select sequence" options={emailSequencesOf(data).map(q => ({value:q.id, label:q.name}))} onChange={(v)=>setConfig({...c, sequenceId:v})}/>, true)}
+    {cfgField('Email Sequence', <FormSelect value={c.sequenceId || ''} placeholder="Select sequence" options={emailSequencesOf(data).filter(q => templateCan('emailSequences', 'use', q) || q.id === c.sequenceId).map(q => ({value:q.id, label:q.name}))} onChange={(v)=>setConfig({...c, sequenceId:v})}/>, true)}
     {behaviorField('exitEmailSequence', c, setConfig)}
   </>);
 }
@@ -1718,7 +1806,7 @@ function CreateMeetingConfig({config, setConfig}){
   const set = (patch) => setConfig({...c, ...patch});
   return cfgPad(<>
     {cfgField('Title', <input value={c.title} onChange={e=>set({title:e.target.value})} placeholder="e.g. Initial consultation" style={fieldInput}/>)}
-    {cfgField('Platform', <FormSelect value={c.platform} placeholder="Select platform" options={MEETING_PROVIDERS.map(p => p.label)} onChange={(v)=>set({platform:v})}/>)}
+    {cfgField('Where', <FormSelect value={c.platform} placeholder="Select where" options={MEETING_PROVIDERS.map(p => p.label)} onChange={(v)=>set({platform:v})}/>)}
     {cfgField('Duration', <FormSelect value={c.duration} placeholder="Select duration" options={MEETING_DURATIONS} onChange={(v)=>set({duration:v})}/>)}
     {cfgField('Notes', <textarea rows={3} value={c.notes} onChange={e=>set({notes:e.target.value})} style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/>)}
     {behaviorField('createMeeting', c, setConfig)}
@@ -1763,18 +1851,29 @@ function ClassifyConfig({config, setConfig, data, context}){
     {behaviorField('classifyRecord', c, setConfig)}
   </>);
 }
-/* Assign Record Owner — to a person; in turn within a team; round-robin over an ordered list; or by
-   Multiple Properties: users matching every User Property condition, in turn — among everyone, or
-   (Among) only a team's members or an ordered list. None match: the owner stays. No explanatory
-   copy in the panel. */
+/* Assign Record Owner — to a person; in turn within teams; round-robin; or by Multiple
+   Properties: users matching every Owner Property condition, in turn — among everyone, or (Among)
+   only teams' members or a round-robin. None match: the owner stays. No explanatory copy in the
+   panel. Teams and people are multi-selects with a search and Select All (2026-11-27; Assign to a
+   Person stays one person): `teams` (a single `team` saved before reads as one) and `users`. The
+   round-robin's rotation is the picked teams' members, then the picked people, each once
+   (assignRotation; the engine takes the activated ones). */
 const ASSIGN_METHODS = [{key:'person', label:'Assign to a Person'}, {key:'team', label:'Within a Team'}, {key:'roundRobin', label:'Round-Robin'}, {key:'properties', label:'Multiple Properties'}];
 // All Users has a value of its own: the dropdown shows an empty value as nothing chosen.
 const ASSIGN_POOLS = [{value:'all', label:'All Users'}, {value:'team', label:'Within a Team'}, {value:'roundRobin', label:'Round-Robin'}];
+const assignTeamsOf = (c) => { c = c || {}; return Array.isArray(c.teams) ? c.teams : c.team ? [c.team] : []; };
+// Teams' members (each team in the order picked, its members as Users & Teams lists them), then the people; each once.
+const assignRotation = (data, c) => { const out = [];
+  assignTeamsOf(c).forEach(tid => (data.users || []).filter(u => u.teamId === tid && !u.deleted).forEach(u => { if(!out.includes(u.id)) out.push(u.id); }));
+  ((c || {}).users || []).forEach(id => { if(!out.includes(id)) out.push(id); });
+  return out; };
 const assignOwnerReady = (c) => { c = c || {};
-  return c.method === 'person' ? !!c.user : c.method === 'team' ? !!c.team : c.method === 'roundRobin' ? (c.users || []).length > 0
+  const rr = assignTeamsOf(c).length > 0 || (c.users || []).length > 0;
+  return c.method === 'person' ? !!c.user : c.method === 'team' ? assignTeamsOf(c).length > 0 : c.method === 'roundRobin' ? rr
     : c.method === 'properties' ? (c.rules || []).length > 0 && c.rules.every(r => { const op = r.property && fieldOperatorOf(userPropertyFields(null).find(f => f.key === r.property), r.op);
         return !!op && (op.noValue || (Array.isArray(r.value) ? r.value.length > 0 : String(r.value ?? '') !== '')); })
-      && (c.pool === 'team' ? !!c.team : c.pool === 'roundRobin' ? (c.users || []).length > 0 : true) : false; };
+      && (c.pool === 'team' ? assignTeamsOf(c).length > 0 : c.pool === 'roundRobin' ? rr : true) : false; };
+const peopleCount = (n) => n === 1 ? '1 person' : `${n} people`;
 function AssignOwnerConfig({config, setConfig, data, context}){
   const c = {method:'', users:[], rules:[], pool:'', ...config};
   const set = (patch) => setConfig({...c, ...patch});
@@ -1785,27 +1884,21 @@ function AssignOwnerConfig({config, setConfig, data, context}){
     style={{border:'none', background:'transparent', cursor: disabled ? 'default' : 'pointer', display:'flex', padding:4, opacity: disabled ? .35 : 1}}><Icon name={icon} size={12} color={T.gray600}/></button>;
   const userFields = userPropertyFields(data), fieldOf = (key) => userFields.find(f => f.key === key);
   const opsFor = (f) => fieldOperators(f, {withChange:false}).map(o => ({value:o.id, label:o.label}));
-  const teamField = cfgField('Team', <FormSelect value={c.team || ''} placeholder="Select team" options={(data.teams || []).map(t => ({value:t.id, label:t.name}))} onChange={(v)=>set({team:v})}/>, true);
-  const orderList = cfgPart(<>Order<Req/></>, <div style={{display:'flex', flexDirection:'column', gap:6}}>
-    {c.users.map((id, i) => (
-      <div key={id} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText}}>
-        <span style={{width:16, fontSize:12, color:T.gray400, fontVariantNumeric:'tabular-nums'}}>{i + 1}</span>
-        <Avatar name={assigneeLabel(data, id)} size={20}/><span style={{flex:1, minWidth:0}}>{assigneeLabel(data, id)}</span>
-        {iconBtn('arrowUp', 'Move up', ()=>{ const n = c.users.slice(); [n[i - 1], n[i]] = [n[i], n[i - 1]]; set({users:n}); }, i === 0)}
-        {iconBtn('arrowDown', 'Move down', ()=>{ const n = c.users.slice(); [n[i + 1], n[i]] = [n[i], n[i + 1]]; set({users:n}); }, i === c.users.length - 1)}
-        {iconBtn('close', 'Remove', ()=>set({users:c.users.filter(x => x !== id)}))}
-      </div>
-    ))}
-    <SearchableSelect value="" placeholder="Add a person" searchPlaceholder="Search users" options={users.filter(u => !c.users.includes(u.id)).map(u => ({value:u.id, label:u.name}))}
-      onChange={(id)=>id && set({users:[...c.users, id]})}/>
-  </div>);
+  const teamOptions = (data.teams || []).map(t => ({value:t.id, label:t.name}));
+  const teamsPicker = (placeholder) => <MultiSelectMenu pickAll value={assignTeamsOf(c)} placeholder={placeholder} options={teamOptions} onChange={(v)=>{ const {team, ...rest} = c; setConfig({...rest, teams:v}); }}/>;
+  const teamField = cfgField('Teams', teamsPicker('Select teams'), true);
+  // Round-Robin: teams and people — either or both.
+  const rotation = <>
+    {cfgField('Teams', teamsPicker('Select teams'))}
+    {cfgField('People', <MultiSelectMenu pickAll value={c.users} placeholder="Select people" options={users.map(u => ({value:u.id, label:u.name}))} onChange={(v)=>set({users:v})}/>)}
+  </>;
   return cfgPad(<>
     {cfgPart(<>Method<Req/></>, <div role="radiogroup" aria-label="Assignment method" style={{display:'flex', flexDirection:'column', gap:8}}>
       {ASSIGN_METHODS.map(m => <StRadioCard key={m.key} selected={c.method === m.key} title={m.label} onSelect={()=>set({method:m.key})}/>)}
     </div>)}
     {c.method === 'person' && cfgField('Owner', <FormSelect value={c.user || ''} placeholder="Select person" options={users.map(u => ({value:u.id, label:u.name}))} onChange={(v)=>set({user:v})}/>, true)}
     {c.method === 'team' && teamField}
-    {c.method === 'roundRobin' && orderList}
+    {c.method === 'roundRobin' && rotation}
     {c.method === 'properties' && <>
       {cfgPart(<>Conditions<Req/></>, <div style={{display:'flex', flexDirection:'column', gap:8}}>
         {c.rules.map(r => { const f = fieldOf(r.property); const setR = (patch) => set({rules:c.rules.map(x => x.id === r.id ? {...x, ...patch} : x)}); return (
@@ -1824,7 +1917,7 @@ function AssignOwnerConfig({config, setConfig, data, context}){
       </div>)}
       {cfgField('Among', <FormSelect value={c.pool || 'all'} options={ASSIGN_POOLS} onChange={(v)=>set({pool:v || 'all'})}/>, true)}
       {c.pool === 'team' && teamField}
-      {c.pool === 'roundRobin' && orderList}
+      {c.pool === 'roundRobin' && rotation}
     </>}
   </>);
 }
@@ -1991,7 +2084,7 @@ function TriggerSettings({data, trig, context, config, onChange}){
         const watched = ctx.property && own ? {...c, property:ctx.property} : c;
         const options = own ? triggerProperties(data, ctx.object).map(p => ({value:p.key, label:p.label})) : (scopeFields(data, sc) || []).map(x => ({value:x.key.slice(5), label:x.label}));
         // The property and its condition in one row (a Property context's property is already chosen).
-        const pick = !(ctx.property && own) && {label:sc === 'owner' ? 'User Property' : sc === 'profile' ? 'Customer Profile Property' : sc === 'accounting' ? 'Accounting Property' : sc === 'form' ? 'Form Property' : 'Property',
+        const pick = !(ctx.property && own) && {label:sc === 'owner' ? 'Owner Property' : sc === 'profile' ? 'Customer Profile Property' : sc === 'accounting' ? 'Accounting Property' : sc === 'form' ? 'Form Property' : 'Property',
           control:<FormSelect value={c.property || ''} placeholder="Select property" options={options}
             onChange={(v)=>onChange({...c, ...adaptPropertyCondition(data, {context:ctx, trigger:trig.key, triggerConfig:c}, v)})}/>};
         return <React.Fragment key={f}>
@@ -2014,7 +2107,8 @@ function TriggerSettings({data, trig, context, config, onChange}){
       case 'callOutcome': return <React.Fragment key={f}>{cfgField('Call Outcome', <FormSelect value={c.outcome || ''} placeholder="Any outcome"
         options={[{value:'', label:'Any outcome'}, ...['Connected', CALL_QUALIFIED_OUTCOME, CALL_NOT_QUALIFIED_OUTCOME, CALL_BACK_OUTCOME, 'No answer', 'Left voicemail', 'Wrong number', 'Cancelled', 'Disconnected'].map(o => ({value:o, label:o}))]} onChange={(v)=>set({outcome:v})}/>)}</React.Fragment>;
       case 'form': return <TriggerFormField key={f} value={c.form || ''} onChange={(id, name)=>set({form:id, formName:name})}/>;
-      case 'duplicateType': return <React.Fragment key={f}>{cfgField('Duplication Type', <FormSelect value={c.duplicateType || ''} placeholder="Select type" options={DUPLICATE_TYPES} onChange={(v)=>set({duplicateType:v})}/>, true)}</React.Fragment>;
+      // Is any of: one trigger catches Form Refill and Duplicate together (2026-11-27).
+      case 'duplicateType': return <React.Fragment key={f}>{cfgField('Duplication Type', <MultiSelectMenu value={duplicateTypesOf(c)} placeholder="Select types" options={DUPLICATE_TYPES} onChange={(v)=>set({duplicateType:v})}/>, true)}</React.Fragment>;
       // The associated Object, then its parameter — one row.
       case 'associatedObject': return <React.Fragment key={f}>
         <div style={{display:'flex', gap:8}}>
@@ -2086,16 +2180,35 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   const openedAs = React.useRef(configOf(draft)).current;
   const [discarding, setDiscarding] = React.useState(false);
   const requestClose = () => readOnly || configOf(draft) === openedAs ? onCancel() : setDiscarding(true);
-  const [adding, setAdding] = React.useState(false);
-  const [choosingTrigger, setChoosingTrigger] = React.useState(false);   // the Trigger node's trigger menu
+  const [adding, setAdding] = React.useState(false);                     // the branch whose Add Action menu is open (its id), else false
+  const [choosingTrigger, setChoosingTrigger] = React.useState(false);   // the branch whose trigger menu is open (its id), else false
+  const [selBranch, setSelBranch] = React.useState(IF_BRANCH_ID);        // the branch of a 'trigger' / 'actions' selection (no trigger / action picked)
   const [renaming, setRenaming] = React.useState(false);
   const set = (patch) => setDraft(d => ({...d, ...patch}));
+  /* IF / ELSE IF (2026-11-27): each branch's triggers, Run when and actions are its own. The IF is
+     the workflow's own fields; an ELSE IF is an entry of `elseIfs`. `fn(branch)` → the patch. */
+  const branches = workflowIfBranches(draft);
+  const editBranch = (bid, fn) => setDraft(d => bid === IF_BRANCH_ID ? {...d, ...fn(d)}
+    : {...d, elseIfs:(d.elseIfs || []).map(b => b.id === bid ? {...b, ...fn(b)} : b)});
+  // The same change in every branch (trigger and action ids are unique across them).
+  const editAllBranches = (fn) => setDraft(d => ({...d, ...fn(d), elseIfs:(d.elseIfs || []).map(b => ({...b, ...fn(b)}))}));
+  const branchOfItem = (id) => branches.find(b => b.triggers.some(t => t.id === id) || b.actions.some(a => a.id === id)) || null;
+  const addElseIf = () => {
+    const b = {id:`ei-${Date.now()}`, triggers:[], triggerMatch:'all', actions:[]};
+    setDraft(d => ({...d, elseIfs:[...(d.elseIfs || []), b]}));
+    setSelBranch(b.id); setSelected('trigger');
+  };
+  const removeElseIf = (bid) => {
+    const b = branches.find(x => x.ifBranchId === bid);
+    setDraft(d => ({...d, elseIfs:(d.elseIfs || []).filter(x => x.id !== bid)}));
+    if(b && (selBranch === bid || b.triggers.some(t => t.id === selected) || b.actions.some(a => a.id === selected))){ setSelBranch(IF_BRANCH_ID); setSelected((draft.triggers[0] || {}).id || 'trigger'); }
+  };
   /* Triggers — added, configured and removed one by one (the Add Action pattern). A new trigger
      starts on its defaults: an activity trigger on its only property (Notes), else none, counts on
      Is more than; Stay at Stage in Days. */
-  const views = workflowTriggerViews(draft);
+  const views = workflowAllTriggerViews(draft);
   const selectedTrigger = views.find(v => v.triggerId === selected);
-  const addTrigger = (pick) => {
+  const addTrigger = (pick, bid = IF_BRANCH_ID) => {
     const [key, scope] = String(pick).split('|');
     const t = workflowTrigger(key), fields = triggerSettingFields(t, draft.context), at = ACTIVITY_TRIGGER_TYPES[key], cfg = scope ? {scope} : {};
     if(fields.includes('duration')){ cfg.amount = ''; cfg.unit = 'Days'; }
@@ -2103,27 +2216,31 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
     // Property Update in a context with a Property watches it (its condition starts on the type's first operator).
     if(t.requiresCondition && (draft.context || {}).property && (scope || 'record') === 'record') Object.assign(cfg, adaptPropertyCondition(data, {context:draft.context, triggerConfig:cfg}, draft.context.property));
     const entry = {id:`tr-${Date.now()}`, trigger:key, triggerConfig:cfg};
-    setDraft(d => ({...d, triggers:[...d.triggers, entry]}));
-    setSelected(entry.id); setChoosingTrigger(false);
+    editBranch(bid, b => ({triggers:[...(b.triggers || []), entry]}));
+    setSelected(entry.id); setSelBranch(bid); setChoosingTrigger(false);
   };
-  const setTriggerConfig = (id, cfg) => setDraft(d => ({...d, triggers:d.triggers.map(t => t.id === id ? {...t, triggerConfig:cfg} : t)}));
-  // Removing a trigger leaves the others as they are; the selection moves to the first remaining one.
+  const setTriggerConfig = (id, cfg) => editAllBranches(b => ({triggers:(b.triggers || []).map(t => t.id === id ? {...t, triggerConfig:cfg} : t)}));
+  // Removing a trigger leaves the others as they are; the selection moves to the first remaining one of its branch.
   const removeTrigger = (id) => {
-    const rest = draft.triggers.filter(t => t.id !== id);
-    setDraft(d => ({...d, triggers:d.triggers.filter(t => t.id !== id)}));
-    if(selected === id) setSelected((rest[0] || {}).id || 'trigger');
+    const b = branchOfItem(id), rest = b ? b.triggers.filter(t => t.id !== id) : [];
+    editAllBranches(x => ({triggers:(x.triggers || []).filter(t => t.id !== id)}));
+    if(selected === id){ if(b) setSelBranch(b.ifBranchId); setSelected((rest[0] || {}).id || 'trigger'); }
   };
   // A context change leaves triggers and actions as they are; ones it no longer fits are flagged.
   const setContext = (ctx) => set({context:ctx});
   // The type: every action takes its behavior; one that can't run that way is flagged (Needs attention).
-  const setType = (key) => setDraft(d => ({...d, type:key, actions:withTypeBehavior(d.actions, key)}));
+  const setType = (key) => setDraft(d => ({...d, type:key, actions:withTypeBehavior(d.actions, key), elseIfs:(d.elseIfs || []).map(b => ({...b, actions:withTypeBehavior(b.actions, key)}))}));
   const typeInfo = workflowTypeOf(draft.type);
-  const setAction = (id, patch) => setDraft(d => ({...d, actions:d.actions.map(a => a.id === id ? {...a, ...patch} : a)}));
+  const setAction = (id, patch) => editAllBranches(b => ({actions:(b.actions || []).map(a => a.id === id ? {...a, ...patch} : a)}));
   // Multi-entry actions start with their first entry (Email 1, Task 1, Meeting 1).
   const FIRST_ENTRY = {scheduleEmail:()=>({emails:[newScheduledEmail()]}), createTask:()=>({tasks:[newWorkflowTask()]}), scheduleMeeting:()=>({meetings:[newWorkflowMeeting()]})};
-  const addAction = (type) => { const a = withTypeBehavior([{id:`wa-${Date.now()}`, type, config: FIRST_ENTRY[type] ? FIRST_ENTRY[type]() : {}}], draft.type)[0]; setDraft(d => ({...d, actions:[...d.actions, a]})); setSelected(a.id); setAdding(false); };
-  const action = draft.actions.find(a => a.id === selected);
-  const removeAction = (id) => { setDraft(x => ({...x, actions:x.actions.filter(y => y.id !== id)})); if(selected === id) setSelected((draft.triggers[0] || {}).id || 'trigger'); };
+  const addAction = (type, bid = IF_BRANCH_ID) => { const a = withTypeBehavior([{id:`wa-${Date.now()}`, type, config: FIRST_ENTRY[type] ? FIRST_ENTRY[type]() : {}}], draft.type)[0];
+    editBranch(bid, b => ({actions:[...(b.actions || []), a]})); setSelected(a.id); setSelBranch(bid); setAdding(false); };
+  const action = workflowAllActions(draft).find(a => a.id === selected);
+  // The branch an action is in: what its checks read (Merge Record needs Record Is Duplicated among that branch's triggers).
+  const actionBranch = (a) => workflowBranchOfAction(draft, a.id) || draft;
+  const removeAction = (id) => { const b = branchOfItem(id); editAllBranches(x => ({actions:(x.actions || []).filter(y => y.id !== id)}));
+    if(selected === id){ const bb = b || branches[0]; setSelBranch(bb.ifBranchId); setSelected((bb.triggers[0] || {}).id || 'trigger'); } };
   /* Steps: Context and Triggers, then Actions. Move to Action (once every trigger is ready) goes
      to the first action, or to the Action node with its Add Action menu open. */
   const onActionStep = !!action || selected === 'actions';
@@ -2133,25 +2250,54 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   const [controlShown, setControlShown] = React.useState(() => (initial.actions || []).length > 0);
   const onControlStep = selected === 'control';
   const goToControl = () => { setControlShown(true); setSelected('control'); };
-  // The links: from each node's right edge (the middle of its card, below the tab) to the left
-  // edge of Workflow control — measured after each render, updated when they move.
-  const flowRef = React.useRef(null), controlRef = React.useRef(null), nodeRefs = React.useRef({});
+  /* The links (2026-11-27, routed): from each node's right edge (the middle of its card, below the
+     tab) straight across to a bus just left of Workflow control, down the bus, and into it — level
+     and upright lines only, never through a card or a tab (a trigger line beside + Add Else If goes
+     out below it). With ELSE IFs only the context's line is drawn. Measured after each render,
+     updated when they move. */
+  const flowRef = React.useRef(null), controlRef = React.useRef(null), nodeRefs = React.useRef({}), addElseRef = React.useRef(null);
   const [links, setLinks] = React.useState(null);
   React.useLayoutEffect(() => {
     if(!controlShown || !flowRef.current || !controlRef.current) return;
     const box = flowRef.current.getBoundingClientRect(), c = controlRef.current.getBoundingClientRect();
-    const x2 = c.left - box.left, y2 = c.top - box.top + c.height / 2;
-    const lines = ['context', 'trigger', 'action'].map(k => nodeRefs.current[k]).filter(Boolean).map(el => {
-      const r = el.getBoundingClientRect();
-      return {x1:Math.round(r.right - box.left), y1:Math.round(r.top - box.top + WORKFLOW_TAB_H + (r.height - WORKFLOW_TAB_H) / 2), x2:Math.round(x2), y2:Math.round(y2)};
-    });
+    const x2 = Math.round(c.left - box.left), y2 = Math.round(c.top - box.top + c.height / 2), bus = x2 - 28;
+    const add = addElseRef.current && addElseRef.current.isConnected ? addElseRef.current.getBoundingClientRect() : null;
+    // With ELSE IFs, the context's line only (it stands for the whole workflow): a line from a
+    // branch's trigger or action would have to cross the columns or + Add Else If to get here.
+    const keys = branches.length > 1 ? ['context'] : ['context', 'trigger', 'action'];
+    const ys = keys.map(k => [k, nodeRefs.current[k]]).filter(([, el]) => el && el.isConnected).map(([k, el]) => {
+      const r = el.getBoundingClientRect(), top = r.top - box.top + WORKFLOW_TAB_H, bottom = r.bottom - box.top;
+      let y = top + (bottom - top) / 2;
+      // Beside + Add Else If: below it, while the card reaches far enough down; else no line.
+      if(k === 'trigger' && add && y > add.top - box.top - 12 && y < add.bottom - box.top + 12){
+        y = add.bottom - box.top + 12;
+        if(y > bottom - 10) return null;
+      }
+      return {x1:Math.round(r.right - box.left), y:Math.round(y)};
+    }).filter(Boolean);
+    const all = [...ys.map(l => l.y), y2];
+    const lines = [...ys.map(l => ({x1:l.x1, y1:l.y, x2:bus, y2:l.y})),
+      {x1:bus, y1:Math.min(...all), x2:bus, y2:Math.max(...all)}, {x1:bus, y1:y2, x2, y2}];
     const next = {w:Math.round(box.width), h:Math.round(box.height), lines};
     if(JSON.stringify(next) !== JSON.stringify(links)) setLinks(next);
   });
+  // The first branch still without an action opens its Add Action menu; else the IF's first action.
   const moveToAction = () => {
-    if(draft.actions.length) setSelected(draft.actions[0].id);
-    else { setSelected('actions'); setAdding(true); }
+    const empty = branches.find(b => !b.actions.length);
+    if(!empty) setSelected(draft.actions[0].id);
+    else { setSelBranch(empty.ifBranchId); setSelected('actions'); setAdding(empty.ifBranchId); }
   };
+  /* Level branches: the n-th trigger of every branch on one row — each row as tall as its tallest
+     trigger (measured, as the links are); the THEN · ACTION row starts below the tallest TRIGGER
+     card (a CSS grid row). */
+  const rowInner = React.useRef({});   // '<branch>:<i>' → the trigger's content (its natural height)
+  const [rowH, setRowH] = React.useState([]);
+  React.useLayoutEffect(() => {
+    const max = [];
+    if(branches.length > 1) Object.entries(rowInner.current).forEach(([k, el]) => { if(!el || !el.isConnected) return; const i = Number(k.split(':').pop()); max[i] = Math.max(max[i] || 0, Math.ceil(el.getBoundingClientRect().height)); });
+    const next = Array.from(max, x => x || 0);
+    if(JSON.stringify(next) !== JSON.stringify(rowH)) setRowH(next);
+  });
   // The context as a path: Migration | CRM → Deals → US NIW → Qualified Client.
   const contextLevels = contextLevelsOf(data, draft.context);
   // An action's timing shows while its clock is on (on by default when it already waits);
@@ -2173,12 +2319,15 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
       newTemplates.push(t);
       return {...entry, templateId:t.id, email:null};
     };
-    const actions = draft.actions.map(a => a.config && a.config.emails ? {...a, config:{...a.config, emails:a.config.emails.map(keep)}} : a)
+    const saved = (list) => (list || []).map(a => a.config && a.config.emails ? {...a, config:{...a.config, emails:a.config.emails.map(keep)}} : a)
       // Each action is saved with its Behavior (the default when untouched), so it's never read as an older action.
       .map(a => behaviorOptions(a.type, a.config) ? {...a, config:{...(a.config || {}), behavior:actionBehavior(a)}} : a);
+    const actions = saved(draft.actions);
     // Context levels added but not chosen narrow nothing, so they aren't saved.
     const context = Object.fromEntries(Object.entries(draft.context || {}).filter(([, v]) => v));
-    onSave({...draft, context, actions}, newTemplates);
+    // ELSE IFs only when there are some (a one-IF workflow saves as before).
+    const {elseIfs, ...rest} = draft;
+    onSave({...rest, context, actions, ...((elseIfs || []).length ? {elseIfs:elseIfs.map(b => ({id:b.id, triggers:b.triggers, triggerMatch:b.triggerMatch, actions:saved(b.actions)}))} : {})}, newTemplates);
   };
 
   /* Configuration area for the selected block. */
@@ -2213,8 +2362,18 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
       const teams = data.teams || [], users = (data.users || []).filter(u => u.status === 'Activated');
       // Someone deleted since is named as such (not by their ID).
       const who = (v) => { const [kind, id] = v.split(':'); const x = (kind === 'team' ? teams : data.users || []).find(y => y.id === id); return {kind, name:x ? x.name : kind === 'team' ? 'Deleted team' : 'Deleted user'}; };
-      // One people / teams list each (Applies To, every permission) — the same picker for each.
-      const picker = (chosen, onPick, emptyLabel) => (
+      /* One people / teams list each (Applies To, every permission) — the same picker for each. Where
+         several may be chosen: a multi-select, the teams above the people, with a search and Select
+         All (2026-11-27); where only one may, as before. */
+      const picker = (chosen, onPick, emptyLabel, limit) => (limit || {many:true}).many ? (
+        <MultiSelectMenu pickAll value={chosen} placeholder={emptyLabel || 'Select people or teams'} onChange={onPick}
+          options={(() => { const lim = limit || {teams:teams.map(t => t.id), users:users.map(u => u.id)};
+            const opts = [...teams.filter(t => lim.teams.includes(t.id)).map(t => ({value:`team:${t.id}`, label:t.name, section:'Teams'})),
+              ...users.filter(u => lim.users.includes(u.id)).map(u => ({value:`user:${u.id}`, label:u.name, section:'Users'}))];
+            // Someone chosen before who's no longer offered (deleted, or outside the person's permissions) stays named.
+            const gone = chosen.filter(v => !opts.some(o => o.value === v)).map(v => { const w = who(v); return {value:v, label:w.name, section: w.kind === 'team' ? 'Teams' : 'Users'}; });
+            return [...opts.filter(o => o.section === 'Teams'), ...gone.filter(o => o.section === 'Teams'), ...opts.filter(o => o.section === 'Users'), ...gone.filter(o => o.section === 'Users')]; })()}/>
+      ) : (
         <div style={{display:'flex', flexDirection:'column', gap:8}}>
           {chosen.map(v => { const w = who(v); return (
             <div key={v} style={{display:'flex', alignItems:'center', gap:10, fontSize:13, color:T.attioText}}>
@@ -2226,14 +2385,19 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
                 style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={12} color={T.gray600}/></button>
             </div>
           ); })}
-          <SearchableSelect value="" placeholder={!chosen.length && emptyLabel ? emptyLabel : 'Add people or teams'} searchPlaceholder="Search people and teams"
-            options={[...teams.map(t => ({value:`team:${t.id}`, label:t.name, section:'Teams'})), ...users.map(u => ({value:`user:${u.id}`, label:u.name, section:'Users'}))]
-              .filter(o => !chosen.includes(o.value))}
-            onChange={(v)=>v && onPick([...chosen, v])}/>
+          {/* Applies To offers what the person's Workflows permissions allow (2026-11-26): everyone and anyone with
+              Company-wide; else one of their team, themselves, another person (usersTeams.jsx workflowAppliesOptions). */}
+          {(() => { const lim = limit || {all:true, many:true, teams:teams.map(t => t.id), users:users.map(u => u.id)};
+            if(!lim.many && chosen.length) return null;
+            return <SearchableSelect value="" placeholder={!chosen.length && emptyLabel ? (lim.all ? emptyLabel : 'Choose who it applies to') : 'Add people or teams'} searchPlaceholder="Search people and teams"
+              options={[...teams.filter(t => lim.teams.includes(t.id)).map(t => ({value:`team:${t.id}`, label:t.name, section:'Teams'})),
+                ...users.filter(u => lim.users.includes(u.id)).map(u => ({value:`user:${u.id}`, label:u.name, section:'Users'}))]
+                .filter(o => !chosen.includes(o.value))}
+              onChange={(v)=>v && onPick([...chosen, v])}/>; })()}
         </div>
       );
       // Actions the chosen type can't run, each with why and what to do.
-      const misfits = typeInfo ? draft.actions.filter(a => !actionFitsType(draft.type, a)) : [];
+      const misfits = typeInfo ? workflowAllActions(draft).filter(a => !actionFitsType(draft.type, a)) : [];
       return (
         <div style={{padding:'18px 20px', display:'flex', flexDirection:'column', gap:16}}>
           <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>Workflow control</span>
@@ -2243,7 +2407,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
               <div role="radiogroup" aria-label="Workflow Type" style={{display:'flex', flexDirection:'column', gap:8}}>
                 {WORKFLOW_TYPES.map(t => <StRadioCard key={t.key} selected={draft.type === t.key} title={t.label} description={t.description} onSelect={()=>setType(t.key)}/>)}
               </div>
-              {misfits.map(a => <React.Fragment key={a.id}>{attentionNote(actionIssue(data, a, draft.context, draft.type, draft))}</React.Fragment>)}
+              {misfits.map(a => <React.Fragment key={a.id}>{attentionNote(actionIssue(data, a, draft.context, draft.type, actionBranch(a)))}</React.Fragment>)}
             </div>
           ))}
           {/* Trigger Scope — set per workflow, for all its triggers: which records they apply to. */}
@@ -2254,7 +2418,8 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
           ))}
           {/* Applies To — the records of these owners (people, or members of teams); none: everyone's. */}
           {cfgPart('Applies To', <>
-            {picker(draft.appliesTo || [], (list)=>set({appliesTo:list}), 'All people and teams')}
+            {picker(draft.appliesTo || [], (list)=>set({appliesTo:list}), 'All people and teams', workflowAppliesOptions(data))}
+            {!appliesToAllowed(draft.appliesTo, data, initial && initial.id ? initial.appliesTo || [] : null) && <div style={{fontSize:12.5, color:T.red, marginTop:8}}>Choose who it applies to.</div>}
             {/* People an identical workflow applies to instead (settled when they overlapped). */}
             {(draft.excludedUsers || []).length > 0 && <div style={{...stTextB, fontSize:12.5, marginTop:8}}>
               Not applied to {(draft.excludedUsers || []).map(id => userName(data, id)).join(', ')} — an identical workflow applies to them.</div>}
@@ -2292,7 +2457,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
             {cfgField('After', <DurationInput value={action.wait || {amount:'', unit:'Days'}} onChange={(w)=>setAction(action.id, {wait:w})}/>)}
           </div>
         )}
-        {(() => { const issue = actionIssue(data, action, draft.context, draft.type, draft); return issue && !issue.explained && <div style={{padding:'0 20px 16px'}}>{attentionNote(issue)}</div>; })()}
+        {(() => { const issue = actionIssue(data, action, draft.context, draft.type, actionBranch(action)); return issue && !issue.explained && <div style={{padding:'0 20px 16px'}}>{attentionNote(issue)}</div>; })()}
         {C ? <C.Config key={action.id} config={action.config} setConfig={(c)=>setAction(action.id, {config:c})} data={data} context={draft.context || {}} onStub={onStub || (()=>{})}/>
            : <div style={{padding:'0 20px', ...stTextB}}>Configuration for this action is not defined yet.</div>}
       </>);
@@ -2301,6 +2466,8 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   };
 
   return (
+    // Every multi-select in the builder has a search and Select All (2026-11-27).
+    <MultiSelectPickAllCtx.Provider value={true}>
     <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
       {/* Header — the pipeline panel's: 56px, the title at the Add User label (15/600) with ⋯
           beside it, Close at the top right. */}
@@ -2341,92 +2508,167 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
           {/* Lines from Context, Trigger and Action to Workflow control (the reference's links). */}
           {controlShown && links && (
             <svg aria-hidden="true" width={links.w} height={links.h} style={{position:'absolute', left:0, top:0, pointerEvents:'none', overflow:'visible'}}>
-              {links.lines.map((l, i) => <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={T.borderStrong} strokeWidth="1.5"/>)}
+              {links.lines.map((l, i) => <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={T.borderStrong} strokeWidth="1.5" strokeLinecap="square"/>)}
             </svg>
           )}
-          <div style={{display:'flex', flexDirection:'column', alignItems:'center'}}>
-            {/* Context: where the workflow operates. */}
-            <div ref={el => nodeRefs.current.context = el}>
-            <WorkflowCard tab="CONTEXT" icon="cube" selected={selected === 'context'} onSelect={()=>setSelected('context')}>
-              <div style={{display:'flex', flexDirection:'column', gap:2, minWidth:0}}>
-                <span style={{fontSize:11.5, color:T.attioMuted}}>Record in</span>
-                {/* The branch as the CRM sidebar's head shows it ("Migration | CRM", workspaces.jsx branchLabel), then the levels. */}
-                <span style={{fontSize:12.5, fontWeight:500, lineHeight:1.45, color:T.attioText}}><span style={{fontWeight:600}}>{branchLabel(ACTIVE_CRM.name, 'CRM')}</span>{contextLevels ? ` → ${contextLevels}` : ''}</span>
-              </div>
-            </WorkflowCard>
-            </div>
-            <WorkflowConnector/>
-            <div ref={el => nodeRefs.current.trigger = el}>
-            <WorkflowCard tab="TRIGGER" icon="workflows" accent selected={selected === 'trigger'} onSelect={views.length ? undefined : ()=>setSelected('trigger')}>
-              {/* With two or more triggers: how they relate — All (every trigger) or Any (one of
-                  them) — shared by the whole list, and repeated as AND / OR between them. */}
-              {views.length > 1 && (
-                <div style={{display:'flex', alignItems:'center', gap:8}} onClick={e=>e.stopPropagation()}>
-                  <span style={{flex:1, fontSize:12.5, color:T.gray600}}>Run when</span>
-                  <div style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff'}} role="radiogroup" aria-label="Run when">
-                    {[['all', 'All'], ['any', 'Any']].map(([k, l]) => (
-                      <button key={k} role="radio" aria-checked={draft.triggerMatch === k} disabled={readOnly} title={k === 'all' ? 'Every trigger has happened (AND)' : 'Any one trigger happens (OR)'} onClick={()=>set({triggerMatch:k})}
-                        style={{border:'none', cursor:'pointer', padding:'4px 12px', fontSize:12, fontWeight:600, fontFamily:'inherit',
-                          background: draft.triggerMatch === k ? T.attioBlue : 'transparent', color: draft.triggerMatch === k ? '#fff' : T.gray600}}>{l}</button>
-                    ))}
+          {/* The nodes: CONTEXT on top, then the IF and each ELSE IF side by side, left to right
+              (2026-11-27) — level: every column starts at the same height, the n-th trigger of each
+              on one row, THEN · ACTION below the tallest. A rail with a drop to each branch links
+              them to the context. One grid: context, rail, triggers (each card hugging its content,
+              its connector filling the rest of the row down to its action), actions; + Add Else If
+              in a last column. Every tab starts on the trigger row's top, nothing above it (an
+              ELSE IF's "Checked when …" is its tab's tooltip, its delete on the tab's row). */}
+          {(() => {
+            const n = branches.length, multi = n > 1, W = WORKFLOW_CARD_W, G = WORKFLOW_BRANCH_GAP;
+            const trigRow = 3, actRow = 4;
+            const spanW = n * W + (n - 1) * G, at = (x) => x + Math.round(W * .65);
+            const ctxX = at((spanW - W) / 2), drops = branches.map((b, k) => at(k * (W + G))), railY = WORKFLOW_BRANCH_RAIL / 2;
+            const lineStyle = {position:'absolute', background:T.borderStrong};
+            const lastRef = (k, key) => k === n - 1 ? (el => { nodeRefs.current[key] = el; }) : undefined;
+            return (
+              <div style={{display:'grid', gridTemplateColumns:`repeat(${n}, ${W}px)${readOnly ? '' : ' auto'}`, columnGap:G, rowGap:0}}>
+                {/* Context: where the workflow operates. */}
+                <div ref={el => nodeRefs.current.context = el} style={{gridColumn:`1 / span ${n}`, gridRow:1, justifySelf:'center'}}>
+                <WorkflowCard tab="CONTEXT" icon="cube" selected={selected === 'context'} onSelect={()=>setSelected('context')}>
+                  <div style={{display:'flex', flexDirection:'column', gap:2, minWidth:0}}>
+                    <span style={{fontSize:11.5, color:T.attioMuted}}>Record in</span>
+                    {/* The branch as the CRM sidebar's head shows it ("Migration | CRM", workspaces.jsx branchLabel), then the levels. */}
+                    <span style={{fontSize:12.5, fontWeight:500, lineHeight:1.45, color:T.attioText}}><span style={{fontWeight:600}}>{branchLabel(ACTIVE_CRM.name, 'CRM')}</span>{contextLevels ? ` → ${contextLevels}` : ''}</span>
                   </div>
+                </WorkflowCard>
                 </div>
-              )}
-              {views.map((v, i) => {
-                const t0 = workflowTrigger(v.trigger) || {label:v.trigger, icon:'workflows'};
-                const t = {...t0, label:triggerLabelOf(v), icon: v.trigger === 'propertyUpdate' ? propertyScopeOf(scopeOf(v.triggerConfig)).icon : t0.icon};
-                const on = selected === v.triggerId;
-                return (
-                  <React.Fragment key={v.triggerId}>
-                    {i > 0 && <span style={{alignSelf:'center', fontSize:11, fontWeight:600, letterSpacing:.4, color:T.attioMuted}}>{draft.triggerMatch === 'all' ? 'AND' : 'OR'}</span>}
-                    <div onClick={(e)=>{ e.stopPropagation(); setSelected(v.triggerId); }} style={{border:`1.5px solid ${triggerIssue(data, v) ? T.red : on ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', cursor:'pointer', background:'#fff'}}>
-                      {/* The trigger's type and its summary (kept in step with the panel). */}
-                      {blockLine(t.icon, t.label, triggerSummary(data, v), readOnly ? null : nodeTrash(`Remove ${t.label}`, ()=>removeTrigger(v.triggerId)))}
-                      {triggerIssue(data, v) && attentionFlag}
-                    </div>
-                  </React.Fragment>
-                );
-              })}
-              {/* Clicks in the menu (portalled submenus too) stay here, not the card's own select. */}
-              {!readOnly && <div onClick={e=>e.stopPropagation()} style={{position:'relative', alignSelf:'flex-start'}}>
-                <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setChoosingTrigger(o => !o)} style={toolbarButton}>
-                  <Icon name="plus" size={13} color={T.gray600}/> Add Trigger
-                </button>
-                <MenuShell open={choosingTrigger} onClose={()=>setChoosingTrigger(false)} width={240}>
-                  {WORKFLOW_TRIGGER_GROUPS.map(g => <ActionGroupItem key={g.key} disabled={!triggerGroupAvailable(g, draft.context)} onPick={addTrigger}
-                    group={{...g, children:(g.menu || g.triggers).filter(m => triggerOffered(m.key, data, draft.context)).map(m => g.key === 'property' ? {...m, disabled:!propertyScopeAvailable(m.key.split('|')[1], draft.context)} : m)}}/>)}
-                </MenuShell>
-              </div>}
-            </WorkflowCard>
-            </div>
-            <WorkflowConnector/>
-            <div ref={el => nodeRefs.current.action = el}>
-            <WorkflowCard tab="ACTION" icon="listBullets" selected={selected === 'actions'}>
-              {draft.actions.map(a => {
-                const d = workflowAction(a.type) || {label:a.type, icon:'sparkle'};
-                const on = selected === a.id;
-                return (
-                  <div key={a.id} onClick={()=>setSelected(a.id)} style={{border:`1.5px solid ${actionIssue(data, a, draft.context, draft.type, draft) ? T.red : on ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', cursor:'pointer', background:'#fff'}}>
-                    {/* The action in one line (actionSummary), kept in step with the panel. */}
-                    <div title={actionSummary(data, a, draft.context)}>{blockLine(d.icon, actionSummary(data, a, draft.context), null, readOnly ? null : nodeTrash(`Remove ${d.label}`, ()=>removeAction(a.id)))}</div>
-                    {actionIssue(data, a, draft.context, draft.type, draft) && attentionFlag}
+                {/* One branch: the plain connector. Several: a stem from the context, a rail across, a drop to each. */}
+                {!multi ? <div style={{gridColumn:1, gridRow:2}}><WorkflowConnector/></div> : (
+                  <div aria-hidden="true" style={{gridColumn:`1 / span ${n}`, gridRow:2, position:'relative', height:WORKFLOW_BRANCH_RAIL}}>
+                    <div style={{...lineStyle, left:ctxX, top:0, width:1.5, height:railY}}/>
+                    <div style={{...lineStyle, left:Math.min(ctxX, ...drops), top:railY, width:Math.max(ctxX, ...drops) - Math.min(ctxX, ...drops) + 1.5, height:1.5}}/>
+                    {/* Each drop passes beside its tab (right of it) and lands on its card's top edge. */}
+                    {drops.map((x, k) => <div key={k} style={{...lineStyle, left:x, top:railY, width:1.5, height:WORKFLOW_BRANCH_RAIL - railY + WORKFLOW_TAB_H}}/>)}
                   </div>
-                );
-              })}
-              {!readOnly && <div style={{position:'relative', alignSelf:'flex-start'}}>
-                <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setAdding(o => !o)} style={toolbarButton}>
-                  <Icon name="plus" size={13} color={T.gray600}/> Add Action
-                </button>
-                {/* With a type chosen (Workflow Control), only the actions that run its way. */}
-                <MenuShell open={adding} onClose={()=>setAdding(false)} width={240}>
-                  {actionsForType(typeInfo ? draft.type : null, draft).map(a => a.children
-                    ? <ActionGroupItem key={a.key} group={a} onPick={addAction}/>
-                    : <MenuItem key={a.key} icon={<Icon name={a.icon} size={14} color={T.gray600}/>} label={a.label} onClick={()=>addAction(a.key)}/>)}
-                </MenuShell>
-              </div>}
-            </WorkflowCard>
-            </div>
-          </div>
+                )}
+                {/* The empty + Add ELSE IF card's link: dashed, from the context's line across and down
+                    beside its tab to its box's top edge. */}
+                {!readOnly && (() => {
+                  const rowH = multi ? WORKFLOW_BRANCH_RAIL : WORKFLOW_LINK_GAP, y = multi ? railY : Math.round(WORKFLOW_LINK_GAP / 2);
+                  const from = multi ? Math.max(ctxX, ...drops) : at(0), to = at(n * (W + G)), dash = `1.5px dashed ${T.borderStrong}`;
+                  return (
+                    <div aria-hidden="true" style={{gridColumn:`1 / span ${n + 1}`, gridRow:2, position:'relative', height:rowH, pointerEvents:'none'}}>
+                      <div style={{position:'absolute', left:from, top:y, width:to - from, height:0, borderTop:dash}}/>
+                      <div style={{position:'absolute', left:to, top:y, width:0, height:rowH - y + WORKFLOW_TAB_H, borderLeft:dash}}/>
+                    </div>
+                  );
+                })()}
+                {branches.map((b, k) => {
+                  const bid = b.ifBranchId, bViews = workflowTriggerViews(b);
+                  return (
+                    <React.Fragment key={bid}>
+                      {/* The trigger card (hugging its content) and, under it, its connector — filling
+                          the row down to THEN · ACTION, which starts level in every column. */}
+                      <div style={{gridColumn:k + 1, gridRow:trigRow, display:'flex', flexDirection:'column'}}>
+                      <div ref={lastRef(k, 'trigger')}>
+                      <WorkflowCard tab={`${k ? 'ELSE IF' : 'IF'} · TRIGGER`} icon="workflows" accent selected={selected === 'trigger' && selBranch === bid}
+                        tabTitle={k === 0 ? undefined : k === 1 ? 'Checked when the IF didn’t hold' : 'Checked when the ones before didn’t hold'}
+                        tabEnd={k > 0 && !readOnly ? <TabTrash label="Delete Else If" onDelete={()=>removeElseIf(bid)}/> : null}
+                        onSelect={bViews.length ? undefined : ()=>{ setSelBranch(bid); setSelected('trigger'); }}>
+                        {bViews.map((v, i) => {
+                          const t0 = workflowTrigger(v.trigger) || {label:v.trigger, icon:'workflows'};
+                          const t = {...t0, label:triggerLabelOf(v), icon: v.trigger === 'propertyUpdate' ? propertyScopeOf(scopeOf(v.triggerConfig)).icon : t0.icon};
+                          const on = selected === v.triggerId;
+                          return (
+                            <React.Fragment key={v.triggerId}>
+                              {i > 0 && <span style={{alignSelf:'center', fontSize:11, fontWeight:600, letterSpacing:.4, color:T.attioMuted}}>{b.triggerMatch === 'all' ? 'AND' : 'OR'}</span>}
+                              <div onClick={(e)=>{ e.stopPropagation(); setSelBranch(bid); setSelected(v.triggerId); }} style={{border:`1.5px solid ${triggerIssue(data, v) ? T.red : on ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', cursor:'pointer', background:'#fff',
+                                ...(multi && rowH[i] ? {minHeight:rowH[i] + WORKFLOW_ROW_PAD} : {})}}>
+                                <div ref={el => { rowInner.current[`${bid}:${i}`] = el; }}>
+                                  {/* The trigger's type and its summary (kept in step with the panel). */}
+                                  {blockLine(t.icon, t.label, triggerSummary(data, v), readOnly ? null : nodeTrash(`Remove ${t.label}`, ()=>removeTrigger(v.triggerId)))}
+                                  {triggerIssue(data, v) && attentionFlag}
+                                </div>
+                              </div>
+                            </React.Fragment>
+                          );
+                        })}
+                        {/* With two or more triggers: how they relate — All (every trigger) or Any (one
+                            of them) — this branch's own, repeated as AND / OR between them. Under the
+                            triggers (2026-11-27), so every branch's first trigger starts at its card's
+                            top and the n-th triggers stay level with no spacer rows. */}
+                        {bViews.length > 1 && (
+                          <div style={{display:'flex', alignItems:'center', gap:8}} onClick={e=>e.stopPropagation()}>
+                            <span style={{flex:1, fontSize:12.5, color:T.gray600}}>Run when</span>
+                            <div style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff'}} role="radiogroup" aria-label="Run when">
+                              {[['all', 'All'], ['any', 'Any']].map(([m, l]) => (
+                                <button key={m} role="radio" aria-checked={b.triggerMatch === m} disabled={readOnly} title={m === 'all' ? 'Every trigger has happened (AND)' : 'Any one trigger happens (OR)'} onClick={()=>editBranch(bid, () => ({triggerMatch:m}))}
+                                  style={{border:'none', cursor:'pointer', padding:'4px 12px', fontSize:12, fontWeight:600, fontFamily:'inherit',
+                                    background: b.triggerMatch === m ? T.attioBlue : 'transparent', color: b.triggerMatch === m ? '#fff' : T.gray600}}>{l}</button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {/* Clicks in the menu (portalled submenus too) stay here, not the card's own select. */}
+                        {!readOnly && <div onClick={e=>e.stopPropagation()} style={{position:'relative', alignSelf:'flex-start'}}>
+                          <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setChoosingTrigger(o => o === bid ? false : bid)} style={toolbarButton}>
+                            <Icon name="plus" size={13} color={T.gray600}/> Add Trigger
+                          </button>
+                          <MenuShell open={choosingTrigger === bid} onClose={()=>setChoosingTrigger(false)} width={240}>
+                            {WORKFLOW_TRIGGER_GROUPS.map(g => <ActionGroupItem key={g.key} disabled={!triggerGroupAvailable(g, draft.context)} onPick={(p)=>addTrigger(p, bid)}
+                              group={{...g, children:(g.menu || g.triggers).filter(m => triggerOffered(m.key, data, draft.context)).map(m => g.key === 'property' ? {...m, disabled:!propertyScopeAvailable(m.key.split('|')[1], draft.context)} : m)}}/>)}
+                          </MenuShell>
+                        </div>}
+                      </WorkflowCard>
+                      </div>
+                      {/* The connector: from the card's bottom, down beside the action's tab to its card's top edge. */}
+                      <div aria-hidden="true" style={{flex:1, minHeight:WORKFLOW_LINK_GAP, position:'relative'}}>
+                        <div style={{position:'absolute', left:Math.round(W * .65), top:0, bottom:-WORKFLOW_TAB_H, width:1.5, background:T.borderStrong}}/>
+                      </div>
+                      </div>
+                      <div ref={lastRef(k, 'action')} style={{gridColumn:k + 1, gridRow:actRow, alignSelf:'start'}}>
+                      <WorkflowCard tab={`THEN · ACTION`} icon="listBullets" selected={selected === 'actions' && selBranch === bid}>
+                        {b.actions.map(a => {
+                          const d = workflowAction(a.type) || {label:a.type, icon:'sparkle'};
+                          const on = selected === a.id, issue = actionIssue(data, a, draft.context, draft.type, b);
+                          return (
+                            <div key={a.id} onClick={()=>{ setSelBranch(bid); setSelected(a.id); }} style={{border:`1.5px solid ${issue ? T.red : on ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', cursor:'pointer', background:'#fff'}}>
+                              {/* The action in one line (actionSummary), kept in step with the panel. */}
+                              <div title={actionSummary(data, a, draft.context)}>{blockLine(d.icon, actionSummary(data, a, draft.context), null, readOnly ? null : nodeTrash(`Remove ${d.label}`, ()=>removeAction(a.id)))}</div>
+                              {issue && attentionFlag}
+                            </div>
+                          );
+                        })}
+                        {!readOnly && <div style={{position:'relative', alignSelf:'flex-start'}}>
+                          <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setAdding(o => o === bid ? false : bid)} style={toolbarButton}>
+                            <Icon name="plus" size={13} color={T.gray600}/> Add Action
+                          </button>
+                          {/* With a type chosen (Workflow Control), only the actions that run its way. */}
+                          <MenuShell open={adding === bid} onClose={()=>setAdding(false)} width={240}>
+                            {actionsForType(typeInfo ? draft.type : null, b).map(a => a.children
+                              ? <ActionGroupItem key={a.key} group={a} onPick={(t)=>addAction(t, bid)}/>
+                              : <MenuItem key={a.key} icon={<Icon name={a.icon} size={14} color={T.gray600}/>} label={a.label} onClick={()=>addAction(a.key, bid)}/>)}
+                          </MenuShell>
+                        </div>}
+                      </WorkflowCard>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+                {/* + Add ELSE IF: a new branch on the right — an empty ELSE IF card, dashed (Mohsin's
+                    screenshot, 2026-11-27): its tab level with the trigger tabs, its box with the trigger cards. */}
+                {!readOnly && (
+                  <div style={{gridColumn:n + 1, gridRow:trigRow, alignSelf:'start', width:W}}>
+                    <div style={{display:'inline-flex', alignItems:'center', gap:5, height:WORKFLOW_TAB_H, padding:'0 8px', borderRadius:'6px 6px 0 0', fontSize:11, fontWeight:600, letterSpacing:.4,
+                      color:T.gray600, border:`1.5px dashed ${T.borderStrong}`, borderBottom:'none', boxSizing:'border-box'}}>
+                      <Icon name="workflows" size={11} color={T.gray600}/>ELSE IF
+                    </div>
+                    <button ref={addElseRef} onClick={addElseIf} aria-label="Add ELSE IF"
+                      style={{display:'flex', alignItems:'center', gap:8, width:'100%', padding:'12px 14px', borderRadius:'0 10px 10px 10px', border:`1.5px dashed ${T.borderStrong}`,
+                        background:'transparent', cursor:'pointer', fontFamily:'inherit', fontSize:13, color:T.attioText, textAlign:'left'}}>
+                      <Icon name="plus" size={13} color={T.gray600}/><span style={{flex:1}}>Add ELSE IF</span>
+                      <span style={{fontSize:12.5, color:T.attioMuted}}>another path</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {/* Workflow control — the reference's node on the right, linked to the three. */}
           {controlShown && (
             <div ref={controlRef} onClick={()=>setSelected('control')} style={{width:200, flexShrink:0, background:'#fff', borderRadius:10, padding:'10px 12px',
@@ -2450,11 +2692,12 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
         <StSecondary label={readOnly ? 'Close' : 'Cancel'} onClick={requestClose}/>
         {/* Context and Triggers: Move to Action (once every trigger is ready). Actions: Go to Workflow
             Control (once there's an action and none needs attention). Workflow Control: Save. */}
-        {readOnly ? null : onControlStep ? <StCta label="Save" disabled={!workflowReady(draft, data)} onClick={save}/>
+        {readOnly ? null : onControlStep ? <StCta label="Save" disabled={!workflowReady(draft, data) || !appliesToAllowed(draft.appliesTo, data, initial && initial.id ? initial.appliesTo || [] : null)} onClick={save}/>
           : onActionStep ? <StCta label="Go to Workflow Control" disabled={!actionsReady(draft, data)} onClick={goToControl}/>
           : <StCta label="Move to Action" disabled={!triggersReady(draft, data)} onClick={moveToAction}/>}
       </div>
     </div>
+    </MultiSelectPickAllCtx.Provider>
   );
 }
 
@@ -2554,4 +2797,5 @@ const WorkflowEditorOverlay = (props) => (
 
 Object.assign(window, {WORKFLOWS_CLEARED, canWorkflow, restoreWorkflowVersionIn, WorkflowVersions, renameWorkflowIn, RenameWorkflowModal, newWorkflowDraft, workflowOriginLabel, WorkflowEditorHost, WorkflowEditorOverlay, WORKFLOW_TYPES, workflowTypeOf, actionFitsType, WORKFLOW_OBJECTS, workflowsAvailableFor, saveWorkflowIn, setWorkflowActiveIn, deleteWorkflowIn, behaviorOptions, actionsReady, ACTION_BEHAVIORS, BEHAVIOR_OPTIONS, actionBehavior, triggersReady, triggerIssue, actionIssue, WORKFLOW_CONTEXT_LEVELS, workflowTriggerViews, triggersMatchAll, triggerReady, LEGACY_TRIGGER_ID, normalizeTriggerEntry, triggerSummary, activityTriggerProperty, COUNT_OPERATORS, triggerGroupAvailable, DEFAULT_EMAIL_SEQUENCES, emailSequencesOf, workflowContextLabel, ACTIVITY_TRIGGER_TYPES, workflowPipeline, workflowStage, normalizeWorkflow, triggerProperties, contextPathOf, triggerDetail, triggerSettingFields, WORKFLOW_TRIGGER_GROUPS, WORKFLOW_CONTEXT_FIELDS, WORKFLOW_ACTIONS, WORKFLOW_ACTION_CONFIGS, DEFAULT_EMAIL_TEMPLATES,
   WorkflowConnector, blockLine, WORKFLOW_CANVAS, WORKFLOW_CARD_W,
+  IF_BRANCH_ID, ifBranchLabel, workflowIfBranches, workflowIfBranch, workflowAllActions, workflowAllTriggerViews, workflowBranchOfAction, hasElseIfs, notifyTeamMembers, WORKFLOW_ROW_PAD,
   workflowTrigger, workflowAction, actionSummary, workflowReady, emailTemplatesOf, MOCK_EMAILS_VERSION, withMockEmails, SidePanelHeader, WorkflowCard, WorkflowEditor, ScheduleEmailConfig});

@@ -10,13 +10,15 @@
    they always sit on top. Nothing else about the card is configurable.
 
    The modal serves every object's card through a `kind` (Contacts by default): its sections,
-   quick-action labels, tags, dropdowns, related-property options, smart features and preview.
+   quick-action labels, dropdowns, related-property options, smart features and preview. Since
+   2026-11-27 Leads, Deals and Customers offer the same: no Tags section (Lead Temperature, Lead
+   Score, Deal Health and Deal Score are gone from every card), the same activity dropdowns
+   (Meetings included) and the same Related Properties (recordRelatedFields).
    A kind whose `dropdowns` / `properties` settings are ordered lists of {key, enabled} (Deals)
    also reorders its dropdowns and card properties by drag. */
 
 const CARD_SECTIONS = {
   quickActions:      'Quick Actions',
-  tags:              'Tags',
   properties:        'Properties',
   relatedProperties: 'Related Properties',
   smartFeatures:     'Smart Features',
@@ -26,12 +28,15 @@ const CARD_SECTIONS = {
 /* Related Properties — context from a related entity or relationship. Each one is a card row
    with a left and a right value. These relationship fields lead the selector; every other
    contact property is offered after them (relatedFieldOptions). */
-const RELATED_FIELDS = [
-  {key:'owner',         label:'Lead Owner'},
+/* The same on Leads, Deals and Customers (2026-11-27): the record's owner, Owner Assignment Date,
+   Owner Change Date and Company. */
+const recordRelatedFields = (object) => [
+  {key:'owner',         get label(){ return `${typeSingular(object, ({contacts:'Lead', deals:'Deal', customers:'Customer'})[object] || 'Record')} Owner`; }},
   {key:'ownerAssigned', label:'Owner Assignment Date'},
   {key:'ownerChanged',  label:'Owner Change Date'},
-  {key:'company',       label:'Primary Company'},
+  {key:'company',       label:'Company'},
 ];
+const RELATED_FIELDS = recordRelatedFields('contacts');
 
 const relatedFieldOptions = (properties) => [
   ...RELATED_FIELDS,
@@ -52,6 +57,7 @@ const CARD_DROPDOWNS = [
   {key:'task',  setting:'Tasks',        label:'Tasks',         icon:'tasks',    type:'task',  link:'View all tasks',    empty:'No tasks yet'},
   {key:'note',  setting:'Notes',        label:'Notes',         icon:'notepad',  type:'note',  link:'View all notes',    empty:'No notes yet'},
   {key:'call',  setting:'Calls',        label:'Calls',         icon:'call',     type:'call',  link:'View all calls',    empty:'No calls yet'},
+  {key:'meeting', setting:'Meetings',   label:'Meetings',      icon:'calendar', type:'meeting', link:'View all meetings', empty:'No meetings yet'},
 ];
 
 /* Defaults: available in Card Settings is not the same as shown. The default card shows Call,
@@ -61,9 +67,8 @@ const CARD_DROPDOWNS = [
    reorder; the card shows them in this order): quick actions, properties and dropdowns as
    [{key, enabled(, count)}]. */
 const DEFAULT_CARD_SETTINGS = () => ({
-  order:        ['quickActions', 'tags', 'properties', 'smartFeatures', 'dropdowns', 'relatedProperties'],
+  order:        ['quickActions', 'properties', 'smartFeatures', 'dropdowns', 'relatedProperties'],
   quickActions: defaultQuickActions('contacts'),
-  tags:         {temperature:false, leadScore:false},
   // Associated Deals shows only when there are deals; the other properties join switched off (normalizeCardSettings).
   properties:   [{key:'lastContacted', enabled:true}],
   relatedProperties: {rows:[{id:'r1', left:'owner', right:'ownerAssigned'}]},
@@ -83,12 +88,10 @@ function normalizeCardSettings(cs, object, properties, dropdownDefs = CARD_DROPD
   const dd = Array.isArray(cs.dropdowns) ? cs.dropdowns
     : dropdownDefs.map(d => { const v = (cs.dropdowns || {})[d.key] || {}; return {key:d.key, enabled:!!v.enabled, count:v.count || 5}; });
   const ddList = [...dd.filter(x => dropdownDefs.some(d => d.key === x.key)), ...dropdownDefs.filter(d => !dd.some(x => x.key === d.key)).map(d => ({key:d.key, enabled:false, count:5}))];
-  return {...cs, quickActions:normalizeQuickActions(cs.quickActions, object), properties:propList, dropdowns:ddList};
+  // The Tags section is gone (2026-11-27): a view saved with it keeps everything else, in its order.
+  const order = (cs.order || []).filter(k => k !== 'tags');
+  return {...cs, order, quickActions:normalizeQuickActions(cs.quickActions, object), properties:propList, dropdowns:ddList};
 }
-const CARD_TAGS = [
-  {key:'temperature', label:'Lead Temperature', hint:'Hot · Warm · Normal'},
-  {key:'leadScore',   label:'Lead Score'},
-];
 
 const settingsSelect = {
   appearance:'none', WebkitAppearance:'none', width:'100%', fontSize:13, fontFamily:'inherit', color:T.attioText,
@@ -142,7 +145,7 @@ const CARD_SMART_FEATURES = [
   {key:'summary', label:'Show Smart Summary', hint:'AI-generated'},
   {key:'actions', label:'Show Smart Actions', hint:'What it suggests is defined later'},
 ];
-const CONTACT_CARD_KIND = {object:'contacts', sections:CARD_SECTIONS, quickActionLabels:quickActionLabels('contacts'), tags:CARD_TAGS, dropdowns:CARD_DROPDOWNS,
+const CONTACT_CARD_KIND = {object:'contacts', sections:CARD_SECTIONS, quickActionLabels:quickActionLabels('contacts'), dropdowns:CARD_DROPDOWNS,
   relatedOptions:relatedFieldOptions, smartFeatures:CARD_SMART_FEATURES};
 
 function CardSettingsModal({draft:draftRaw, setDraft:setDraftRaw, properties, sample, onApply, onClose, kind = CONTACT_CARD_KIND}){
@@ -203,9 +206,6 @@ function CardSettingsModal({draft:draftRaw, setDraft:setDraftRaw, properties, sa
           onChange={v=>setDraft(d => ({...d, quickActions: typeof v === 'function' ? v(d.quickActions) : v}))}/>
       )}
 
-      {section === 'tags' && kind.tags.map(t =>
-        row(t.key, t.label, !!draft.tags[t.key], ()=>flip('tags', t.key), t.hint))}
-
       {/* Ordered card properties (Deals): drag to reorder; properties not in the list yet (new
           ones) are offered after it, switched off. While searching, the matches only toggle. */}
       {section === 'properties' && orderedProps && !query.trim() && (
@@ -249,4 +249,4 @@ function CardSettingsModal({draft:draftRaw, setDraft:setDraftRaw, properties, sa
   );
 }
 
-Object.assign(window, {CARD_SMART_FEATURES, CONTACT_CARD_KIND, CardSettingsModal, DEFAULT_CARD_SETTINGS, normalizeCardSettings, RELATED_FIELDS, CARD_DROPDOWNS, CLICKABLE_PROPERTIES, relatedFieldOptions});
+Object.assign(window, {recordRelatedFields, CARD_SMART_FEATURES, CONTACT_CARD_KIND, CardSettingsModal, DEFAULT_CARD_SETTINGS, normalizeCardSettings, RELATED_FIELDS, CARD_DROPDOWNS, CLICKABLE_PROPERTIES, relatedFieldOptions});

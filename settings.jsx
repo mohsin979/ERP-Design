@@ -8,17 +8,36 @@
    Users & Teams → Users).
    Email, Meetings and Calendar: one button per provider (logo + name) top-right, each opening
    that provider's connection flow. Calls: Connect Phone Number.
+   Settings → Tools (2026-11-30): every page — Email, Calls, Meetings, Calendar, Booking Link,
+   Notifications — is one frame, useToolsPage: primary tabs left, the open tab's buttons right on
+   the same row, the tab in the address; Connections | History (Booking Link Settings | Booking Link
+   History, Notification Preset (<preset>) | Notification History). Each History is the person's
+   own changes, `personal[<user id>].history` (ToolHistoryTable — see "Settings → Tools: one frame").
 
-   Ownership (product decision):
-     Tools (Email, Calls, Meetings, Calendar, Tasks) — personal: each user connects and manages
-       their own accounts, numbers and task defaults (`personal[<user id>]`); the signed-in user
-       only sees their own. Their Tasks defaults prefill the due date and time of a new task.
-     Defaults (time zone, language, currency) — company-wide.
-   Connecting is simulated (no real Google / Microsoft sign-in in the prototype): pick the
+   Ownership (product decision; 2026-11-26, Tools made personal 2026-11-30, Mohsin):
+     Tools (Email, Calls, Meetings, Calendar, Booking Link) — the signed-in person's OWN accounts,
+       numbers, calendar and booking link (`personal[<user id>]`), always theirs to connect: no
+       permission, no company-wide connections any more (a `company` slice saved before 2026-11-30
+       is kept but never shown or used). Notifications — the person's own grid (notifications.jsx;
+       Edit own notification settings to change it) — sits under them. There is no My Settings:
+       the profile menu's Settings opens these pages (`openSettingsPage`).
+     General (it was Defaults; four tabs since 2026-11-30) — company-wide, with Edit General Settings: time zone, language, currency, Multi-currency
+       (off: new quotes and plans take the default currency only), the task defaults (they prefill a
+       new task's due date and time — Tasks left Tools) and Office Meetings; the Exchange Rates with
+       Edit Exchange Rates.
+   Connecting is simulated (no real Microsoft … sign-in in the prototype): pick the
    provider, enter the account, Connect. A connected item's only action is Disconnect (row ⋯,
-   with a confirmation; several at once from Bulk Actions). Forms save through Cancel / Save, Save disabled until something changes.
+   with a confirmation; several at once from Bulk Actions).
+   Gmail can be real (2026-11-30, gmail.jsx) where a server connects real mailboxes (store.jsx
+   `DB.connections`): Connect Email → Gmail goes to Google's sign-in; a really connected account has
+   a Send Real Emails switch — off to start with, asked before it goes on — and its Disconnect
+   revokes it at Google. Without such a server (the design copy) Gmail stays the mock. Forms save through Cancel / Save, Save disabled until something changes.
+   Google Calendar + Google Meet can be real too (2026-11-30, booking.jsx) — ONE Google connection of
+   the person's own for both (Settings → Tools → Calendar / Meetings): Google Calendar and Google
+   Meet both go to the same Google sign-in, the
+   connection shows as a row in both lists, Disconnect on either ends it (revoked at Google). A
+   Google row from the old mock reads "Not linked to Google". Zoom, Teams, Outlook stay the mock.
 
-   Notifications is the person's own notification settings (notifications.jsx, 2026-11-23).
    Not defined yet — placeholder pages: Objects, Properties,
    Pipelines, Customer Profile, Templates, Import & Export. */
 
@@ -90,23 +109,27 @@ const DEFAULT_SETTINGS_DATA = () => ({
   ...DEFAULT_DATA_MODEL(),   // objects, associations, properties (dataModel.jsx)
 });
 
-/* Tools settings are personal: each user's own accounts, numbers and task defaults, kept under
-   `personal[<user id>]`. Nothing saved yet: none connected, the standard task defaults. */
-const PERSONAL_SETTING_KEYS = ['emails', 'phones', 'meetings', 'calendars', 'tasks'];
-const PERSONAL_DEFAULTS = () => ({emails:[], phones:[], meetings:[], calendars:[],
+/* Tools settings are personal: each user's own accounts and numbers, kept under
+   `personal[<user id>]`. Nothing saved yet: none connected. `history` (2026-11-30): the person's own
+   changes on every Settings → Tools page, newest first (see "Settings → Tools: one frame" below). */
+const PERSONAL_SETTING_KEYS = ['emails', 'phones', 'meetings', 'calendars', 'history', 'bookingLink'];   // bookingLink: the design copy's (booking.jsx)
+// (The company's connections, `company`, were dropped on 2026-11-30: kept as saved, never shown — gmail.jsx reads it once to move a mailbox's settings.)
+// The company's task defaults (Settings → Defaults → Tasks): one's own, saved before, until the company sets them.
+const companyTaskDefaults = (data) => ({...PERSONAL_DEFAULTS().tasks, ...((data && data.taskDefaults) || {})});
+const PERSONAL_DEFAULTS = () => ({emails:[], phones:[], meetings:[], calendars:[], history:[],
   tasks:{dueDate:'tomorrow', dueTime:'09:00', reminder:'1h', customAmount:1, customUnit:'Hours'}});
 const personalSettingsOf = (data, userId) => ({...PERSONAL_DEFAULTS(), ...(((data && data.personal) || {})[userId] || {})});
 const mySettingsId = () => (accessUser() || {}).id || 'me';
 /* A new task's due date and time from the signed-in user's Tasks defaults ('' when No due date). */
 const TASK_DUE_DAYS = {today:0, tomorrow:1, '2d':2, '3d':3, '1w':7, '2w':14};
 function taskDueDefaults(data){
-  const t = personalSettingsOf(data, mySettingsId()).tasks, days = TASK_DUE_DAYS[t.dueDate];
+  const t = companyTaskDefaults(data), days = TASK_DUE_DAYS[t.dueDate];
   if(days == null) return {dueDate:'', dueTimeOfDay:''};
   const d = new Date(); d.setDate(d.getDate() + days);
   return {dueDate:ymdOf(d), dueTimeOfDay:t.dueTime || ''};
 }
-/* A personal page sees the signed-in user's own settings in place of the shared ones; what it
-   saves to them goes back under their id, everything else (Task Pipelines) to the CRM's. */
+/* A personal page (Settings → Tools) sees the signed-in user's own settings in place of the shared
+   ones; what it saves to them goes back under their id, everything else to the CRM's. */
 const personalPage = (Page) => function PersonalSettingsPage({data, setData, ...props}){
   const uid = mySettingsId();
   const mine = {...data, ...personalSettingsOf(data, uid)};
@@ -117,6 +140,11 @@ const personalPage = (Page) => function PersonalSettingsPage({data, setData, ...
     return out; });
   return <Page {...props} data={mine} setData={setMine}/>;
 };
+/* A Settings page opened from anywhere (2026-11-30: the profile menu's Settings, the bell's
+   Notification Settings, Connect Calendar on the Booking Link, back from Google's sign-in): App
+   opens the CRM on it — on the first Settings page the person may open when it's left out or not
+   theirs to open. */
+const openSettingsPage = (pageId) => window.dispatchEvent(new CustomEvent('hof-open-settings', {detail:{page:pageId || null}}));
 
 const stToday = () => new Date().toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
 const stId = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -164,11 +192,25 @@ function StTextAction({label, onClick, danger}){
 /* `fill` makes the content take the page's full height (the Users table: its rows scroll and its
    pagination stays at the bottom, as in Contacts). */
 // No description under the page's header: a settings page shows only its controls.
-function SettingsPage({title, actions, fill, children}){
-  const header = title || actions;
+/* A page's tabs and its buttons in ONE row (Mohsin 2026-11-30: never a Save on a row of its own
+   above the tabs) — the tabs at the left on their line, the buttons at the right: Goals, General,
+   Brand, Ads. `children`: the tabs (UtTab); `right`: the buttons. */
+function SettingsTabsRow({children, right, style}){
+  return (
+    <div style={{display:'flex', alignItems:'flex-end', gap:8, borderBottom:`1px solid ${T.borderStrong}`, flexShrink:0, ...(style || {})}}>
+      {children}
+      <div style={{flex:1}}/>
+      {right && <div style={{display:'flex', alignItems:'center', gap:8, paddingBottom:8}}>{right}</div>}
+    </div>
+  );
+}
+// `tabs`: the page's tabs (UtTab) — they and `actions` share the one row (SettingsTabsRow); `tabsStyle`: that row's own style.
+function SettingsPage({title, actions, fill, tabs, tabsStyle, children}){
+  const header = !tabs && (title || actions);
   return (
     <div style={{flex:1, minHeight:0, overflowY: fill ? 'hidden' : 'auto', background:'#fff', display: fill ? 'flex' : 'block', flexDirection:'column'}}>
       <div style={fill ? {padding:'12px 16px 16px', flex:1, minHeight:0, display:'flex', flexDirection:'column'} : {padding:'12px 16px 24px'}}>
+        {tabs && <SettingsTabsRow right={actions} style={tabsStyle}>{tabs}</SettingsTabsRow>}
         {header && (
           <div style={{display:'flex', alignItems: title ? 'flex-start' : 'center', justifyContent:'space-between', gap:16, minHeight:29}}>
             <div style={{minWidth:0, paddingTop: title ? 4 : 0}}>
@@ -177,7 +219,7 @@ function SettingsPage({title, actions, fill, children}){
             {actions && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{actions}</div>}
           </div>
         )}
-        <div style={{marginTop: header ? 20 : 0, ...(fill ? {flex:1, minHeight:0, display:'flex', flexDirection:'column'} : {})}}>{children}</div>
+        <div style={{marginTop: header || tabs ? 20 : 0, ...(fill ? {flex:1, minHeight:0, display:'flex', flexDirection:'column'} : {})}}>{children}</div>
       </div>
     </div>
   );
@@ -342,9 +384,9 @@ function StModal({title, children, primary, canSubmit = true, onSubmit, onCancel
    record's also `sub` (its email and phone, under its name) and `search` (matched too, phone
    numbers by their digits: recordHub.jsx recordOption), so people with the same name are told
    apart; an option's `section` (e.g. Teams, Users) heads its run. */
-function SearchableSelect({value, options, onChange, placeholder = 'Select', searchPlaceholder = 'Search', loading}){
+function SearchableSelect({value, options, onChange, placeholder = 'Select', searchPlaceholder = 'Search', loading, disabled}){
   return <Dropdown value={value} options={options} onChange={onChange} placeholder={placeholder} required searchable searchPlaceholder={searchPlaceholder}
-    loading={loading} controlStyle={fieldInput}/>;
+    loading={loading} disabled={disabled} controlStyle={fieldInput}/>;
 }
 
 /* Connect an account: choose the provider (when there's a choice), enter the account. */
@@ -370,76 +412,195 @@ function DisconnectModal({what, onCancel, onConfirm}){
 
 const providerOf = (list, key) => list.find(p => p.key === key) || list[0];
 
-/* ── Connected accounts (Email, Meetings, Calendar) ─────────────────────────────────────
-   One page shape: provider buttons top-right, each opening that provider's connection flow;
-   connected accounts in the Contacts grid; Disconnect from the row's ⋯ menu. */
+/* ── Settings → Tools: one frame, one history (2026-11-30, Mohsin: "consistent from the UI standpoint") ──
+   Every Tools page — Email, Calls, Meetings, Calendar, Booking Link, Notifications — is a ToolsPage:
+   its primary tabs at the left and the open tab's buttons (Connect …, Cancel, Save) at the right of
+   the same row (SettingsPage `tabs`), the tab kept in the address (router.jsx useRoutedState —
+   ?tab=history), then the tab. Email, Calls, Meetings, Calendar: Connections | History; Booking Link:
+   Booking Link Settings | Booking Link History; Notifications: Notification Preset (<preset>) |
+   Notification History. A History tab is ToolHistoryTable — the person's own changes on that page,
+   newest first, in the plain history table (HistoryTable, Commission History's too), read-only but
+   for the Notifications' Revert; empty: the illustrated "No changes yet".
+   Kept with the person's own settings, `personal[<user id>].history` (newest first, at most
+   TOOL_HISTORY_MAX), every page alike — an entry {id, at, page, change, account?, before?, after?,
+   cells?, prev?, by, byId}: `page` the list it belongs to (emails, phones, meetings, calendars,
+   booking, notifications); `by` whoever made it — the person (an administrator, for a preset
+   assigned to them), or "System" where the server's sync added or removed a row. Written at the one
+   place each change is made: ConnectedAccountsPage and CallsSettings (connect, disconnect, Send Real
+   Emails on / off), gmail.jsx gmailSynced (rows the server added or removed — the person's own once
+   back from Google's sign-in; a row swapped for another the same moment: Replaced), booking.jsx
+   BookingLinkSettings (created, on / off, hours), notifications.jsx (Save, Revert, a preset assigned
+   — usersTeams.jsx — or moved by Delete Preset). Settings History, the company's, logs none of it. */
+const TOOL_HISTORY_MAX = 300;
+const TOOL_PROVIDERS = {emails:EMAIL_PROVIDERS, meetings:MEETING_PROVIDERS, calendars:CALENDAR_PROVIDERS};
+const toolProviderLabel = (list, key) => ((TOOL_PROVIDERS[list] || []).find(p => p.key === key) || {}).label || key;
+// One entry; `system`: made by the server's sync, not by a person.
+const toolEntry = (page, fields, system) => ({id:stId('th'), at:new Date().toISOString(), page,
+  by: system ? 'System' : actorName(), byId: system ? null : mySettingsId(), ...fields});
+const withToolHistory = (list, entries) => [...entries, ...(list || [])].slice(0, TOOL_HISTORY_MAX);
+// …into a person's own settings, in the CRM's settings data.
+const withPersonalHistory = (data, uid, entries) => { if(!entries || !entries.length || !uid) return data;
+  const mine = ((data.personal || {})[uid]) || {};
+  return {...data, personal:{...(data.personal || {}), [uid]:{...mine, history:withToolHistory(mine.history, entries)}}}; };
+const historyWhen = (iso) => new Date(iso).toLocaleString('en-US', {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'});
 
-// Which Tools Settings permission each page's connections need (Settings & Administration → Tools Settings).
-const TOOL_SETTING_OF = {emails:'email', meetings:'meetings', calendars:'calendar'};
+/* A history as a plain table (Settings → Tools' History tabs; Commission History). `columns`:
+   [{key, label, nowrap}] — a cell given as a list shows a value a line; `action(row)`: a text action
+   at the row's end (Revert). */
+function HistoryTable({columns, rows, emptyTitle = 'No changes yet', compact, action}){
+  const th = {textAlign:'left', fontSize:12, fontWeight:500, color:T.attioMuted, padding:'8px 10px', borderBottom:`1px solid ${T.border}`, whiteSpace:'nowrap'};
+  const td = {fontSize:13, color:T.attioText, padding:'10px', borderBottom:`1px solid ${T.attioLine}`, verticalAlign:'top', lineHeight:1.5};
+  if(!rows.length) return compact ? <EmptyState compact title={emptyTitle}/> : <StEmpty title={emptyTitle}/>;
+  const show = (v) => Array.isArray(v) ? v.map((x, i) => <div key={i} style={{whiteSpace:'nowrap'}}>{x}</div>) : v == null || v === '' ? '—' : v;
+  return (
+    <table style={{width:'100%', borderCollapse:'collapse'}}>
+      <thead><tr>{columns.map(c => <th key={c.key} style={th}>{c.label}</th>)}{action && <th style={th}/>}</tr></thead>
+      <tbody>{rows.map(r => <tr key={r.id}>
+        {columns.map(c => <td key={c.key} style={c.nowrap ? {...td, whiteSpace:'nowrap'} : td}>{show(r[c.key])}</td>)}
+        {action && <td style={{...td, textAlign:'right', whiteSpace:'nowrap'}}>{action(r)}</td>}
+      </tr>)}</tbody>
+    </table>
+  );
+}
+const TOOL_HISTORY_COLUMNS = {
+  account:[{key:'when', label:'When', nowrap:true}, {key:'change', label:'Change'}, {key:'account', label:'Account'}, {key:'by', label:'By', nowrap:true}],
+  number: [{key:'when', label:'When', nowrap:true}, {key:'change', label:'Change'}, {key:'account', label:'Number'}, {key:'by', label:'By', nowrap:true}],
+  values: [{key:'when', label:'When', nowrap:true}, {key:'change', label:'Change'}, {key:'before', label:'Before'}, {key:'after', label:'After'}, {key:'by', label:'By', nowrap:true}],
+};
+// The person's own history on one page. `rowOf(entry)`: more of a row than the entry has (Notifications' settings, a line each).
+function ToolHistoryTable({data, page, columns = 'account', rowOf, action}){
+  const rows = (personalSettingsOf(data, mySettingsId()).history || []).filter(e => e && e.page === page)
+    .map(e => ({...e, when:historyWhen(e.at), ...(rowOf ? rowOf(e) : {})}));
+  return <HistoryTable columns={TOOL_HISTORY_COLUMNS[columns] || columns} rows={rows} action={action}/>;
+}
+/* The frame. `tabs`: [{id, label}] — the first is where the page opens; the open one stays in the
+   address. → [tab, frame(actions, children)] */
+function useToolsPage(tabs){
+  const [tab, setTab] = useRoutedState('tab', tabs[0].id, (id) => tabs.some(t => t.id === id));
+  const frame = (actions, children) => (
+    // The row as tall on every tab, with or without a Connect button (its 33px + the row's 8 below).
+    <SettingsPage actions={actions || null} tabsStyle={{minHeight:42}} tabs={tabs.map(t => <UtTab key={t.id} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}>{children}</SettingsPage>
+  );
+  return [tab, frame];
+}
+const TOOL_TABS = [{id:'connections', label:'Connections'}, {id:'history', label:'History'}];
+
+/* ── Connected accounts (Email, Meetings, Calendar) ─────────────────────────────────────
+   One page shape (a ToolsPage): Connections — Connect … at the right of the tab row, opening the
+   provider's connection flow; the accounts in the Contacts grid; Disconnect from the row's ⋯ menu —
+   and History. */
+
+// The signed-in person's own connections (2026-11-30: no company-wide ones) — always theirs to connect.
 function ConnectedAccountsPage({title, providers, connectLabel, listKey, noun, emptyTitle, emptyText, data, setData, after}){
-  const can = toolSettingCan(TOOL_SETTING_OF[listKey]);
+  const can = true;
   const [connecting, setConnecting] = React.useState(null);
   const [removing, setRemoving] = React.useState(null);
   const [bulk, setBulk] = React.useState(null);   // Bulk Actions → Disconnect: {ids, clear}
   const rows = data[listKey];
+  /* Gmail, for real (gmail.jsx — with a server that connects mailboxes): whose connection this is,
+     the setup steps while the server has no OAuth client, and the account being switched to real sending. */
+  const gmailLive = listKey === 'emails' && GMAIL.live, gmailOwner = mySettingsId();
+  const [gmailSetup, setGmailSetup] = React.useState(false);
+  const [goingReal, setGoingReal] = React.useState(null);
+  /* Google Calendar + Meet, for real (booking.jsx): one connection, from the Calendar list (Google
+     Calendar) or the Meetings list (Google Meet) — the person's own. */
+  const googleLive = (listKey === 'calendars' || listKey === 'meetings') && BOOKING.live;
+  const isGoogle = (key) => (listKey === 'calendars' && key === 'google') || (listKey === 'meetings' && key === 'meet');
+  const pick = (p) => gmailLive && p.key === 'gmail'
+      ? GMAIL.status().then(st => !st || st.available === false ? setConnecting(p) : st.configured ? GMAIL.startConnect(gmailOwner) : setGmailSetup(true))
+    : googleLive && isGoogle(p.key)
+      ? BOOKING.calendarStatus().then(st => !st || st.available === false ? setConnecting(p)
+          : st.configured ? BOOKING.connectCalendar(gmailOwner, {list:listKey}) : setGmailSetup('calendar'))
+    : setConnecting(p);
+  // Each change kept in the person's own history (ToolHistoryTable) as it's made.
+  const setRow = (id, patch, change) => setData(d => ({...d, [listKey]:d[listKey].map(x => x.id === id ? {...x, ...patch} : x),
+    ...(change ? {history:withToolHistory(d.history, [toolEntry(listKey, {change, account:(d[listKey].find(x => x.id === id) || {}).email})])} : {})}));
+  const [tab, frame] = useToolsPage(TOOL_TABS);
+  // A real account's Disconnect also ends it on the server (its tokens deleted, revoked at Google).
+  const dropReal = (list) => { const real = list.filter(r => r.real); if(!real.length) return;
+    if(googleLive) BOOKING.disconnectCalendar(gmailOwner).then(calendarResync);
+    else Promise.all(real.map(r => GMAIL.disconnect(r.email, gmailOwner))).then(gmailResync); };
+  /* Disconnect: the rows go, each kept as Disconnected. The one Google connection's row in the other
+     list (Calendar ⇄ Meetings) goes with it at once, kept there too — the server's sync would only
+     confirm it. */
+  const twinOf = googleLive ? {calendars:['meetings', 'meet'], meetings:['calendars', 'google']}[listKey] : null;
+  const drop = (list) => { dropReal(list); const ids = list.map(r => r.id), mail = (e) => String(e || '').trim().toLowerCase();
+    setData(d => { const [twinKey, twinProvider] = twinOf || [];
+      const twins = twinOf ? (d[twinKey] || []).filter(x => x.real && x.provider === twinProvider && list.some(r => r.real && isGoogle(r.provider) && mail(r.email) === mail(x.email))) : [];
+      const gone = (r, lk) => toolEntry(lk, {change:`Disconnected ${toolProviderLabel(lk, r.provider)}`, account:r.email});
+      return {...d, [listKey]:d[listKey].filter(x => !ids.includes(x.id)), ...(twins.length ? {[twinKey]:d[twinKey].filter(x => !twins.includes(x))} : {}),
+        history:withToolHistory(d.history, [...twins.map(r => gone(r, twinKey)), ...list.map(r => gone(r, listKey))])}; }); };
+  const realRows = gmailLive && rows.some(r => r.real);
+  const cell = providerCell(providers);
   const schema = {
     noun, searchKeys:['email'], selectable:can,
     bulkActions:(ids, clear) => [{label:'Disconnect', danger:true, onClick:()=>setBulk({ids, clear})}],
-    properties:[
+    properties: realRows ? [
+      {key:'email', label:'Account', width:250}, {key:'provider', label:'Provider', width:140}, {key:'status', label:'Status', width:130},
+      {key:'sendReal', label:'Send Real Emails', width:190}, {key:'connected', label:'Connected', width:150},
+    ] : [
       {key:'email', label:'Account', width:280}, {key:'provider', label:'Provider', width:200},
       {key:'status', label:'Status', width:150}, {key:'connected', label:'Connected', width:170},
     ],
-    renderCell: providerCell(providers),
+    // Send Real Emails: on only after its confirmation; off at once.
+    // A Gmail row from the old stand-in window (a typed address, never signed in at Google) says so (2026-11-30).
+    renderCell: (key, r) => key === 'status' && ((gmailLive && r.provider === 'gmail') || (googleLive && isGoogle(r.provider))) && !r.real ? <span style={{color:T.red}}>Not linked to Google</span>
+      : key !== 'sendReal' ? cell(key, r) : !r.real ? <span style={{color:T.attioMuted}}>—</span>
+      : <span onClick={e=>e.stopPropagation()} style={{display:'inline-flex'}}><UtToggle on={!!r.sendReal} disabled={!can} onChange={(on)=> on ? setGoingReal(r) : setRow(r.id, {sendReal:false, sendRealSince:null}, 'Switched off Send Real Emails')}/></span>,
     renderActions: (r) => <RowActionsMenu items={can ? [{label:'Disconnect', danger:true, onClick:()=>setRemoving(r)}] : []}/>,
   };
-  return (
-    <SettingsPage title={title}
-      actions={!can ? null : connectLabel
-        ? <ConnectMenuButton label={connectLabel} providers={providers} onPick={setConnecting}/>
-        : providers.map(p => <ProviderButton key={p.key} p={p} onClick={()=>setConnecting(p)}/>)}>
-      {rows.length ? <RecordGrid schema={schema} rows={rows}/> : <StEmpty title={emptyTitle} description={emptyText}/>}
-      {after}
+  // Two tabs (ToolsPage): Connections — Connect … at the right of the tab row — and History.
+  return frame(tab === 'connections' && can && (connectLabel
+      ? <ConnectMenuButton label={connectLabel} providers={providers} onPick={pick}/>
+      : providers.map(p => <ProviderButton key={p.key} p={p} onClick={()=>pick(p)}/>)), <>
+      {tab === 'history' ? <ToolHistoryTable data={data} page={listKey}/> : <>
+        {rows.length ? <RecordGrid schema={schema} rows={rows}/> : <StEmpty title={emptyTitle} description={emptyText}/>}
+        {after}
+      </>}
       {connecting && <ConnectAccountModal provider={connecting} onCancel={()=>setConnecting(null)}
         onConnect={({provider, email}) => {
-          setData(d => ({...d, [listKey]:[...d[listKey], {id:stId(listKey), provider, email, status:'Connected', connected:stToday()}]}));
+          setData(d => ({...d, [listKey]:[...d[listKey], {id:stId(listKey), provider, email, status:'Connected', connected:stToday()}],
+            history:withToolHistory(d.history, [toolEntry(listKey, {change:`Connected ${toolProviderLabel(listKey, provider)}`, account:email})])}));
           setConnecting(null);
         }}/>}
       {removing && <DisconnectModal what={removing.email} onCancel={()=>setRemoving(null)}
-        onConfirm={()=>{ setData(d => ({...d, [listKey]:d[listKey].filter(x => x.id !== removing.id)})); setRemoving(null); }}/>}
+        onConfirm={()=>{ drop([removing]); setRemoving(null); }}/>}
       {bulk && <DisconnectModal what={bulkPlural(bulk.ids.length, noun)} onCancel={()=>setBulk(null)}
-        onConfirm={()=>{ setData(d => ({...d, [listKey]:d[listKey].filter(x => !bulk.ids.includes(x.id))})); bulk.clear(); setBulk(null); }}/>}
-    </SettingsPage>
-  );
+        onConfirm={()=>{ drop(rows.filter(x => bulk.ids.includes(x.id))); bulk.clear(); setBulk(null); }}/>}
+      {gmailSetup && (gmailSetup === 'calendar' ? <CalendarSetupModal onCancel={()=>setGmailSetup(false)}/> : <GmailSetupModal onCancel={()=>setGmailSetup(false)}/>)}
+      {goingReal && <SendRealEmailsModal account={goingReal} onCancel={()=>setGoingReal(null)}
+        onConfirm={()=>{ setRow(goingReal.id, {sendReal:true, sendRealSince:new Date().toISOString()}, 'Switched on Send Real Emails'); setGoingReal(null); }}/>}
+    </>);
 }
 
 const EmailSettings = (props) => <ConnectedAccountsPage {...props}
   providers={EMAIL_PROVIDERS} connectLabel="Connect Email" listKey="emails" noun="email account" emptyTitle="No email connected" emptyText="Choose your email provider to connect it."/>;
 const MeetingsSettings = (props) => <ConnectedAccountsPage {...props}
-  providers={MEETING_PROVIDERS} connectLabel="Connect Meeting" listKey="meetings" noun="meeting account" emptyTitle="No meeting account connected" emptyText="Choose a meeting provider to connect it."
-  after={<OfficeMeetingSettings data={props.data} setData={props.setData}/>}/>;
+  providers={MEETING_PROVIDERS} connectLabel="Connect Meeting" listKey="meetings" noun="meeting account" emptyTitle="No meeting account connected" emptyText="Choose a meeting provider to connect it."/>;
 /* Office Meetings (2026-11-18) — the company's, under the person's meeting accounts: the office's
    address (a request to meet a client there carries it, no online link) and who's emailed when a
-   request is approved — users (Waleed to start with) and other addresses (e.g. reception). Changed
-   with Tools Settings → Meetings. */
+   request is approved — users (Waleed to start with) and other addresses (e.g. reception). On
+   Settings → Defaults since 2026-11-26, changed with Edit Defaults. */
 const officeMeetingsOf = (data) => ({address:'', notifyUserIds:((data && data.users) || []).some(u => u.id === 'waleed-bin-zaman') ? ['waleed-bin-zaman'] : [], notifyEmails:'',
   ...((data && data.officeMeetings) || {})});
-function OfficeMeetingSettings({data, setData}){
-  const can = toolSettingCan('meetings');
+// `head(actions)`: the General page's tab row, with this tab's Cancel / Save at its right.
+function OfficeMeetingSettings({data, setData, head}){
+  const can = defaultsCan();
   const {draft:d, set, actions} = useSettingsForm(officeMeetingsOf(data), v => setData(x => ({...x, officeMeetings:v})), (v) => emailListValid(v.notifyEmails));
   const users = (data.users || []).filter(u => u.status === 'Activated');
-  return (
-    <div style={{display:'flex', flexDirection:'column', gap:16, marginTop:28, paddingTop:20, borderTop:`1px solid ${T.border}`, maxWidth:640}}>
-      <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>Office Meetings</span>
+  return (<>
+    {head(can && actions)}
+    <div style={{display:'flex', flexDirection:'column', gap:16}}>
       <ReadOnlySettings on={can}>
-        <div style={{display:'flex', flexDirection:'column', gap:16}}>
-          <StField label="Office Address" width="auto"><textarea value={d.address} onChange={e=>set({address:e.target.value})} rows={3} placeholder="e.g. 1408, Opal Tower, Burj Khalifa Blvd, Business Bay, Dubai" style={{...stInput, height:'auto', padding:'8px 12px', resize:'vertical', lineHeight:1.5}}/></StField>
-          <StField label="Notify on Approval" width="auto"><MultiSelectMenu value={d.notifyUserIds} options={users.map(u => ({value:u.id, label:u.name}))} placeholder="Select users" onChange={(v)=>set({notifyUserIds:v})}/></StField>
-          <StField label="Other Emails" width="auto"><EmailListInput label="Other emails" value={d.notifyEmails} onChange={(v)=>set({notifyEmails:v})}/></StField>
+        {/* The fields at the Settings pages' own width (StField's 310 — Mohsin 2026-11-30), as Region's and Tasks'. */}
+        <div style={{display:'flex', flexDirection:'column', gap:20}}>
+          <StField label="Office Address"><textarea value={d.address} onChange={e=>set({address:e.target.value})} rows={3} placeholder="e.g. 1408, Opal Tower, Burj Khalifa Blvd, Business Bay, Dubai" style={{...stInput, height:'auto', padding:'8px 12px', resize:'vertical', lineHeight:1.5}}/></StField>
+          <StField label="Notify on Approval"><MultiSelectMenu value={d.notifyUserIds} options={users.map(u => ({value:u.id, label:u.name}))} placeholder="Select users" onChange={(v)=>set({notifyUserIds:v})}/></StField>
+          <StField label="Other Emails"><EmailListInput label="Other emails" value={d.notifyEmails} onChange={(v)=>set({notifyEmails:v})}/></StField>
         </div>
       </ReadOnlySettings>
-      {can && <div style={{display:'flex', justifyContent:'flex-end', gap:8}}>{actions}</div>}
     </div>
-  );
+  </>);
 }
 const CalendarSettings = (props) => <ConnectedAccountsPage {...props}
   providers={CALENDAR_PROVIDERS} connectLabel="Connect Calendar" listKey="calendars" noun="calendar" emptyTitle="No calendar connected" emptyText="Choose your calendar provider to connect it."/>;
@@ -465,7 +626,7 @@ function ConnectNumberModal({onCancel, onAdd}){
 }
 
 function CallsSettings({data, setData}){
-  const can = toolSettingCan('calls');
+  const can = true;   // one's own numbers (2026-11-30)
   const [adding, setAdding] = React.useState(false);
   const [removing, setRemoving] = React.useState(null);
   const [bulk, setBulk] = React.useState(null);   // Bulk Actions → Disconnect: {ids, clear}
@@ -480,18 +641,22 @@ function CallsSettings({data, setData}){
     ],
     renderActions: (r) => <RowActionsMenu items={can ? [{label:'Disconnect', danger:true, onClick:()=>setRemoving(r)}] : []}/>,
   };
-  return (
-    <SettingsPage
-      actions={can && <ProviderButton icon="call" label="Connect Phone Number" onClick={()=>setAdding(true)}/>}>
-      {rows.length ? <RecordGrid schema={schema} rows={rows}/> : <StEmpty title="No phone number connected" description="Connect your number to make and log calls from the CRM."/>}
+  // As the other Tools pages (ToolsPage): Connections | History, each change kept as it's made.
+  const [tab, frame] = useToolsPage(TOOL_TABS);
+  const numberOf = (r) => [r.number, r.label].filter(Boolean).join(' · ');
+  const drop = (ids) => setData(d => ({...d, phones:d.phones.filter(x => !ids.includes(x.id)),
+    history:withToolHistory(d.history, d.phones.filter(x => ids.includes(x.id)).map(r => toolEntry('phones', {change:'Disconnected phone number', account:numberOf(r)})))}));
+  return frame(tab === 'connections' && can && <ProviderButton icon="call" label="Connect Phone Number" onClick={()=>setAdding(true)}/>, <>
+      {tab === 'history' ? <ToolHistoryTable data={data} page="phones" columns="number"/>
+        : rows.length ? <RecordGrid schema={schema} rows={rows}/> : <StEmpty title="No phone number connected" description="Connect your number to make and log calls from the CRM."/>}
       {adding && <ConnectNumberModal onCancel={()=>setAdding(false)}
-        onAdd={({number, label}) => { setData(d => ({...d, phones:[...d.phones, {id:stId('phone'), number, label, status:'Connected', added:stToday()}]})); setAdding(false); }}/>}
+        onAdd={({number, label}) => { setData(d => ({...d, phones:[...d.phones, {id:stId('phone'), number, label, status:'Connected', added:stToday()}],
+          history:withToolHistory(d.history, [toolEntry('phones', {change:'Connected phone number', account:numberOf({number, label})})])})); setAdding(false); }}/>}
       {removing && <DisconnectModal what={removing.number} onCancel={()=>setRemoving(null)}
-        onConfirm={()=>{ setData(d => ({...d, phones:d.phones.filter(x => x.id !== removing.id)})); setRemoving(null); }}/>}
+        onConfirm={()=>{ drop([removing.id]); setRemoving(null); }}/>}
       {bulk && <DisconnectModal what={bulkPlural(bulk.ids.length, 'number')} onCancel={()=>setBulk(null)}
-        onConfirm={()=>{ setData(d => ({...d, phones:d.phones.filter(x => !bulk.ids.includes(x.id))})); bulk.clear(); setBulk(null); }}/>}
-    </SettingsPage>
-  );
+        onConfirm={()=>{ drop(bulk.ids); bulk.clear(); setBulk(null); }}/>}
+    </>);
 }
 
 /* ── Forms (Tasks, Defaults): Cancel / Save in the page header ──────────────────────────── */
@@ -592,11 +757,14 @@ function TaskPipelinesSection({data, setData}){
    can't be changed: the fields are disabled and there's nothing to save. */
 const ReadOnlySettings = ({on, children}) => on ? children
   : <fieldset disabled style={{border:'none', padding:0, margin:0, minWidth:0}}>{children}</fieldset>;
-function TasksSettings({data, setData}){
-  const can = toolSettingCan('tasks');
-  const {draft:d, set, actions} = useSettingsForm(data.tasks, v => setData(x => ({...x, tasks:v})));
-  return (
-    <SettingsPage actions={can && actions}>
+/* The company's task defaults (Settings → Defaults since 2026-11-26): they prefill a new task's due
+   date, time and reminder; Edit Defaults changes them. */
+function TaskDefaultsSection({data, setData, head}){
+  const can = defaultsCan();
+  const {draft:d, set, actions} = useSettingsForm(companyTaskDefaults(data), v => setData(x => ({...x, taskDefaults:v})));
+  return (<>
+    {head(can && actions)}
+    <div style={{display:'flex', flexDirection:'column', gap:16}}>
       <ReadOnlySettings on={can}>
       <div style={{display:'flex', flexDirection:'column', gap:20}}>
         <StField label="Default Due Date" required><StSelect value={d.dueDate} options={TASK_DUE_DATES} onChange={v=>set({dueDate:v})}/></StField>
@@ -617,31 +785,58 @@ function TasksSettings({data, setData}){
       {/* Task pipelines are fixed for now (2026-11-17: Not Started, In Progress, On Hold, Overdue,
           Completed) — the pipelines section isn't shown; TaskPipelinesSection is kept for later. */}
       </ReadOnlySettings>
-    </SettingsPage>
-  );
+    </div>
+  </>);
 }
 
+/* General (Settings → General, 2026-11-30, Mohsin; it was Defaults): four tabs, as Brand's — Region
+   (Time Zone, Language), Currency (the default currency, Multi-currency, Exchange Rates), Tasks (the
+   task defaults) and Office Location (the office's address and who's told a client is coming). Each
+   tab's Cancel / Save sits at the right of the tab row; Region and Currency share one form. */
+const GENERAL_TABS = [{id:'region', label:'Region', icon:'clock'}, {id:'currency', label:'Currency', icon:'coins'}, {id:'tasks', label:'Tasks', icon:'tasks'}, {id:'office', label:'Office Location', icon:'home'}];
 /* Currency: the default for every amount (any amount can be in another); totals are in it.
    Exchange Rates: what one unit of each other currency is worth in the default one — totals
    convert at these. They start at sample rates; changing the default currency restates them in
    the new one. */
 const ratesOf = (d) => ({...sampleRatesIn(d.currency), ...(d.rates || {})});
 function DefaultsSettings({data, setData}){
-  const can = defaultsCan();
+  // Edit Defaults: everything but the rates; Edit Exchange Rates: the rates (2026-11-26).
+  const can = defaultsCan(), canRates = ratesCan();
   const ratesOk = (x) => CURRENCY_LIST.every(c => c.code === x.currency || Number(ratesOf(x)[c.code]) > 0);
-  const {draft:d, set, actions} = useSettingsForm(data.defaults, v => setData(x => ({...x, defaults:{...v, rates:Object.fromEntries(Object.entries(ratesOf(v)).map(([k, r]) => [k, Number(r)]))}})), ratesOk);
+  const {draft:d, set, actions} = useSettingsForm(data.defaults, v => setData(x => { const rates = Object.fromEntries(Object.entries(ratesOf(v)).map(([k, r]) => [k, Number(r)]));
+    return {...x, defaults: can ? {...v, rates: canRates || v.currency !== x.defaults.currency ? rates : x.defaults.rates} : {...x.defaults, rates}}; }), ratesOk);
   const rates = ratesOf(d);
   const setCurrency = (cur) => { if(cur === d.currency) return; const per = Number(rates[cur]) || 1;
     set({currency:cur, rates:Object.fromEntries(CURRENCY_LIST.map(c => [c.code, c.code === cur ? 1 : Number(((Number(rates[c.code]) || 0) / per).toPrecision(6))]))}); };
+  const [tab, setTab] = useRoutedState('tab', 'region', (id) => GENERAL_TABS.some(t => t.id === id));   // in the address (router.jsx): ?tab=currency …
+  // The tab row, the open tab's Cancel / Save at its right.
+  const head = (acts) => (
+    <SettingsTabsRow right={acts} style={{marginBottom:20}}>
+      {GENERAL_TABS.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}
+    </SettingsTabsRow>
+  );
+  if(tab === 'tasks') return <SettingsPage><TaskDefaultsSection data={data} setData={setData} head={head}/></SettingsPage>;
+  if(tab === 'office') return <SettingsPage><OfficeMeetingSettings data={data} setData={setData} head={head}/></SettingsPage>;
   return (
-    <SettingsPage
-      actions={can && actions}>
-      <ReadOnlySettings on={can}>
+    <SettingsPage>
+      {head((can || canRates) && actions)}
+      {tab === 'region' && <ReadOnlySettings on={can}>
       <div style={{display:'flex', flexDirection:'column', gap:20}}>
         <StField label="Time Zone" required><StSelect value={d.timeZone} options={TIME_ZONES} onChange={v=>set({timeZone:v})}/></StField>
         <StField label="Language" required><StSelect value={d.language} options={LANGUAGES} onChange={v=>set({language:v})}/></StField>
-        <StField label="Currency" required><StSelect value={d.currency} options={currencyOptions()} onChange={setCurrency}/></StField>
       </div>
+      </ReadOnlySettings>}
+      {tab === 'currency' && <ReadOnlySettings on={can}>
+      <div style={{display:'flex', flexDirection:'column', gap:20}}>
+        <StField label="Currency" required><StSelect value={d.currency} options={currencyOptions()} onChange={setCurrency}/></StField>
+        {/* Multi-currency (2026-11-26): off — new quotes and payment plans take the default currency only; what's saved keeps its own. */}
+        <div style={{display:'flex', alignItems:'center', gap:12, width:310}}>
+          <span style={{flex:1, fontSize:14, fontWeight:500, color:T.black}}>Multi-currency</span>
+          <UtToggle on={d.multiCurrency !== false} disabled={!can} onChange={(on)=>set({multiCurrency:on})}/>
+        </div>
+      </div>
+      </ReadOnlySettings>}
+      {tab === 'currency' && <ReadOnlySettings on={canRates}>
       <div style={{display:'flex', flexDirection:'column', gap:12, marginTop:32, paddingTop:24, borderTop:`1px solid ${T.border}`}}>
         <div style={{fontSize:14, fontWeight:600, color:T.attioText}}>Exchange Rates<Req/></div>
         <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(230px, 1fr))', gap:'10px 24px'}}>
@@ -657,7 +852,7 @@ function DefaultsSettings({data, setData}){
             ); })}
         </div>
       </div>
-      </ReadOnlySettings>
+      </ReadOnlySettings>}
     </SettingsPage>
   );
 }
@@ -665,11 +860,11 @@ function DefaultsSettings({data, setData}){
 /* ── Router ────────────────────────────────────────────────────────────────────────────── */
 
 const SETTINGS_PAGES = {
+  // Tools: the signed-in person's own connections (2026-11-30); Booking Link (booking.jsx) and Notifications (notifications.jsx) add themselves.
   'settings.email':      personalPage(EmailSettings),
   'settings.calls':      personalPage(CallsSettings),
   'settings.meetings':   personalPage(MeetingsSettings),
   'settings.calendar':   personalPage(CalendarSettings),
-  'settings.tasks':      personalPage(TasksSettings),
   'settings.defaults':   DefaultsSettings,
   'settings.usersTeams': UsersTeamsSettings,
   'settings.navigation': NavigationSettings,
@@ -685,11 +880,15 @@ const SETTINGS_PAGES = {
 // `onWorkflowOpen(open)`: a workflow opened or closed (Pipelines) — App collapses the Settings menu meanwhile.
 // `target` / `onTargetDone`: an entity picked in Quick Search — the page opens it, then clears it.
 // `updateRecords(objectId, fn)`: a settings change that reaches the records (a property's values, a link removed).
-function CrmSettingsPage({pageId, data, setData, navigate, records, updateRecords, nav, setNav, onWorkflowOpen, target, onTargetDone}){
+// `branchNav` / `setBranchNav`: the branch's navigation (Settings → Navigation — everyone's own starts from it).
+function CrmSettingsPage({pageId, data, setData, navigate, records, updateRecords, nav, setNav, branchNav, setBranchNav, onWorkflowOpen, target, onTargetDone}){
   const Page = SETTINGS_PAGES[pageId];
-  return <Page key={pageId} data={data} setData={setData} navigate={navigate} records={records} updateRecords={updateRecords} nav={nav} setNav={setNav} onWorkflowOpen={onWorkflowOpen}
+  // A page the person may not open (Edit Permissions — nav.jsx settingsPageCan): nothing.
+  if(!Page || !settingsPageCan(pageId)) return <EmptyCrmCanvas activeId={pageId}/>;
+  return <Page key={pageId} data={data} setData={setData} navigate={navigate} records={records} updateRecords={updateRecords} nav={nav} setNav={setNav} branchNav={branchNav} setBranchNav={setBranchNav} onWorkflowOpen={onWorkflowOpen}
     target={target && target.page === pageId ? target : null} onTargetDone={onTargetDone}/>;
 }
 
-Object.assign(window, {officeMeetingsOf, TIME_ZONES, applyTimeZone, myTimeZone, chooseTimeZone, taskDueDefaults, personalSettingsOf, SearchableSelect, SETTINGS_PAGES, CrmSettingsPage, DEFAULT_SETTINGS_DATA, SettingsPage, StCta, StSecondary, StTextAction,
-  StField, StSelect, StRadioCard, StModal, stTextB, stControl});
+Object.assign(window, {openSettingsPage, companyTaskDefaults, officeMeetingsOf, TIME_ZONES, applyTimeZone, myTimeZone, chooseTimeZone, taskDueDefaults, personalSettingsOf, SearchableSelect, SETTINGS_PAGES, CrmSettingsPage, DEFAULT_SETTINGS_DATA, SettingsPage, SettingsTabsRow, StCta, StSecondary, StTextAction,
+  StField, StSelect, StRadioCard, StModal, stTextB, stControl,
+  useToolsPage, ToolHistoryTable, HistoryTable, toolEntry, withToolHistory, withPersonalHistory, toolProviderLabel, historyWhen});

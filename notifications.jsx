@@ -58,6 +58,14 @@
    Permissions (Settings & Administration → Notifications): Manage notification presets, Assign
    notification presets (Their Team Users / All Users), Edit own notification settings.
 
+   Settings → Tools → Notifications (2026-11-30; a settings.jsx ToolsPage): two tabs — Notification
+   Preset (<the preset they're on>) — the person's own grid, Cancel / Save at the right of the tab row
+   once something changed — and Notification History: every Save and Revert of their own settings
+   (which settings, before → after, when, by) with Revert — their own choices back as they were just
+   before that change, itself kept as a change; Edit own notification settings for it, as for the grid
+   — and every preset assigned to them or moved by Delete Preset (who did it; no Revert). Kept in
+   `personal[<user id>].history` (withNotifPresetHistory, notifOverrideChanges).
+
    The sample CRM gets a few sample notifications once, for its three personas (sampleNotifications).
 
    Owner handover (HandoverPanel): a record that has an owner goes to a new one only once they
@@ -65,7 +73,10 @@
 
    The sale moment (SaleMoment, further down) is a special notification outside the presets: the
    first payment on a record shows everyone a five-second full screen — a bell, who made the sale,
-   a dance. */
+   a dance.
+
+   A booking through someone's booking link (booking.jsx, 2026-11-30) tells its host in the bell
+   (kind `booking`, always in-app, outside the presets): it opens the record on its Meetings. */
 
 const NOTIF_CHANNELS = [{key:'inApp', label:'In-App', letter:'i'}, {key:'push', label:'Push', letter:'p'}, {key:'email', label:'Email', letter:'e'}];
 const NOTIF_SCOPES = [{key:'personal', tab:'Personal'}, {key:'team', tab:'Team'}, {key:'all', tab:'All Users'}];
@@ -118,8 +129,8 @@ const NOTIF_EVENTS = NOTIF_GROUPS.flatMap(g => g.events);
 const NOTIF_DIRECT = [
   {key:'mention',       label:'Tagged in a note or reply', tool:'notes', tab:'notes'},
   {key:'taskAssigned',  label:'Task assigned to you',      tool:'tasks', tab:'tasks'},
-  {key:'officeRequest', label:'Office meeting request',    tab:'meetings'},
-  {key:'officeAnswer',  label:'Office meeting approved or declined', tab:'meetings'},
+  {key:'officeRequest', label:'Office host request',       tab:'meetings'},
+  {key:'officeAnswer',  label:'Office host accepted, rejected or passed on', tab:'meetings'},
   {key:'reportShared',  label:'Report shared with you'},
   {key:'largeExport',   label:'Large export'},
 ];
@@ -180,8 +191,10 @@ const notificationPresetsOf = (data) => (data && Array.isArray(data.notification
 const defaultNotifPreset = (data) => { const l = notificationPresetsOf(data); return l.find(p => p.isDefault) || l[0]; };
 // The preset a user is on: theirs, else the default (a new user, or one whose preset is gone).
 const notifPresetOfUser = (data, user) => (user && notificationPresetsOf(data).find(p => p.id === user.notifPresetId)) || defaultNotifPreset(data);
+// The Team Lead preset, by either of its names (Migration calls it Team Lead SP since 2026-12-01).
+const isTeamLeadPreset = (name) => name === 'Team Lead' || name === 'Team Lead SP';
 // The first time (a CRM saved before the presets): each user's preset from their Permission Preset.
-const notifPresetForPermissionPreset = (name) => [SUPER_ADMIN, 'Admin'].includes(name) ? 'np-super-admin' : name === 'Team Lead' ? 'np-team-lead' : NOTIF_DEFAULT_PRESET;
+const notifPresetForPermissionPreset = (name) => [SUPER_ADMIN, 'Admin'].includes(name) ? 'np-super-admin' : isTeamLeadPreset(name) ? 'np-team-lead' : NOTIF_DEFAULT_PRESET;
 const notifUsersOn = (data, preset) => (data.users || []).filter(u => notifPresetOfUser(data, u).id === preset.id);
 
 /* ── Who gets a notification ────────────────────────────────────────────────────────────── */
@@ -419,7 +432,7 @@ function notifStill(hub, ctx, c){
 function notifUndoCan(hub, c){
   const r = (hub.records[c.object] || []).find(x => String(x.id) === String(c.id));
   if(!r) return false;
-  return c.kind === 'owner' ? recordCan(c.object, r, 'assign') : c.kind === 'stage' ? stageMoveCan(c.object, r) : c.kind === 'merge' ? recordCan(c.object, r, 'merge') : propValueCan(c.object, r, c.key);
+  return c.kind === 'owner' ? recordCan(c.object, r, 'assign') : c.kind === 'stage' ? stageMoveCan(c.object, r, c.to && c.to.pipeline) : c.kind === 'merge' ? recordCan(c.object, r, 'merge') : propValueCan(c.object, r, c.key);
 }
 /* A notification's Undo: {state: 'available' (with `changes`: what can be put back), 'changed' (the
    value moved on since), 'done', or null — nothing to undo, out of time, or not theirs to change}. */
@@ -463,7 +476,7 @@ function withNotificationPresets(d){
   if(Array.isArray(d.notificationPresets)) return d;
   const lead = (perms) => perms ? {...perms, admin:{...(perms.admin || {}), notifications:{manage:{on:false}, ...((perms.admin || {}).notifications || {}), assign:teamScope(), own:{on:true}}}} : perms;
   return {...d, notificationPresets:SEEDED_NOTIFICATION_PRESETS(),
-    users:(d.users || []).map(u => ({...u, ...(u.notifPresetId ? {} : {notifPresetId:notifPresetForPermissionPreset(u.preset)}), ...(u.preset === 'Team Lead' ? {permissions:lead(u.permissions)} : {})})),
+    users:(d.users || []).map(u => ({...u, ...(u.notifPresetId ? {} : {notifPresetId:notifPresetForPermissionPreset(u.preset)}), ...(isTeamLeadPreset(u.preset) ? {permissions:lead(u.permissions)} : {})})),
     presets:(d.presets || []).map(p => p.id === 'pp-team-lead' ? {...p, permissions:lead(p.permissions)} : p)};
 }
 /* ── The sale moment (2026-11-23) ───────────────────────────────────────────────────────────
@@ -758,7 +771,7 @@ const NOTIF_MARKS = {
   stageChanged:['kanbanView', '#4F46E5'],
   created:['plus', '#12A150'], updated:['edit', '#64748B'], deleted:['trash', '#E5484D'], merged:['merge', '#D97706'], duplicate:['merge', '#D97706'], associated:['openRecord', '#64748B'], form:['forms', '#0EA5A4'],
   callLogged:['call', '#12A150'], emailReceived:['envelope', '#7C5CFC'], emailSent:['envelope', '#7C5CFC'], sequence:['envelope', '#7C5CFC'],
-  meeting:['calendar', '#2F6BFF'], officeRequest:['calendar', '#2F6BFF'], officeAnswer:['calendar', '#2F6BFF'],
+  meeting:['calendar', '#2F6BFF'], officeRequest:['calendar', '#2F6BFF'], officeAnswer:['calendar', '#2F6BFF'], booking:['calendar', '#2F6BFF'],
   taskCreated:['tasks', '#E8912D'], taskCompleted:['check', '#12A150'], taskOverdue:['warning', '#E5484D'], taskAssigned:['tasks', '#E8912D'], taskReminder:['notification', '#E8912D'],
   sale:['notification', '#F07B1A'],
   noteAdded:['notepad', '#D97706'], mention:['notepad', '#D97706'],
@@ -786,7 +799,18 @@ function NotificationRow({n, close, onDetail}){
   const handover = n.kind === 'handover' ? ((ctx.state.handovers) || []).find(h => h.id === n.handoverId) : null;
   const link = (label, fn) => <button key={label} className={LINK_CLASS} onClick={stop(fn)} style={notifLinkStyle}>{label}</button>;
   const quiet = (label) => <span key={label} style={{fontSize:12.5, color:T.gray400}}>{label}</span>;
-  const actions = !n.kind ? [] : [
+  /* An Office Host's request (2026-11-30): while it's theirs and still open, Accept and Reject here,
+     and Review Request — the meeting itself, where they can also pass it on (activityCards.jsx
+     officeHostAnswer); answered, it says how. */
+  const meeting = n.kind === 'officeRequest' && n.meetingId && target
+    ? (((hub.activities || {})[target.object] || {})[target.record.id] || []).find(a => a.id === n.meetingId) : null;
+  const req = meeting && meeting.officeRequest, me = req && (hub.data.users || []).find(u => u.name === CURRENT_USER.name);
+  const reqMine = !!req && req.status === 'pending' && !!me && me.id === req.approverId;
+  const openMeeting = () => { open(); setTimeout(() => window.dispatchEvent(new CustomEvent('hof-open-activity', {detail:{id:n.meetingId}})), 500); };
+  const answerReq = (what) => () => officeHostAnswer(hub, ctx, target.object, target.record, meeting, what);
+  const actions = !n.kind ? [] : req ? (reqMine ? [link('Accept', answerReq('accept')), link('Reject', answerReq('reject')), link('Review Request', openMeeting)]
+      : [quiet(req.status === 'approved' ? `Accepted by ${req.approverName}` : req.status === 'declined' ? `Rejected by ${req.approverName}` : `Passed to ${req.approverName}`), open && link('Open Meeting', openMeeting)].filter(Boolean))
+    : [
     handover ? (handover.status === 'pending' ? link('Review Handover', onDetail) : quiet({accepted:'Accepted', declined:'Declined', cancelled:'No longer open'}[handover.status])) : open && link(`Open ${notifNoun(target.object)}`, open),
     undo.state === 'available' && link('Undo', doUndo), undo.state === 'changed' && quiet('Changed since'), undo.state === 'done' && quiet('Undone'),
   ].filter(Boolean);
@@ -808,7 +832,7 @@ function NotificationRow({n, close, onDetail}){
 }
 // How a notification goes out as a push and as an email — the same sentence, a title, and a link to the record.
 const notifTitle = (n) => { if(String(n.kind).startsWith('handover')) return 'Handover';
-  if(n.kind === 'sale') return 'Sale'; if(n.kind === 'taskReminder') return 'Task reminder';
+  if(n.kind === 'sale') return 'Sale'; if(n.kind === 'taskReminder') return 'Task reminder'; if(n.kind === 'booking') return 'Meeting booked';
   const def = notifEventDef(n.object, n.kind), noun = n.object && n.object !== 'direct' ? notifNoun(n.object) : '';
   return !def ? 'Notification' : ['created', 'assigned', 'updated', 'deleted'].includes(n.kind) ? `${noun} ${def.label.toLowerCase()}` : def.label; };
 const notifEscape = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -846,7 +870,7 @@ function HandoverPanel({n, onClose}){
   const line = (label, value) => <div style={{display:'flex', alignItems:'baseline', gap:12, padding:'8px 0', borderBottom:`1px solid ${T.attioLine}`}}>
     <span style={{width:110, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>{label}</span><span style={{fontSize:13, color:T.attioText, minWidth:0}}>{value}</span></div>;
   return (
-    <ContentSidePanel width={640} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_SMALL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>Handover</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
@@ -887,7 +911,7 @@ function NotificationPanelBody({n, onClose}){
   const ch = n.channels || {inApp:true}, title = notifTitle(n), link = target ? `Open ${notifNoun(target.object)}` : '';
   const label = (text) => <span style={{fontSize:12.5, fontWeight:500, color:T.gray600}}>{text}</span>;
   return (
-    <ContentSidePanel width={520} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_SMALL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
@@ -1069,7 +1093,8 @@ const NOTIF_PRESET_FILTER_PROPS = [{key:'name', label:'Preset Name', type:'text'
    Delete — never the default. */
 function NotificationPresetsModule({data, setData, openUsers}){
   const hub = useRecordHub();
-  const presets = notificationPresetsOf(data), manage = userAdminCan('notifications', 'manage');
+  // Create, Edit and Delete Presets — each its own tick (2026-11-26).
+  const presets = notificationPresetsOf(data), canEdit = notifPresetCan('edit'), canCreate = notifPresetCan('create'), canDelete = notifPresetCan('delete');
   const [editing, setEditing] = React.useState(null), [naming, setNaming] = React.useState(false), [deleting, setDeleting] = React.useState(null);
   const save = (fn) => setData(d => ({...d, notificationPresets:fn(notificationPresetsOf(d))}));
   const rows = React.useMemo(() => presets.map(p => { const count = notifUsersOn(data, p).length;
@@ -1080,23 +1105,24 @@ function NotificationPresetsModule({data, setData, openUsers}){
     properties:NOTIF_PRESET_PROPERTIES, filterProps:NOTIF_PRESET_FILTER_PROPS, selectValues:{}, noun:'preset', searchKeys:['name'], fillWidth:true,
     renderCell: (key, r) => key === 'assigned' ? countLink(r.count, ()=>openUsers({prop:'notifPreset', op:'is', value:r.name})) : undefined,
     renderActions: (r) => { const p = presets.find(x => x.id === r.id), isDefault = r.default === 'Default';
-      return <RowActionsMenu title="Preset Actions" items={manage && p ? [
-        {label:'Edit Preset', onClick:()=>setEditing(p)},
-        {label:'Duplicate Preset', onClick:()=>duplicate(p)},
-        ...(isDefault ? [] : [{label:'Set as Default', onClick:()=>save(l => l.map(x => ({...x, isDefault:x.id === p.id})))}]),
-        {label:'Delete Preset', danger:!isDefault, disabled:isDefault || presets.length < 2, onClick:()=>!isDefault && presets.length > 1 && setDeleting(p)},
+      return <RowActionsMenu title="Preset Actions" items={p ? [
+        ...(canEdit ? [{label:'Edit Preset', onClick:()=>setEditing(p)}] : []),
+        ...(canCreate ? [{label:'Duplicate Preset', onClick:()=>duplicate(p)}] : []),
+        ...(canEdit && !isDefault ? [{label:'Set as Default', onClick:()=>save(l => l.map(x => ({...x, isDefault:x.id === p.id})))}] : []),
+        ...(canDelete ? [{label:'Delete Preset', danger:!isDefault, disabled:isDefault || presets.length < 2, onClick:()=>!isDefault && presets.length > 1 && setDeleting(p)}] : []),
       ] : []}/>; },
   };
   return <RecordViewsModule schema={schema} rows={rows} columns={NOTIF_PRESET_PROPERTIES.map(p => p.key)}
     defaultViews={[{id:'npv-all', name:'All Presets'}]}
-    actions={() => manage && <NewButton label="New Notification Preset" onClick={()=>setNaming(true)}/>}>
+    actions={() => canCreate && <NewButton label="New Notification Preset" onClick={()=>setNaming(true)}/>}>
     {naming && <NameNotificationPresetModal presets={presets} onCancel={()=>setNaming(false)}
       onSave={(name) => { const p = {id:`np-${Date.now()}`, name, createdBy:CURRENT_USER.name, cells:{}}; save(l => [...l, p]); setNaming(false); setEditing(p); }}/>}
     {editing && <EditNotificationPresetDrawer preset={editing} presets={presets} onClose={()=>setEditing(null)}
       onSave={(patch) => { save(l => l.map(p => p.id === editing.id ? {...p, ...patch} : p)); setEditing(null); }}/>}
     {deleting && <DeleteNotificationPresetModal data={data} preset={deleting} onCancel={()=>setDeleting(null)}
       onConfirm={(to) => { const id = deleting.id;
-        setData(d => ({...d, notificationPresets:notificationPresetsOf(d).filter(p => p.id !== id), users:(d.users || []).map(u => u.notifPresetId === id ? {...u, notifPresetId:to} : u)}));
+        // Each user moved keeps it in their Notification History (withNotifPresetHistory).
+        setData(d => withNotifPresetHistory(d, {...d, notificationPresets:notificationPresetsOf(d).filter(p => p.id !== id), users:(d.users || []).map(u => u.notifPresetId === id ? {...u, notifPresetId:to} : u)}));
         setDeleting(null); }}/>}
   </RecordViewsModule>;
 }
@@ -1106,26 +1132,69 @@ function NotificationPresetsModule({data, setData, openUsers}){
 /* The same grid as their preset: every cell as it applies to them; a locked one can't be changed
    (greyed, with its lock). Only what differs from the preset is kept (`notifOverrides`), so a
    cell set back to the preset's value follows the preset again. */
+/* Notification History (2026-11-30; settings.jsx ToolHistoryTable — `personal[<user id>].history`,
+   page 'notifications'): every Save of the person's own settings — which settings, before → after as
+   they applied to them, the choices just before kept on the entry (`prev`) — and each Revert, itself
+   such an entry; a preset assigned to them (Users & Teams) or moved by Delete Preset, by whoever did it,
+   without Revert. Revert puts their own choices back as they were just before that change (later
+   changes go with it); it needs Edit own notification settings, as the grid does. */
+// One choice ('<cell key>.<channel>') as the grid names it: "Leads · Personal · Assigned · Push".
+function notifSettingName(k){
+  const parts = String(k).split('.'), ch = parts.pop(), chLabel = (NOTIF_CHANNELS.find(c => c.key === ch) || {}).label || ch;
+  if(parts[0] === 'direct') return ['Direct', (notifEventDef('direct', parts[1]) || {}).label || parts[1], chLabel].join(' · ');
+  const [scope, object, event] = parts, o = PERMISSION_OBJECTS.find(x => x.key === object);
+  return [o ? o.plural : object, (NOTIF_SCOPES.find(s => s.key === scope) || {}).tab || scope, (notifEventDef(object, event) || {}).label || event, chLabel].join(' · ');
+}
+// What differs, as it applies to the person, between two sets of their own choices → [{what, before, after}].
+function notifOverrideChanges(preset, from, to){
+  return [...new Set([...Object.keys(from || {}), ...Object.keys(to || {})])].map(k => { const i = k.lastIndexOf('.'), key = k.slice(0, i), ch = k.slice(i + 1);
+    const b = notifEffective(preset, from, key, ch), a = notifEffective(preset, to, key, ch);
+    return b === a ? null : {what:notifSettingName(k), before: b ? 'On' : 'Off', after: a ? 'On' : 'Off'}; }).filter(Boolean);
+}
+// Every user whose preset differs between two copies of the data has it in their Notification History.
+function withNotifPresetHistory(before, after){
+  let out = after;
+  (after.users || []).forEach(u => { const b = (before.users || []).find(x => x.id === u.id); if(!b) return;
+    const from = notifPresetOfUser(before, b), to = notifPresetOfUser(after, u);
+    if(from.id !== to.id) out = withPersonalHistory(out, u.id, [toolEntry('notifications', {change:'Changed the preset', cells:[{what:'Notification Preset', before:from.name, after:to.name}]})]); });
+  return out;
+}
+const NOTIF_HISTORY_COLUMNS = [{key:'when', label:'When', nowrap:true}, {key:'change', label:'Change', nowrap:true}, {key:'setting', label:'Setting'}, {key:'before', label:'Before'}, {key:'after', label:'After'}, {key:'by', label:'By', nowrap:true}];
+const NOTIF_HISTORY_LINES = 12;
+const notifHistoryRow = (e) => { const cells = e.cells || [], shown = cells.slice(0, NOTIF_HISTORY_LINES), more = cells.length - shown.length;
+  const col = (k) => [...shown.map(c => c[k]), ...(more > 0 ? [k === 'what' ? `and ${more} more` : ''] : [])];
+  return {setting:col('what'), before:col('before'), after:col('after')}; };
+
 function NotificationSettingsPage({data, setData}){
+  const hub = useRecordHub();
   const me = (data.users || []).find(u => u.id === currentUserId(data)) || null;
   const preset = notifPresetOfUser(data, me), can = userAdminCan('notifications', 'own');
-  const {draft, set, actions} = useSettingsForm({overrides:(me && me.notifOverrides) || {}}, (v) => me && setData(d => ({...d, users:d.users.map(u => u.id === me.id ? {...u, notifOverrides:v.overrides} : u)})));
+  const mine = (d) => ((d.users || []).find(u => u.id === me.id) || {}).notifOverrides || {};
+  // Save: the person's own choices, and what changed kept in their history (with what they were, for Revert).
+  const saveOverrides = (to, change) => me && setData(d => { const from = mine(d), cells = notifOverrideChanges(notifPresetOfUser(d, me), from, to);
+    const next = {...d, users:d.users.map(u => u.id === me.id ? {...u, notifOverrides:to} : u)};
+    return cells.length ? withPersonalHistory(next, me.id, [toolEntry('notifications', {change, cells, prev:from})]) : next; });
+  const {draft, set, actions} = useSettingsForm({overrides:(me && me.notifOverrides) || {}}, (v) => saveOverrides(v.overrides, 'Changed settings'));
   const onCell = (key, ch, patch) => { const c = notifCell(preset, key, ch), next = {...draft.overrides};
     if(c.locked) return;
     if(patch.on === c.on) delete next[`${key}.${ch}`]; else next[`${key}.${ch}`] = patch.on;
     set({overrides:next}); };
-  return (
-    // The preset, top left, on Save's row (Mohsin 2026-11-24: no empty row above it).
-    <SettingsPage actions={can ? actions : null} title={<>Notification Preset<div style={{fontSize:13, fontWeight:400, color:T.attioText, marginTop:2}}>{preset.name}</div></>}>
-      <div style={{display:'flex', flexDirection:'column', gap:20}}>
-        <NotificationGrid mode="user" readOnly={!can} note={can ? null : 'You can view these settings but not change them.'}
-          cellOf={(key, ch) => ({on:notifEffective(preset, draft.overrides, key, ch), locked:notifCell(preset, key, ch).locked})} onCell={onCell}/>
-      </div>
-    </SettingsPage>
-  );
+  // A ToolsPage (settings.jsx): the tab names the preset they're on (Users & Teams), the default's when none.
+  const [tab, frame] = useToolsPage([{id:'preset', label:`Notification Preset (${preset.name})`}, {id:'history', label:'Notification History'}]);
+  const revert = (e) => { if(!me) return;
+    if(!notifOverrideChanges(preset, (me.notifOverrides || {}), e.prev).length) return hub && hub.toast && hub.toast('Already as it was');
+    saveOverrides(e.prev, 'Reverted settings'); set({overrides:e.prev}); hub && hub.toast && hub.toast('Settings reverted'); };
+  const revertAction = (r) => can && r.prev ? <button type="button" className={LINK_CLASS} onClick={()=>revert(r)}
+    style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:13, color:T.attioText}}>Revert</button> : null;
+  if(tab === 'history') return frame(null, <ToolHistoryTable data={data} page="notifications" columns={NOTIF_HISTORY_COLUMNS} rowOf={notifHistoryRow} action={can ? revertAction : undefined}/>);
+  // Cancel / Save once something changed, as Booking Link's.
+  const dirty = JSON.stringify(draft.overrides) !== JSON.stringify((me && me.notifOverrides) || {});
+  return frame(can && dirty && actions,
+    <NotificationGrid mode="user" readOnly={!can} note={can ? null : 'You can view these settings but not change them.'}
+      cellOf={(key, ch) => ({on:notifEffective(preset, draft.overrides, key, ch), locked:notifCell(preset, key, ch).locked})} onCell={onCell}/>);
 }
 SETTINGS_PAGES['settings.notifications'] = NotificationSettingsPage;
 
 Object.assign(window, {NOTIF_CHANNELS, NOTIF_SCOPES, NOTIF_GROUPS, NOTIF_EVENTS, NOTIF_DIRECT, notifCellKey, notifCell, notifEffective, notifChannelsOf, SEEDED_NOTIFICATION_PRESETS, notificationPresetsOf,
   defaultNotifPreset, notifPresetOfUser, notifDirectRecipients, notifFound, notifDeliver, notifText, notifUndoState, notifUndo, withNotificationPresets, NotificationHost, NotificationRow, NotificationPanel,
-  NotificationGrid, NotificationPresetsModule, AssignNotificationPresetModal, NotificationSettingsPage, SaleMoment, saleIsFirstPayment, HandoverPanel});
+  NotificationGrid, NotificationPresetsModule, AssignNotificationPresetModal, NotificationSettingsPage, SaleMoment, saleIsFirstPayment, HandoverPanel, withNotifPresetHistory, notifOverrideChanges});

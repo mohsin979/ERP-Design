@@ -23,7 +23,8 @@
    Voice: the browser's speech recognition types what's said into the box (as dictation does —
    noteTools.jsx), until clicked again.
    Spring is mocked: springReply reads the request's words and answers in a few words and a CRM
-   piece (SpringBlock) read live from the records — a stand-in for the model. */
+   piece (SpringBlock) read live from the records — a stand-in for the model. A workflow block may
+   carry `branches` (IF / ELSE IF, 2026-11-27), drawn side by side as the builder does. */
 
 let SPRING_HOST = null;   // the mounted SpringHost's open({text, files})
 const openSpring = (text, files) => { if(SPRING_HOST) SPRING_HOST({text, files:files || []}); };
@@ -90,6 +91,14 @@ function springReply(text){
   if(/(don.?t|do not|stop|never)\b.*\blost\b|\bbefore\b.*\blost\b|\blost\b.*\b(rule|until)\b/.test(q)) return {text:"Here's the workflow. It's off until you turn it on.", block:{kind:'workflow', context:'Deals',
     triggers:[['call', 'Calls Not Answered', 'fewer than 3'], ['envelope', 'Emails Received', 'at least 1'], ['envelope', 'Email Sequence', 'still running']], triggerMode:'any',
     actions:[['lock', 'Block Stage Entry', 'Lost']]}};
+  /* Duplicate leads (2026-11-27, the designer's use case): merge while the first owner is active,
+     else round-robin — one workflow with an IF and an ELSE IF. */
+  if(/\bduplicat/.test(q) && /workflow|merge|round.?robin|owner/.test(q)){
+    const dup = ['merge', 'Record Is Duplicated', 'Merge Status is any of “Form Refill”, “Duplicate”'];
+    return {text:"Here's the workflow. It's off until you turn it on.", block:{kind:'workflow', context:'Leads', branches:[
+      {triggers:[dup, ['user', 'Owner Property', 'First Owner Status is “Activated”']], triggerMode:'all', actions:[['merge', 'Merge Record', 'Lead Owner = First']]},
+      {triggers:[dup, ['user', 'Owner Property', 'First Owner Status is any of “Deactivated”, “Pending”']], triggerMode:'all', actions:[['userSwitch', 'Assign Record Owner', 'Round-Robin']]}]}};
+  }
   if(/^(please )?(turn|switch) it on\b|^enable it\b/.test(q.trim())) return {text:'Done. It’s on.'};
   if(/\b(why|reason)\b.*\blos(e|ing|t)\b|\blosing\b/.test(q)) return {text:'Most lost deals were dropped early:', block:{kind:'lostPattern'}};
   if(/workflow|automat|trigger/.test(q)) return {text:'I can draft that in the workflow builder. Which record and stage does it start from?'};
@@ -106,7 +115,7 @@ function springReply(text){
    email draft that opens in the composer. A message's `block` names one: {kind, …}. */
 const springMine = (me) => (r) => !!me && (r.owner === me.id || r.owner === me.name);
 const springAllTasks = (hub) => Object.entries(hub.activities || {}).flatMap(([object, byRec]) => Object.entries(byRec || {}).flatMap(([id, list]) => (list || []).filter(a => a && a.type === 'task').map(a => ({a, object, id}))));
-const springRecord = (hub, object, id) => (hub.records[object] || []).find(r => String(r.id) === String(id)) || null;
+const springRecord = (hub, object, id) => (hubSeen(hub)[object] || []).find(r => String(r.id) === String(id)) || null;
 function SpringTable({columns, rows, empty = 'Nothing here'}){
   const cell = {padding:'8px 12px', fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', borderTop:`1px solid ${T.attioLine}`};
   return (
@@ -120,23 +129,94 @@ function SpringTable({columns, rows, empty = 'Nothing here'}){
   );
 }
 const springName = (object, r) => <span style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0}}><RecordAvatar name={r.name} photo={r.photo} size={22}/><HubRecordLink object={object} id={r.id} name={r.name}/></span>;
+/* A workflow's IF and ELSE IFs as the builder lays them out (workflows.jsx): under CONTEXT a rail
+   with a drop to each branch (landing beside each tab on its card's top edge), every card hugging
+   its content, every tab on one top (an ELSE IF's "Checked when …" is its tab's tooltip), the n-th
+   triggers of branches that both have one level (measured), Run when under the triggers, THEN ·
+   ACTION starting level below the tallest trigger card, each connector filling its column's gap.
+   Read-only. */
+function SpringWorkflowBranches({branches}){
+  const n = branches.length, W = WORKFLOW_CARD_W, G = WORKFLOW_BRANCH_GAP, spanW = n * W + (n - 1) * G, at = (x) => x + Math.round(W * .65);
+  const ctxX = at((spanW - W) / 2), drops = branches.map((_, k) => at(k * (W + G))), railY = WORKFLOW_BRANCH_RAIL / 2;
+  const line = {position:'absolute', background:T.borderStrong};
+  const inner = React.useRef({}), [rowH, setRowH] = React.useState([]);
+  React.useLayoutEffect(() => {
+    const max = [];
+    Object.entries(inner.current).forEach(([k, el]) => { if(!el || !el.isConnected) return; const i = Number(k.split(':')[1]); max[i] = Math.max(max[i] || 0, Math.ceil(el.getBoundingClientRect().height)); });
+    const next = Array.from(max, x => x || 0);
+    if(JSON.stringify(next) !== JSON.stringify(rowH)) setRowH(next);
+  });
+  return (
+    <div style={{display:'grid', gridTemplateColumns:`repeat(${n}, ${W}px)`, columnGap:G}}>
+      <div aria-hidden="true" style={{gridColumn:`1 / span ${n}`, gridRow:1, position:'relative', height:WORKFLOW_BRANCH_RAIL}}>
+        <div style={{...line, left:ctxX, top:0, width:1.5, height:railY}}/>
+        <div style={{...line, left:Math.min(ctxX, ...drops), top:railY, width:Math.max(ctxX, ...drops) - Math.min(ctxX, ...drops) + 1.5, height:1.5}}/>
+        {drops.map((x, k) => <div key={k} style={{...line, left:x, top:railY, width:1.5, height:WORKFLOW_BRANCH_RAIL - railY + WORKFLOW_TAB_H}}/>)}
+      </div>
+      {branches.map((x, k) => {
+        const trigs = x.triggers || [], match = x.triggerMode === 'any' ? 'any' : 'all';
+        return (
+          <React.Fragment key={k}>
+            <div style={{gridColumn:k + 1, gridRow:2, display:'flex', flexDirection:'column'}}>
+              <WorkflowCard tab={`${k ? 'ELSE IF' : 'IF'} · TRIGGER`} icon="workflows" accent
+                tabTitle={k === 0 ? undefined : k === 1 ? 'Checked when the IF didn’t hold' : 'Checked when the ones before didn’t hold'}>
+                {trigs.map((t, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && <span style={{alignSelf:'center', fontSize:11, fontWeight:600, letterSpacing:.4, color:T.attioMuted}}>{match === 'any' ? 'OR' : 'AND'}</span>}
+                    <div style={{border:`1.5px solid ${T.border}`, borderRadius:10, padding:'8px 10px', background:'#fff', ...(rowH[i] ? {minHeight:rowH[i] + WORKFLOW_ROW_PAD} : {})}}>
+                      <div ref={el => { inner.current[`${k}:${i}`] = el; }}>{blockLine(t[0], t[1], t[2])}</div>
+                    </div>
+                  </React.Fragment>
+                ))}
+                {/* Run when, as the builder shows it read-only: under the triggers. */}
+                {trigs.length > 1 && (
+                  <div style={{display:'flex', alignItems:'center', gap:8}}>
+                    <span style={{flex:1, fontSize:12.5, color:T.gray600}}>Run when</span>
+                    <div style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff'}} role="radiogroup" aria-label="Run when">
+                      {[['all', 'All'], ['any', 'Any']].map(([m, l]) => (
+                        <span key={m} role="radio" aria-checked={match === m} style={{padding:'4px 12px', fontSize:12, fontWeight:600,
+                          background: match === m ? T.attioBlue : 'transparent', color: match === m ? '#fff' : T.gray600}}>{l}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </WorkflowCard>
+              <div aria-hidden="true" style={{flex:1, minHeight:WORKFLOW_LINK_GAP, position:'relative'}}>
+                <div style={{...line, left:Math.round(W * .65), top:0, bottom:-WORKFLOW_TAB_H, width:1.5}}/>
+              </div>
+            </div>
+            <div style={{gridColumn:k + 1, gridRow:3, alignSelf:'start'}}>
+              <WorkflowCard tab="THEN · ACTION" icon="listBullets">
+                {(x.actions || []).map((a, i) => <div key={i} style={{border:`1.5px solid ${T.border}`, borderRadius:10, padding:'8px 10px', background:'#fff'}}>{blockLine(a[0], a[1], a[2])}</div>)}
+              </WorkflowCard>
+            </div>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
 function SpringBlock({b, hub, me}){
   if(!b) return null;
-  if(b.kind === 'workflow') return (
-    <div style={{...WORKFLOW_CANVAS, border:`1px solid ${T.borderStrong}`, borderRadius:12, padding:'20px 16px', display:'flex', flexDirection:'column', alignItems:'center'}}>
-      <WorkflowCard tab="CONTEXT" icon="cube"><span style={{fontSize:12.5, fontWeight:500, color:T.attioText}}><span style={{fontWeight:600}}>{branchLabel(ACTIVE_CRM.name, 'CRM')}</span> → {b.context}</span></WorkflowCard>
-      <WorkflowConnector/>
-      <WorkflowCard tab="TRIGGER" icon="workflows" accent>{b.triggers
-        ? <div style={{display:'flex', flexDirection:'column', gap:10}}>
-            {b.triggers.map((t, i) => <React.Fragment key={i}>{i > 0 && <div style={{fontSize:11, fontWeight:600, color:T.attioMuted, letterSpacing:.4}}>{b.triggerMode === 'any' ? 'OR' : 'AND'}</div>}{blockLine(t[0], t[1], t[2])}</React.Fragment>)}
-          </div>
-        : blockLine(b.trigger[0], b.trigger[1], b.trigger[2])}</WorkflowCard>
-      <WorkflowConnector/>
-      <WorkflowCard tab="ACTION" icon="listBullets">{b.actions.map((a, i) => <React.Fragment key={i}>{blockLine(a[0], a[1], a[2])}</React.Fragment>)}</WorkflowCard>
-    </div>);
+  /* A workflow: CONTEXT, then TRIGGER and ACTION — or, with `branches` ([{triggers, triggerMode,
+     actions}], 2026-11-27), the IF and its ELSE IFs side by side, as the builder shows them. */
+  if(b.kind === 'workflow'){
+    const trigCard = (x, tab) => <WorkflowCard tab={tab} icon="workflows" accent>{x.triggers
+      ? <div style={{display:'flex', flexDirection:'column', gap:10}}>
+          {x.triggers.map((t, i) => <React.Fragment key={i}>{i > 0 && <div style={{fontSize:11, fontWeight:600, color:T.attioMuted, letterSpacing:.4}}>{x.triggerMode === 'any' ? 'OR' : 'AND'}</div>}{blockLine(t[0], t[1], t[2])}</React.Fragment>)}
+        </div>
+      : blockLine(x.trigger[0], x.trigger[1], x.trigger[2])}</WorkflowCard>;
+    const actCard = (x, tab) => <WorkflowCard tab={tab} icon="listBullets">{(x.actions || []).map((a, i) => <React.Fragment key={i}>{blockLine(a[0], a[1], a[2])}</React.Fragment>)}</WorkflowCard>;
+    const many = Array.isArray(b.branches) && b.branches.length > 0;
+    return (
+      <div style={{...WORKFLOW_CANVAS, border:`1px solid ${T.borderStrong}`, borderRadius:12, padding:'20px 16px', display:'flex', flexDirection:'column', alignItems:'center', overflowX:'auto'}}>
+        <WorkflowCard tab="CONTEXT" icon="cube"><span style={{fontSize:12.5, fontWeight:500, color:T.attioText}}><span style={{fontWeight:600}}>{branchLabel(ACTIVE_CRM.name, 'CRM')}</span> → {b.context}</span></WorkflowCard>
+        {many ? <SpringWorkflowBranches branches={b.branches}/> : <><WorkflowConnector/>{trigCard(b, 'TRIGGER')}<WorkflowConnector/>{actCard(b, 'ACTION')}</>}
+      </div>);
+  }
   if(b.kind === 'winLoss'){ const pls = hub.data.pipelines || [];
     const typeOf = (d) => { const pl = pls.find(p => p.id === d.pipeline), st = pl && (pl.stages || []).find(x => x.id === d.stage); return stageTypeOf(st); };
-    const deals = hub.records.deals || [], won = deals.filter(d => typeOf(d) === 'won').length, lost = deals.filter(d => typeOf(d) === 'lost').length;
+    const deals = hubSeen(hub).deals || [], won = deals.filter(d => typeOf(d) === 'won').length, lost = deals.filter(d => typeOf(d) === 'lost').length;
     const tile = (label, value) => <div style={{flex:'1 1 140px', border:`1px solid ${T.borderStrong}`, borderRadius:12, padding:'12px 14px', background:'#fff'}}>
       <div style={{fontSize:12.5, color:T.gray600}}>{label}</div><div style={{fontSize:24, fontWeight:600, color:T.attioText, marginTop:6, fontVariantNumeric:'tabular-nums'}}>{value}</div></div>;
     return <div style={{display:'flex', flexWrap:'wrap', gap:10}}>{tile('Deals Won', won)}{tile('Deals Lost', lost)}{tile('Win Rate', won + lost ? `${Math.round(won / (won + lost) * 100)}%` : '—')}</div>; }
@@ -146,7 +226,7 @@ function SpringBlock({b, hub, me}){
   if(b.kind === 'lostPattern'){ const pls = hub.data.pipelines || [];
     const lostOf = (d) => { const pl = pls.find(p => p.id === d.pipeline), st = pl && (pl.stages || []).find(x => x.id === d.stage); return stageTypeOf(st) === 'lost'; };
     const actsOf = (d) => [...((hub.activities.deals || {})[d.id] || []), ...contactIdsOf(d).flatMap(c => (hub.activities.contacts || {})[c] || [])];
-    const lost = (hub.records.deals || []).filter(lostOf).map(d => { const acts = actsOf(d);
+    const lost = (hubSeen(hub).deals || []).filter(lostOf).map(d => { const acts = actsOf(d);
       return {d, calls:acts.filter(a => a.type === 'call' && !callReached(a)).length, received:acts.filter(a => a.type === 'email' && a.direction === 'received').length, seq:acts.some(a => a.sequenceId)}; });
     const early = lost.filter(x => x.calls < 3).length, noReply = lost.filter(x => !x.received).length;
     const tile = (label, value) => <div style={{flex:'1 1 140px', border:`1px solid ${T.borderStrong}`, borderRadius:12, padding:'12px 14px', background:'#fff'}}>
@@ -157,15 +237,15 @@ function SpringBlock({b, hub, me}){
       <SpringTable columns={[{key:'name', label:'Deal'}, {key:'calls', label:'Unanswered Calls', num:true}, {key:'received', label:'Emails Received', num:true}, {key:'seq', label:'Sequence'}]}
         rows={lost.sort((x, y) => x.calls - y.calls).slice(0, 5).map(x => ({name:springName('deals', x.d), calls:x.calls, received:x.received, seq:x.seq ? 'Yes' : 'No'}))}/>
     </div>; }
-  if(b.kind === 'leadsBySource'){ const custs = hub.records.customers || [], leads = hub.records.contacts || [];
+  if(b.kind === 'leadsBySource'){ const custs = hubSeen(hub).customers || [], leads = hubSeen(hub).contacts || [];
     const by = new Map(); leads.forEach(r => { const k = r.source || 'Unknown'; by.set(k, [...(by.get(k) || []), r]); });
     const rows = [...by].map(([src, list]) => { const won = list.filter(r => custs.some(c => contactIdsOf(c).some(id => String(id) === String(r.id)))).length;
       return {src, n:list.length, won, rate:`${list.length ? Math.round(won / list.length * 100) : 0}%`}; }).sort((x, y) => y.n - x.n);
     return <SpringTable columns={[{key:'src', label:'Lead Source'}, {key:'n', label:'Leads', num:true}, {key:'won', label:'Became Customers', num:true}, {key:'rate', label:'Conversion', num:true}]} rows={rows}/>; }
-  if(b.kind === 'leadsToCall'){ const leads = (hub.records.contacts || []).filter(springMine(me)).filter(r => !r.lastContacted).slice(0, 5);
+  if(b.kind === 'leadsToCall'){ const leads = (hubSeen(hub).contacts || []).filter(springMine(me)).filter(r => !r.lastContacted).slice(0, 5);
     return <SpringTable empty="Every lead has been contacted" columns={[{key:'name', label:'Lead'}, {key:'source', label:'Lead Source'}, {key:'country', label:'Country'}, {key:'type', label:'Type of Lead'}]}
       rows={leads.map(r => ({name:springName('contacts', r), source:r.source, country:r.country, type:r.contactType}))}/>; }
-  if(b.kind === 'myDeals'){ const deals = (hub.records.deals || []).filter(springMine(me)).slice(0, 6);
+  if(b.kind === 'myDeals'){ const deals = (hubSeen(hub).deals || []).filter(springMine(me)).slice(0, 6);
     return <SpringTable empty="No deals" columns={[{key:'name', label:'Deal'}, {key:'stage', label:'Deal Stage'}, {key:'amount', label:'Amount', num:true}]}
       rows={deals.map(d => ({name:springName('deals', d), stage:stageLabelOf(hub.data, d.pipeline, d.stage), amount: d.amount ? moneyText(d.amount, d.currency) : ''}))}/>; }
   if(b.kind === 'tasks'){ const users = hub.data.users || [], meUser = users.find(u => u.id === (me && me.id)), team = meUser && meUser.teamId ? users.filter(u => u.teamId === meUser.teamId).map(u => u.name) : [me && me.name];
@@ -192,7 +272,7 @@ function SpringBlock({b, hub, me}){
 /* Sample chats (2026-11-24), once per person in the sample CRM — workflows, reports, leads, a
    deal, an email, tasks. Short words; the answer is the CRM piece (SpringBlock). */
 const sampleSpringChats = (hub, me) => {
-  const mine = springMine(me), deal = (hub.records.deals || []).find(mine) || (hub.records.deals || [])[0];
+  const mine = springMine(me), deal = (hubSeen(hub).deals || []).find(mine) || (hubSeen(hub).deals || [])[0];
   const quoted = (hub.quotes || []).find(q => q.object === 'deals' && q.status === 'sent'), qDeal = quoted && springRecord(hub, 'deals', quoted.recordId) || deal;
   return [
     ['Auto-assign new Meta leads', 2, [['user', 'Create a workflow that gives new Meta leads to the sales team, round robin.'],
@@ -236,18 +316,21 @@ function SpringRenameModal({title, onCancel, onSave}){
   </StModal>;
 }
 /* Spring full screen: chats on the left, the conversation in the middle, Exit Spring at the top right. */
-function SpringScreen({start, onExit}){
+function SpringScreen({start, onExit, chatAt, want, onChat}){
   const hub = useRecordHub();
   const me = (hub.data.users || []).find(u => u.name === CURRENT_USER.name) || {id:CURRENT_USER.name, name:CURRENT_USER.name};
   const chats = springChatsOf(hub.data, me.id);
   // The sample chats, once per person, in the sample CRM.
   React.useEffect(() => { if(ACTIVE_CRM.sample && !(hub.data.springSampled || []).includes(me.id)){ const list = sampleSpringChats(hub, me); hub.setData(d => (d.springSampled || []).includes(me.id) ? d : withSampleSpringChats(d, me.id, list)); } }, [me.id]);
-  const [chatId, setChatId] = React.useState(null);
+  const [chatId, setChatId] = React.useState(chatAt && chatAt !== 'new' ? chatAt : null);   // `chatAt`: the chat the address opens it on
   const [thinking, setThinking] = React.useState(null);   // the chat Spring is answering
   const [text, setText] = React.useState(''), [files, setFiles] = React.useState([]);
   const box = React.useRef(null), scroller = React.useRef(null);
   const voice = useSpringVoice(box, (said) => setText(t => springAppend(t, said)));
   const chat = chats.find(c => c.id === chatId) || null;
+  // The chat on screen goes into the address (SpringHost); Back / Forward to another chat (`want`) opens it.
+  React.useEffect(() => { if(onChat) onChat(chat ? chat.id : null); }, [chat && chat.id]);
+  React.useEffect(() => { if(want) setChatId(want.id === 'new' ? null : want.id); }, [want && want.nonce]);
   const saveChat = (id, fn) => hub.setData(d => { const list = d.springChats || [];
     return {...d, springChats: list.some(c => c.id === id) ? list.map(c => c.id === id ? fn(c) : c) : [fn(null), ...list]}; });
   // The chat menu's actions.
@@ -368,14 +451,29 @@ function SpringScreen({start, onExit}){
 
 /* Mounted once in the CRM's content area (app.jsx): opens Spring when a Spring box sends, closes it
    on Exit Spring or when another page is picked (`page` changes). */
+/* In the address (router.jsx, 2026-11-30): ?spring=<chat id> — or "new" — over the page, so a
+   reload or Back / Forward opens it again on that chat. */
+const springRouteOf = (page) => { const r = routeNow(); return r && r.area === 'crm' && r.page === page && r.spring ? r.spring : null; };
 function SpringHost({page}){
-  const [open, setOpen] = React.useState(null);   // {key, start}
+  const [open, setOpen] = React.useState(() => { const c = springRouteOf(page); return c ? {key:Date.now(), start:null, chat:c} : null; });   // {key, start, chat?, want?}
+  const [chat, setChat] = React.useState(null);   // the chat on screen (SpringScreen)
   React.useEffect(() => { SPRING_HOST = (start) => setOpen({key:Date.now(), start}); return () => { SPRING_HOST = null; }; }, []);
   const first = React.useRef(true);
-  React.useEffect(() => { if(first.current){ first.current = false; return; } setOpen(null); }, [page]);
+  // Another page closes it — unless the address opened that page with Spring on it (Back / Forward).
+  React.useEffect(() => { if(first.current){ first.current = false; return; } const c = springRouteOf(page); setOpen(c ? {key:Date.now(), start:null, chat:c} : null); }, [page]);
   // The CRM navigation folds while Spring is open (nav.jsx CrmSidebar listens).
   React.useEffect(() => { window.dispatchEvent(new CustomEvent('hof-spring', {detail:{open:!!open}})); }, [!!open]);
-  return open ? <SpringScreen key={open.key} start={open.start} onExit={()=>setOpen(null)}/> : null;
+  const value = open ? chat || 'new' : null, prev = React.useRef(undefined);
+  React.useEffect(() => {
+    // Opening, leaving and picking a chat are places; a new chat's first message isn't one.
+    const push = prev.current !== undefined && prev.current !== value && !(prev.current === 'new' && value);
+    prev.current = value;
+    routePart('spring', value ? {page, value} : null, {push});
+  }, [value, page]);
+  useRouteApply((r) => { if(r.area !== 'crm' || r.page !== page) return;
+    setOpen(o => !r.spring ? null : o ? {...o, want:{id:r.spring, nonce:Date.now()}} : {key:Date.now(), start:null, chat:r.spring}); });
+  // Spring full screen is Spring → Dashboard's (its box opens it): not from an address or a saved chat without it (2026-12-01, the audit).
+  return open && springCan('dashboard') ? <SpringScreen key={open.key} start={open.start} chatAt={open.chat} want={open.want} onChat={setChat} onExit={()=>setOpen(null)}/> : null;
 }
 
 Object.assign(window, {openSpring, SpringHost, SpringScreen, SpringControls, SpringBlock, useSpringVoice, springAppend, springReply, springChatsOf});

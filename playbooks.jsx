@@ -59,10 +59,10 @@ function PlaybookEditorPanel({playbook, onCancel, onSave}){
   const label = {fontSize:12.5, color:T.attioMuted};
   const sectionLabel = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
   return (
-    <CreatePanelFrame title={playbook ? 'Edit Playbook' : 'Add Playbook'} onClose={onCancel} placement="fixed" width="min(1120px, calc(100vw - 72px))" flush
+    <CreatePanelFrame title={playbook ? 'Edit Playbook' : 'Add Playbook'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
       actions={<>
         <StSecondary label="Cancel" onClick={onCancel}/>
-        <StCta label={playbook ? 'Save Changes' : 'Add Playbook'} disabled={!ok} onClick={save}/>
+        <StCta label="Publish Playbook" disabled={!ok} onClick={save}/>
       </>}>
       {/* Left — the playbook's name, then its sections. */}
       <div style={{flex:1, minWidth:0, overflowY:'auto', padding:20, display:'flex', flexDirection:'column', gap:16}}>
@@ -109,7 +109,8 @@ function PlaybookEditorPanel({playbook, onCancel, onSave}){
 }
 
 /* Settings → Templates → Playbooks: the list (as Quote Templates), View (DetailPanel) / Edit / Delete, New playbook (icon-only Add). */
-function PlaybooksTab({data, setData, say}){
+// `flushTop`: first on its page (no tabs row above) — the view row starts where every Settings page does.
+function PlaybooksTab({data, setData, say, flushTop}){
   const list = playbooksOf(data);
   const setList = (fn) => setData(d => ({...d, playbooks:fn(playbooksOf(d))}));
   const [openId, setOpenId] = React.useState(null);
@@ -118,8 +119,12 @@ function PlaybooksTab({data, setData, say}){
   const can = (action, p) => templateCan('playbooks', action, p);
   const shown = list.filter(p => can('view', p));
   const open = shown.find(p => p.id === openId) || null;
-  const cols = [{key:'name', label:'Playbook Name', width:260}, {key:'sections', label:'Sections', width:420}, {key:'created', label:'Created', width:150}, {key:'createdBy', label:'Created By', width:170}];
-  const rows = shown.map(p => ({id:p.id, createdBy:creatorOf(p), name:p.name, sections:p.sections.map(s => s.header).join(' · '), created:p.createdAt ? fmtQuoteDate(p.createdAt) : ''}));
+  // Publish (Publish For) and Can Use (2026-11-26 — templates.jsx).
+  const [publish, publishModal] = usePublishTemplate('playbooks', 'Playbook');
+  const [canUseCell, canUseModal] = useCanUse('playbooks');
+  const cols = [{key:'name', label:'Playbook Name', width:260}, {key:'sections', label:'Sections', width:380}, ...TEMPLATE_ACCESS_COLS, {key:'created', label:'Created', width:150}];
+  const [scope, setScope] = React.useState('all');   // All / My / Team / Company-wide (2026-11-27)
+  const rows = shown.filter(p => inTemplateScope(scope, p)).map(p => ({id:p.id, name:p.name, sections:p.sections.map(s => s.header).join(' · '), ...templateAccessRow('playbooks', p, data), created:p.createdAt ? fmtQuoteDate(p.createdAt) : ''}));
   const actions = (p) => [{label:'View Playbook', onClick:()=>setOpenId(p.id)}, ...(can('edit', p) ? [{label:'Edit Playbook', onClick:()=>setEditing({playbook:p})}] : []),
     ...(can('delete', p) ? [{label:'Delete Playbook', danger:true, onClick:()=>setDeleting(p)}] : [])];
   // Bulk Actions → Delete, as the row's (the ones the person may delete).
@@ -127,30 +132,33 @@ function PlaybooksTab({data, setData, say}){
     remove:(ids) => { setList(ps => ps.filter(p => !ids.includes(p.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, 'playbook')} deleted`)});
   const schema = {
     properties:cols, noun:'playbook', searchKeys:['name', 'sections'], canCreateProperty:false, boards:false, bulkActions:pbBulk.bulkActions,
-    filterProps:[{key:'name', label:'Name', type:'text'}], selectValues:{},
+    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
+    selectValues:{createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))], owner:[...new Set(rows.map(r => r.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(r => r.publishedFor))]},
     // Its name opens the editor straight away — the sections, and the playbook as it reads (a person who can't edit it sees its details).
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} style={{fontSize:'inherit', fontWeight:500}}
-      onOpen={()=>{ const p = list.find(x => x.id === r.id); if(can('edit', p)){ setOpenId(null); setEditing({playbook:p}); } else setOpenId(r.id); }}/> : undefined,
+      onOpen={()=>{ const p = list.find(x => x.id === r.id); if(can('edit', p)){ setOpenId(null); setEditing({playbook:p}); } else setOpenId(r.id); }}/>
+      : key === 'canUse' ? canUseCell(list.find(p => p.id === r.id), r.canUse) : undefined,
     renderActions:(r) => <RowActionsMenu title="Playbook Actions" width={MENU_W} items={actions(list.find(p => p.id === r.id))}/>,
   };
-  const save = (vals) => {
-    const p = editing.playbook;
-    if(p) setList(ps => ps.map(x => x.id === p.id ? {...x, ...vals} : x));
-    else setList(ps => [...ps, {id:playbookId('pb'), createdAt:new Date(), createdBy:CURRENT_USER.name, ...vals}]);
-    say(p ? 'Saved' : 'Playbook created');
-    setEditing(null);
-  };
+  const save = (vals) => { const p = editing.playbook;
+    publish(p, (where) => {
+      if(p) setList(ps => ps.map(x => x.id === p.id ? {...x, ...vals, ...where} : x));
+      else setList(ps => [...ps, {id:playbookId('pb'), createdAt:new Date(), createdBy:CURRENT_USER.name, ...vals, ...where}]);
+      say('Playbook published');
+      setEditing(null);
+    }); };
   return (
     <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-      <RecordViewsModule schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:templates-playbooks"
+      <RecordViewsModule flushTop={flushTop} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:templates-playbooks"
         defaultViews={[{id:'tv-playbooks', name:'All Playbooks', sort:{key:'name', dir:'asc'}}]}
+        scopeTabs={{items:templateScopeTabs('playbooks', 'Playbooks'), active:scope, onSelect:setScope}}
         actions={() => can('create') && <NewButton label="New Playbook" onClick={()=>{ setOpenId(null); setEditing({}); }}/>}
         overlay={open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
-          fields={[['Sections', String(open.sections.length)], ['Created', open.createdAt ? fmtQuoteDate(open.createdAt) : ''], ['Created by', creatorOf(open)]]}>
+          fields={[['Sections', String(open.sections.length)], ['Published For', publishedForLabel(open, data)], ['Created', open.createdAt ? fmtQuoteDate(open.createdAt) : ''], ['Created by', creatorOf(open)]]}>
           <PlaybookSections playbook={open}/>
         </DetailPanel>}/>
       {editing && <PlaybookEditorPanel playbook={editing.playbook} onCancel={()=>setEditing(null)} onSave={save}/>}
-      {pbBulk.bulkModal}
+      {pbBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Playbook" primary="Delete Playbook" danger onCancel={()=>setDeleting(null)}
         onSubmit={()=>{ setList(ps => ps.filter(p => p.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Playbook deleted'); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.name} will be deleted. It won't be offered on calls any more. This can't be undone.</div>

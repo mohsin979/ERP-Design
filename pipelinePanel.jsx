@@ -10,9 +10,11 @@
    stage deletes its workflows. Stage order, new stages and deletions are the pipeline's own
    (settingsData.pipelines), so the Deals board follows them.
 
-   Only a pipeline whose stages belong to it (source:'record' — Deals) can have its stages
+   Only a pipeline whose stages belong to it (source:'record' — a manual pipeline of Leads, Deals or
+   Customers) can have its stages
    edited; a property-driven pipeline's stages are its property's values (Types of Contact), so
-   they're shown, with workflows, but not reordered, added or deleted here. Every pipeline's
+   they're shown, with workflows, and reordered by drag (the property's options take the same order,
+   2026-11-30), but not added or deleted here — that's the property's options (Settings → Properties). Every pipeline's
    stages show their Stage Type; Edit (⋯) changes it, on property-driven pipelines too.
 
    Workflows open in this same panel through the generic WorkflowEditor (workflows.jsx). Opened
@@ -32,7 +34,7 @@ const stageWorkflowBtn = {width:28, height:28, borderRadius:8, border:'none', ba
    Workflow action); closing it closes the panel. A workflow opens the panel wider, so the canvas
    and its configuration area have room. */
 /* `onWorkflowOpen(open)`: told when a workflow opens and closes (the Settings menu collapses meanwhile). */
-function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, startWorkflow, onWorkflowOpen}){
+function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, startWorkflow, onWorkflowOpen, updateRecords}){
   const pipeline = (data.pipelines || []).find(p => p.id === pipelineId);
   const [entered, setEntered] = React.useState(false);
   // Slide in once the off-screen start has painted; the timer covers a frame that never comes (a throttled tab).
@@ -64,17 +66,20 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
   const objName = objectName(data, pipeline.objectId);
   // Stages are added, reordered and deleted with Pipelines → Edit for the pipeline's record type.
   const editable = pipeline.source === 'record' && pipelineAdminCan(pipeline.objectId, 'edit', pipeline);
-  // Stages count the records in them (a deal's, a customer's pipeline).
-  const countsDeals = ['deals', 'customers'].includes(pipeline.objectId);
+  /* Reordered by drag: a manual pipeline's stages, and (2026-11-30, Mohsin) a property-based one's —
+     whose order is its property's options' order, so the options move with them (dataModel.jsx withPropertyStages). */
+  const reorderable = editable || (pipeline.source === 'property' && pipelineAdminCan(pipeline.objectId, 'edit', pipeline));
+  // Stages count the records in them — every record type's, every kind of pipeline (stageIdOf).
+  const countsDeals = true;
   const recNoun = objName.replace(/s$/, '').toLowerCase();
   // Workflows here: where the Object supports them; adding one needs Workflows → Create, seeing one → View.
   const canWorkflow = workflowsAvailableFor(pipeline.objectId) && workflowCan('create');
   const showsWorkflows = workflowsAvailableFor(pipeline.objectId) && workflowCan('view');
-  const dealsIn = (stageId) => deals.filter(d => d.pipeline === pipeline.id && d.stage === stageId).length;
+  const dealsIn = (stageId) => deals.filter(d => stageIdOf(pipeline, d) === stageId).length;
   /* The stage a workflow belongs to here — only while its context is this pipeline: its context
      stage, else its first stage trigger's stage, else (a pipeline-level workflow whose triggers need
      no stage) the stage it was opened from. One moved to another pipeline or Record isn't here. */
-  const triggerStage = (w) => (workflowTriggerViews(w).find(v => v.triggerConfig.stage) || {triggerConfig:{}}).triggerConfig.stage;
+  const triggerStage = (w) => (workflowAllTriggerViews(w).find(v => v.triggerConfig.stage) || {triggerConfig:{}}).triggerConfig.stage;   // any branch's (IF / ELSE IF)
   const stageOfWorkflow = (w) => !w.context || w.context.pipeline !== pipeline.id ? null
     : w.context.stage ? w.context.stage : triggerStage(w) ? triggerStage(w)
     : w.origin && w.origin.type === 'pipelineStage' && w.origin.pipelineId === pipeline.id ? w.origin.stageId : null;
@@ -102,7 +107,14 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
     // Stage order IS the pipeline's progression: no sorting or column reordering, only row drag.
     ordered:true,
     // Stages reorder by drag, on pipelines that own their stages.
-    onRowReorder: editable ? (fromId, toId) => setStages(list => moveItem(list, list.findIndex(s => s.id === fromId), list.findIndex(s => s.id === toId))) : undefined,
+    onRowReorder: reorderable ? (fromId, toId) => setData(d => {
+      const pl = d.pipelines.find(p => p.id === pipeline.id); if(!pl) return d;
+      const stages = moveItem(pl.stages, pl.stages.findIndex(s => s.id === fromId), pl.stages.findIndex(s => s.id === toId));
+      const order = stages.map(st => String(st.value != null ? st.value : st.label || '').trim());
+      const properties = pl.source !== 'property' ? d.properties : (d.properties || []).map(p => p.objectId !== pl.objectId || p.key !== pl.propertyKey ? p
+        : {...p, options:[...order.filter(v => (p.options || []).some(o => String(o).trim() === v)), ...(p.options || []).filter(o => !order.includes(String(o).trim()))]});
+      return {...d, properties, pipelines:d.pipelines.map(p => p.id === pipeline.id ? {...p, stages} : p)};
+    }) : undefined,
     renderCell: (key, r) => key === 'name' ? <span style={{fontWeight:500, color:T.attioText}}>{r.name}</span>
       /* The associated-records dropdown (a deal's customers): one workflow shows its name; several,
          "N workflows ▾" listing them. Choosing one opens its configuration. */
@@ -188,7 +200,7 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
     </div>
     {editingPipeline && <EditPipelineModal pipeline={pipeline} setData={setData} onClose={()=>setEditingPipeline(false)}
       taken={(data.pipelines || []).filter(p => p.objectId === pipeline.objectId && p.id !== pipeline.id).map(p => p.label.toLowerCase())}/>}
-    {deletingPipeline && <DeletePipelineModal pipeline={pipeline} setData={setData} onCancel={()=>setDeletingPipeline(false)} onDeleted={onClose}/>}
+    {deletingPipeline && <DeletePipelineModal pipeline={pipeline} setData={setData} data={data} records={deals} updateRecords={updateRecords} onCancel={()=>setDeletingPipeline(false)} onDeleted={onClose}/>}
     {adding && <AddStageModal stages={pipeline.stages} onCancel={()=>setAdding(false)}
       onAdd={(label, type) => { setStages(list => [...list, {id:`${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`, label, type}]); setAdding(false); }}/>}
     {deleting && (() => {
@@ -212,7 +224,8 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
    stages (not a property's values) with no records in it, no workflow in its context, and another
    pipeline for its Record to keep; asked first (DeletePipelineModal). */
 const pipelineDealCount = (pipeline, deals) => (deals || []).filter(d => d.pipeline === pipeline.id).length;
-const pipelineDeletable = (pipeline, deals, data) => pipeline.source === 'record' && !pipelineDealCount(pipeline, deals)
+// Records in it don't stop it (2026-11-26): Delete asks where they move first (DeletePipelineModal).
+const pipelineDeletable = (pipeline, deals, data) => pipeline.source === 'record'
   && !!data && !(data.workflows || []).some(w => w.context && w.context.pipeline === pipeline.id)
   && (data.pipelines || []).some(p => p.objectId === pipeline.objectId && p.id !== pipeline.id);
 const pipelineMenuItems = (pipeline, deals, onEdit, noun = typeNoun('deals', 'deal'), data, onDelete) => {
@@ -228,20 +241,33 @@ const pipelineMenuItems = (pipeline, deals, onEdit, noun = typeNoun('deals', 'de
    Undecided — board.jsx). A renamed stage is the same stage (same id), so every record in it shows
    the new name; nothing moves. Closed stages (Won, Lost, Undecided) sit outside the ordered stages
    that Stage Movement Forward / Backward and Move Stage Forward / Backward follow. A
-   property-driven pipeline's stage names are its property's values: only their types change here. */
+   property-driven pipeline's stage names are its property's values: only their types change here.
+   Every pipeline's stages move up and down here (2026-11-30); a property-driven one's property
+   options take the same order. */
 // `taken`: the other pipelines' names for the same Record (lower case) — a name is used once, as New Pipeline requires.
 function EditPipelineModal({pipeline, setData, onClose, taken = []}){
   const [label, setLabel] = React.useState(pipeline.label);
   const [names, setNames] = React.useState(() => Object.fromEntries(pipeline.stages.map(s => [s.id, s.label])));
   const [types, setTypes] = React.useState(() => Object.fromEntries(pipeline.stages.map(s => [s.id, stageTypeOf(s)])));
   const ownNames = pipeline.source === 'record';
+  // The stages' order, moved with the arrows (2026-11-30: every pipeline; a property-based one's options take it too).
+  const [order, setOrder] = React.useState(() => pipeline.stages.map(s => s.id));
+  const ordered = order.map(id => pipeline.stages.find(s => s.id === id)).filter(Boolean);
+  const move = (i, dir) => setOrder(list => { const n = list.slice(); const [x] = n.splice(i, 1); n.splice(i + dir, 0, x); return n; });
   const trimmed = pipeline.stages.map(s => (names[s.id] || '').trim());
   const dupes = trimmed.some((n, i) => n && trimmed.findIndex(x => x.toLowerCase() === n.toLowerCase()) !== i);
   const nameTaken = taken.includes(label.trim().toLowerCase());
   const ok = !!label.trim() && !nameTaken && trimmed.every(Boolean) && !dupes;
   const save = () => {
-    setData(d => ({...d, pipelines:d.pipelines.map(p => p.id !== pipeline.id ? p
-      : {...p, label:label.trim(), stages:p.stages.map(s => ({...withStageType(s), ...(ownNames ? {label:(names[s.id] || s.label).trim()} : {}), type:types[s.id] || 'open'}))})}));
+    setData(d => {
+      const pl = d.pipelines.find(p => p.id === pipeline.id); if(!pl) return d;
+      const stages = [...order.map(id => pl.stages.find(s => s.id === id)).filter(Boolean), ...pl.stages.filter(s => !order.includes(s.id))]
+        .map(s => ({...withStageType(s), ...(ownNames ? {label:(names[s.id] || s.label).trim()} : {}), type:types[s.id] || 'open'}));
+      const values = stages.map(st => String(st.value != null ? st.value : st.label || '').trim());
+      const properties = pl.source !== 'property' ? d.properties : (d.properties || []).map(p => p.objectId !== pl.objectId || p.key !== pl.propertyKey ? p
+        : {...p, options:[...values.filter(v => (p.options || []).some(o => String(o).trim() === v)), ...(p.options || []).filter(o => !values.includes(String(o).trim()))]});
+      return {...d, properties, pipelines:d.pipelines.map(p => p.id !== pipeline.id ? p : {...p, label:label.trim(), stages})};
+    });
     onClose();
   };
   // A side panel, as Add Pipeline (labels beside the fields).
@@ -263,12 +289,16 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
         </div>
         {/* Plain rows, in pipeline order. */}
         <div style={{display:'flex', flexDirection:'column', gap:8}}>
-          {pipeline.stages.map((s, i) => (
+          {ordered.map((s, i) => (
             <div key={s.id} style={{display:'flex', alignItems:'center', gap:10}}>
               <span style={{width:18, fontSize:12.5, color:T.gray400, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{i + 1}</span>
               <input value={names[s.id]} disabled={!ownNames} onChange={e=>setNames(m => ({...m, [s.id]:e.target.value}))}
                 style={{...fieldInput, ...(ownNames ? {} : {background:T.headerBg, color:T.attioMuted})}}/>
               <div style={{width:130, flexShrink:0}}><StageTypeSelect value={types[s.id]} onChange={v=>setTypes(m => ({...m, [s.id]:v}))}/></div>
+              {[['arrowUp', 'Move up', -1, i === 0], ['arrowDown', 'Move down', 1, i === ordered.length - 1]].map(([icon, title, dir, off]) => (
+                <button key={icon} type="button" title={title} aria-label={`${title}: ${s.label}`} disabled={off} onClick={()=>move(i, dir)}
+                  style={{border:'none', background:'transparent', cursor: off ? 'default' : 'pointer', display:'flex', padding:4, opacity: off ? .35 : 1, flexShrink:0}}>
+                  <Icon name={icon} size={13} color={T.gray600}/></button>))}
             </div>
           ))}
         </div>
@@ -280,11 +310,26 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
   );
 }
 
-function DeletePipelineModal({pipeline, setData, onCancel, onDeleted}){
+/* Delete Pipeline: a pipeline with records asks where they go — another pipeline of the record type
+   and its stage — moves them, then deletes it (2026-11-26). */
+/* The record type's last manual pipeline (Leads keep Type of Lead beside it): its records leave it,
+   with no manual pipeline, as before there was one. */
+function DeletePipelineModal({pipeline, setData, onCancel, onDeleted, data, records, updateRecords}){
+  const inIt = (records || []).filter(r => r.pipeline === pipeline.id), others = ((data && data.pipelines) || []).filter(p => p.objectId === pipeline.objectId && p.id !== pipeline.id && p.source === 'record');
+  const [to, setTo] = React.useState((others[0] || {}).id || ''), target = others.find(p => p.id === to);
+  const [stage, setStage] = React.useState(''), stageId = target && (target.stages.some(s => s.id === stage) ? stage : (target.stages[0] || {}).id);
+  const ok = !inIt.length || (!!updateRecords && (!others.length || (!!target && !!stageId)));
   return (
-    <StModal title="Delete Pipeline" primary="Delete Pipeline" danger onCancel={onCancel}
-      onSubmit={()=>{ setData(d => ({...d, pipelines:(d.pipelines || []).filter(p => p.id !== pipeline.id)})); onDeleted && onDeleted(); }}>
+    <StModal title="Delete Pipeline" primary="Delete Pipeline" danger canSubmit={ok} onCancel={onCancel}
+      onSubmit={()=>{ if(inIt.length) updateRecords(pipeline.objectId, rs => rs.map(r => r.pipeline !== pipeline.id ? r : others.length ? {...r, pipeline:to, stage:stageId} : {...r, pipeline:'', stage:''}));
+        setData(d => ({...d, pipelines:(d.pipelines || []).filter(p => p.id !== pipeline.id)})); onDeleted && onDeleted(); }}>
       <div style={stTextB}>"{pipeline.label}" will be deleted. This can't be undone.</div>
+      {inIt.length > 0 && others.length > 0 && <>
+        <div><label style={fieldLabel}>Move {inIt.length.toLocaleString('en-US')} {inIt.length === 1 ? 'Record' : 'Records'} To<Req/></label>
+          <PersonSelect value={to} people={others} labelOf={p => p.label} onChange={(v)=>{ setTo(v); setStage(''); }} placeholder="Select pipeline"/></div>
+        {target && <div><label style={fieldLabel}>Stage<Req/></label>
+          <PersonSelect value={stageId} people={target.stages} labelOf={s => s.label} onChange={setStage} placeholder="Select stage"/></div>}
+      </>}
     </StModal>
   );
 }

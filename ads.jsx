@@ -103,13 +103,14 @@ function MetaMatchPanel({form, data, onClose, onSave}){
   const ready = Object.values(mapping).includes('name');
   const dirty = object !== (form.object || 'contacts') || JSON.stringify(mapping) !== JSON.stringify(form.mapping || {});
   return (
-    <PageSidePanel width={640} title={form.name} onClose={onClose}>
+    <PageSidePanel title={form.name} onClose={onClose}>
       <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'8px 20px 20px'}}>
         {/* Creates: the record type, as a Marketing form's (forms.jsx). */}
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'6px 0 14px'}}>
           <span style={{fontSize:12.5, color:T.gray600}}>Creates<Req/></span>
           <div role="radiogroup" aria-label="Record type" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden'}}>
-            {hubObjects().map(o => <button key={o} type="button" role="radio" aria-checked={object === o} onClick={()=>pickObject(o)}
+            {/* Only the record types the person may create (2026-11-26). */}
+            {hubObjects().filter(o => o === object || recordCreateCan(o)).map(o => <button key={o} type="button" role="radio" aria-checked={object === o} onClick={()=>(o === object || recordCreateCan(o)) && pickObject(o)}
               style={{border:'none', cursor:'pointer', padding:'5px 12px', fontSize:12.5, fontWeight:500, fontFamily:'inherit', background: object === o ? T.black : 'transparent', color: object === o ? '#fff' : T.gray600}}>{HUB_NOUN[o]}</button>)}
           </div>
         </div>
@@ -140,7 +141,8 @@ function AdsSettings({data, setData}){
   const hub = useRecordHub();
   React.useEffect(() => { if(ACTIVE_CRM.sample && !data.metaAds) setData(withSampleMetaAds); }, []);
   const ads = metaAdsOf(data);
-  const [tab, setTab] = React.useState('accounts');
+  // Pages and Forms need Edit, from the address too (2026-12-01, the audit).
+  const [tab, setTab] = useRoutedState('tab', 'accounts', (id) => id === 'accounts' || (['pages', 'forms'].includes(id) && adsCan('edit')));   // in the address (router.jsx)
   const [scope, setScope] = React.useState(null);   // {accountId} on Pages, {pageId} on Forms
   const [connecting, setConnecting] = React.useState(false), [disconnecting, setDisconnecting] = React.useState(null), [matching, setMatching] = React.useState(null);
   const setAds = (fn) => setData(d => ({...d, metaAds:fn(metaAdsOf(d))}));
@@ -156,8 +158,9 @@ function AdsSettings({data, setData}){
       {key:'connectedBy', label:'Connected By', width:180}, {key:'connectedOn', label:'Connected On', width:150}];
     rows = ads.accounts.map(a => ({id:a.id, name:a.name, platform:'Meta', adAccountId:a.adAccountId, pages:pagesOf(a.id).length, forms:formsOfAccount(a.id).length, connectedBy:a.connectedBy, connectedOn:fmtActDate(new Date(a.connectedAt))}));
     schema = {properties:columns, noun:'account', searchKeys:['name', 'adAccountId'], selectable:false, boards:false, canCreateProperty:false,
-      renderCell:(key, r) => key === 'name' ? link(r.name, ()=>go('pages', {accountId:r.id})) : key === 'platform' ? <span style={{display:'inline-flex', alignItems:'center', gap:8}}><MetaLogo size={15}/>Meta</span> : undefined,
-      renderActions:(r) => <RowActionsMenu title="Account Actions" width={MENU_W} items={[{label:'View Pages', onClick:()=>go('pages', {accountId:r.id})}, {label:'Disconnect Account', danger:true, onClick:()=>setDisconnecting(accountOf(r.id))}]}/>};
+      renderCell:(key, r) => key === 'name' ? (adsCan('edit') ? link(r.name, ()=>go('pages', {accountId:r.id})) : <span style={{fontWeight:500}}>{r.name}</span>) : key === 'platform' ? <span style={{display:'inline-flex', alignItems:'center', gap:8}}><MetaLogo size={15}/>Meta</span> : undefined,
+      // Edit Accounts: its pages and forms; Delete / Disconnect Accounts (2026-11-26).
+      renderActions:(r) => <RowActionsMenu title="Account Actions" width={MENU_W} items={[...(adsCan('edit') ? [{label:'View Pages', onClick:()=>go('pages', {accountId:r.id})}] : []), ...(!adsCan('delete') ? [] : [{label:'Disconnect Account', danger:true, onClick:()=>setDisconnecting(accountOf(r.id))}])]}/>};
     storeKey = 'views:ads-accounts-v2';   // v2: with the Platform column
   } else if(tab === 'pages'){
     columns = [{key:'name', label:'Page Name', width:260}, {key:'account', label:'Account', width:220}, {key:'forms', label:'Forms', width:100}];
@@ -183,11 +186,10 @@ function AdsSettings({data, setData}){
   return (
     <SettingsPage fill>
       {/* One row: the tabs, and Connect Account at its right. */}
-      <div style={{display:'flex', alignItems:'flex-end', gap:8, borderBottom:`1px solid ${T.borderStrong}`, flexShrink:0, marginBottom: scopeLabel ? 12 : 4}}>
-        {ADS_TABS.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>go(t.id)}/>)}
-        <div style={{flex:1}}/>
-        <div style={{paddingBottom:8}}><ConnectAccountButton onPick={()=>setConnecting(true)}/></div>
-      </div>
+      <SettingsTabsRow style={{marginBottom: scopeLabel ? 12 : 4}} right={adsCan('add') && <ConnectAccountButton onPick={()=>setConnecting(true)}/>}>
+        {/* Pages and Forms (and Match Properties) come with Edit Accounts; Connect Account with Add Account (2026-11-26). */}
+        {ADS_TABS.filter(t => t.id === 'accounts' || adsCan('edit')).map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>go(t.id)}/>)}
+      </SettingsTabsRow>
       {scopeLabel && <div style={{display:'flex', marginBottom:4}}>
         <span style={{display:'inline-flex', alignItems:'center', gap:6, height:28, padding:'0 6px 0 10px', borderRadius:8, background:T.headerBg, border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioText}}>
           {scopeLabel}<button type="button" title="Clear" aria-label="Clear" onClick={()=>setScope(null)} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:2}}><Icon name="close" size={10} color={T.gray600}/></button>

@@ -75,7 +75,8 @@ const fmtClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return 
 function CallPanel({contact, onEnded, onClose, onRunProfile}){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const hub = useRecordHub();
-  const playbooks = playbooksOf(hub && hub.data);
+  // Only the playbooks the person may use (Templates → Playbooks → Use, 2026-11-26).
+  const playbooks = playbooksOf(hub && hub.data).filter(p => templateCan('playbooks', 'use', p));
   const [phase, setPhase] = React.useState(playbooks.length ? 'choose' : 'ringing');   // choose → ringing → live → ended
   const [playbookPick, setPlaybookPick] = React.useState(playbooks.length ? playbooks[0].id : '');   // '' = no playbook
   const [playbookOpen, setPlaybookOpen] = React.useState(true);
@@ -379,7 +380,7 @@ function CallPanel({contact, onEnded, onClose, onRunProfile}){
         </div>
 
         {/* Spring Copilot: one tip at a time while the call is live. */}
-        {phase === 'live' && <SpringCallCopilot segments={interim ? [...segments, {text:interim}] : segments} contact={contact}/>}
+        {phase === 'live' && springCan('callCopilot') && <SpringCallCopilot segments={interim ? [...segments, {text:interim}] : segments} contact={contact}/>}
 
         {/* Controls */}
         <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 20px', borderTop:`1px solid ${T.border}`}}>

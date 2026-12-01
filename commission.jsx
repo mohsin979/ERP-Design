@@ -22,8 +22,9 @@
    their own above 0 and a Rate from 0 to 100, else Save is disabled (a wrong figure is outlined
    in red). Rows keep their place while they're typed in and are sorted by From as they're saved.
    Cancel / Save as every settings form (useSettingsForm).
-   Access: the Goals permission (Settings & Administration → Goals, usersTeams.jsx goalsCan) —
-   View shows the page, Edit lets the slabs be changed; no permission of its own.
+   Access (2026-11-26): its own — View Commission shows the page, Edit Commission Slabs lets the
+   slabs be changed (usersTeams.jsx commissionCan). Commission History: every change of the slabs —
+   when, by whom, before → after — read from Settings History (settingsHistory.jsx).
    Sample plan for the sample CRM: withSampleCommission(data) (pure; the caller keeps the
    once-only flag). */
 
@@ -78,7 +79,9 @@ function CommissionRateInput({value, ariaLabel, onChange, invalid}){
   );
 }
 function CommissionSettings({data, setData}){
-  const can = goalsCan('edit');
+  const can = commissionCan('edit');
+  // Two tabs (Mohsin 2026-11-30): Current Commission — the slabs, with Save — and Commission History.
+  const [tab, setTab] = useRoutedState('tab', 'current', (id) => ['current', 'history'].includes(id));   // in the address (router.jsx)
   const sorted = (slabs) => slabs.map(s => ({from:Number(s.from), rate:Number(s.rate)})).sort((a, b) => a.from - b.from);
   const valid = (d) => d.slabs.every((s, i) => commissionFromOk(d.slabs, i) && commissionRateOk(s));
   // Saved sorted by From; the rows on the page take that order too.
@@ -91,7 +94,9 @@ function CommissionSettings({data, setData}){
   const cell = {padding:'8px 12px', minWidth:0, display:'flex', alignItems:'center', fontSize:13, color:T.attioText, minHeight:46};
   const header = {...cell, fontSize:12.5, fontWeight:500, color:T.gray600, minHeight:0};
   return (
-    <SettingsPage actions={can && actions}>
+    <SettingsPage actions={tab === 'current' && can && actions}
+      tabs={[['current', 'Current Commission'], ['history', 'Commission History']].map(([id, label]) => <UtTab key={id} label={label} active={tab === id} onClick={()=>setTab(id)}/>)}>
+      {tab === 'history' ? <SettingsHistoryTable area="Commission" emptyTitle="No commission changes yet"/> :
       <ReadOnlySettings on={can}>
       {!slabs.length ? <EmptyState title="No commission plan" action={can && <StCta icon="plus" label="Add Slab" onClick={add}/>}/> : (
         <div style={{display:'flex', flexDirection:'column', alignItems:'flex-start', gap:12}}>
@@ -118,7 +123,7 @@ function CommissionSettings({data, setData}){
           {can && <button type="button" onClick={add} className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:500, color:T.attioText}}>Add Slab</button>}
         </div>
       )}
-      </ReadOnlySettings>
+      </ReadOnlySettings>}
     </SettingsPage>
   );
 }

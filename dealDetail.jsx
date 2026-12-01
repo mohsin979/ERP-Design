@@ -109,15 +109,13 @@ const dealPanelKind = (props, renderPreview) => ({
 
 /* ── Name row and body ─────────────────────────────────────────────────────────────────── */
 
-/* The Contact name row on a deal: a round avatar with the Deals icon in place of initials, the
-   Avatar subtitle under the name. */
+/* The name row on a deal: the record's avatar — its photo, else its first letter (the Avatar
+   property; shared.jsx RecordAvatar), as on a lead (2026-11-27) — the Avatar subtitle under the name. */
 function DealNameRow({deal, subtitle, headerActions}){
   const c = heroName(React.useContext(PanelHeroCtx));
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, minWidth:0}}>
-      <span style={{width:36, height:36, borderRadius:9999, background:c.avatar, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center'}}>
-        <Icon name="deals" size={17} color={c.mark}/>
-      </span>
+      <RecordAvatar name={deal.name} photo={deal.photo} size={36}/>
       <div style={{minWidth:0, flex:1}}>
         <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{deal.name}</div>
         {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{subtitle}</div>}
@@ -146,7 +144,7 @@ function DealInfo({deal, view, acts, contacts = [], customers = [], keys, props,
   const owner = ownerDates({owner:view.owner, created:dateOnly(deal.created), ownerSetBy:deal.ownerSetBy}, acts);
   const hub = useRecordHub();
   // Referred By: the record this deal was created from (Create Referral Deal) — its name opens it.
-  const referrer = hub ? referrerOf(hub.records, deal) : null;
+  const referrer = hub ? referrerOf(hubSeen(hub), deal) : null;
   const rows = {
     owner:         {value:view.owner, owner:true},
     ownerAssigned: {value:owner.assigned},
@@ -178,12 +176,13 @@ function DealInfo({deal, view, acts, contacts = [], customers = [], keys, props,
           <div key={k} style={{display:'flex', alignItems:'baseline', gap:12, padding:'7px 0', borderBottom:`1px solid ${T.attioLine}`, minHeight:32}}>
             <PropertyRowLabel k={k} label={labels[k]}/>
             {k === 'profileType' ? <ProfileTypeValue contactId={profileHolderId('deals', deal)}/>
+              : k === 'mergeStatus' && r.value ? <span style={{fontSize:13, color:T.attioText, minWidth:0}}><MergeStatusValue object="deals" id={deal.id} value={r.value}/></span>
               : spec ? <PanelEditableValue spec={spec} display={rows[k] ? (r.value == null ? '' : String(r.value)) : undefined}/>
               : r.owner ? <OwnerValue object="deals" record={deal} name={r.value}/>
               : !r.value ? <span style={{fontSize:13, color:T.attioFaint}}>—</span>
               : r.list ? <AssociatedRecordsValue records={r.value} noun={r.noun} onOpen={r.open}/>
               : r.open ? <button onClick={r.open} className={LINK_CLASS} style={linkButton}>{r.value}</button>
-              : <span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{dateShown(r.value)}</span>}
+              : <PanelPlainValue object="deals" k={k} value={r.value}/>}
           </div>
         );
       })}
@@ -362,7 +361,7 @@ function ProfilePromptModal({contact, onCancel, onCreate}){
   return (
     <StModal title="Create Customer Profile" primary="Create Customer Profile" onSubmit={onCreate} onCancel={onCancel}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-        {contact.name} doesn't have a Customer Profile yet. It's shared by the lead and their deals, so the new deal will show it too.
+        {contact.name} doesn't have a Customer Profile yet. It's shared by the {typeNoun('contacts', 'lead')} and their {typePlural('deals', 'Deals').toLowerCase()}, so the new {typeNoun('deals', 'deal')} will show it too.
       </div>
     </StModal>
   );

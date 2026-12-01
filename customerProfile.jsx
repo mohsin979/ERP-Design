@@ -575,8 +575,9 @@ const pfSaveParts = (store, cid, parts, {values, meta}) => parts.forEach(p => {
 });
 function ProfileRunWizard({contact, form: startForm, call, onCancel, onSave}){
   const store = useProfileForms();
-  // The person's enabled templates (all of them while their Customer Profile is off: the one run is enabled).
-  const on = store.enabledOf(contact.id), profiles = on.length ? store.forms.filter(f => on.includes(f.id)) : store.forms;
+  // The person's enabled templates (all of them while their Customer Profile is off: the one run is enabled) —
+  // a template not yet on only when they may use it (Templates → Customer Profile → Use — 2026-12-01, the audit).
+  const on = store.enabledOf(contact.id), profiles = on.length ? store.forms.filter(f => on.includes(f.id)) : store.forms.filter(f => profileFormCan('use', f));
   const [profileId, setProfileId] = React.useState(startForm ? startForm.id : store.typeOf(contact.id));
   const profile = store.forms.find(f => f.id === profileId) || profiles[0];
   const {parts, form} = React.useMemo(() => pfWithAlways(store, profile), [profile && profile.id, store.forms]);
@@ -605,7 +606,9 @@ function ProfileRunWizard({contact, form: startForm, call, onCancel, onSave}){
           act:{type:'call', transcript:parseTranscriptText(choice.upload), notes:''}}] : []),
     ...(choice.emails ? emails : []), ...(choice.notes ? notes : []),
   ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
-  const analyze = () => { const list = chosen(); setReading(true); setTimeout(() => { setFound(pfExtract(form, list)); setReading(false); }, 1100); };
+  /* Reading the calls, emails and notes for answers is a Spring feature (2026-12-01, decision 16): with
+     Spring off for the person, nothing is found and they answer by hand. */
+  const analyze = () => { const list = chosen(); if(!springCan()){ setFound({}); return; } setReading(true); setTimeout(() => { setFound(pfExtract(form, list)); setReading(false); }, 1100); };
   const [answers, setAnswers] = React.useState({});   // fieldId → {value, meta}
   const [pos, setPos] = React.useState(0);
   const [draft, setDraft] = React.useState(undefined);
@@ -614,7 +617,10 @@ function ProfileRunWizard({contact, form: startForm, call, onCancel, onSave}){
   const initialOf = (f) => found && found[f.id] ? found[f.id].value : clbIds.has(f.id) ? undefined : prev[f.id];
   const startValues = Object.fromEntries(form.fields.map(f => [f.id, initialOf(f)]));
   const known = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, a.value]));
-  const steps = found ? pfVisibleFields(form, {...startValues, ...known}) : [];
+  /* Only the answers the person may view AND edit are asked (Customer Profile Properties — 2026-12-01,
+     the audit: the wizard showed and overwrote every answer); the others keep what they hold. */
+  const askable = (f) => profilePropViewCan(f.formId || (profile && profile.id), f.id) && profilePropCan(f.formId || (profile && profile.id), f.id);
+  const steps = found ? pfVisibleFields(form, {...startValues, ...known}).filter(askable) : [];
   const field = steps[pos];
   React.useEffect(() => { if(field) setDraft(answers[field.id] ? answers[field.id].value : initialOf(field)); }, [pos, found, field && field.id]);
   const hit = field && found && found[field.id];
@@ -632,7 +638,9 @@ function ProfileRunWizard({contact, form: startForm, call, onCancel, onSave}){
     if(pos + 1 >= steps.length) setSummary(true); else setPos(p => p + 1);
   };
   const save = () => {
+    // What wasn't asked (not theirs to view or edit) stays as it was.
     const values = {}, meta = {};
+    form.fields.filter(f => !askable(f) && !pfBlank(prev[f.id])).forEach(f => { values[f.id] = prev[f.id]; if(prevMeta[f.id]) meta[f.id] = prevMeta[f.id]; });
     steps.forEach(f => { const a = answers[f.id]; if(a && !pfBlank(a.value)){ values[f.id] = a.value; meta[f.id] = a.meta; } });
     pfSaveParts(store, contact.id, parts, {values, meta});
     store.setType(contact.id, profile.id);
@@ -699,7 +707,8 @@ function ProfileRunWizard({contact, form: startForm, call, onCancel, onSave}){
 function ProfileFormFill({contact, formId, call, onCancel, onSave}){
   const store = useProfileForms();
   if(!store) return null;
-  const profiles = store.forms;
+  // A template not on yet: only one they may use (Templates → Customer Profile → Use).
+  const profiles = store.forms.filter(f => f.id === store.typeOf(contact.id) || store.enabledOf(contact.id).includes(f.id) || profileFormCan('use', f));
   const form = profiles.find(f => f.id === formId) || profiles.find(f => f.id === store.typeOf(contact.id)) || profiles[0];
   if(!form) return null;
   return <ProfileRunWizard contact={contact} form={form} call={call} onCancel={onCancel} onSave={onSave}/>;
@@ -726,7 +735,8 @@ function ProfileByHand({contact, startForm, onCancel, onSave, editing}){
 function PfRows({contact, form, current}){
   const store = useProfileForms();
   const values = (current && current.values) || {};
-  const visible = pfVisibleFields(form, values);
+  // Only the properties the person may view (Customer Profile Properties → View; Edit implies it).
+  const visible = pfVisibleFields(form, values).filter(f => profilePropViewCan(form.id, f.id));
   return (
     <div>
       {visible.map(f => {
@@ -783,7 +793,8 @@ function CustomerProfileTab({contact}){
   const can = (action) => action === 'run' ? profilePropsAll() : profileEditAny();
   const panel = mode === 'run' ? <ProfileRunWizard contact={contact} form={form} onCancel={()=>setMode(null)} onSave={()=>setMode(null)}/>
     : mode === 'hand' || mode === 'edit' ? <ProfileByHand contact={contact} startForm={form} editing={mode === 'edit'} onCancel={()=>setMode(null)} onSave={()=>setMode(null)}/> : null;
-  const enableModal = enabling && <ProfileTemplatesModal forms={store.forms} enabled={enabled.map(f => f.id)} onCancel={()=>setEnabling(false)}
+  // Only the profiles the person may use (Templates → Customer Profile → Use, 2026-11-26) — and those already on.
+  const enableModal = enabling && <ProfileTemplatesModal forms={store.forms.filter(f => enabled.includes(f) || profileFormCan('use', f))} enabled={enabled.map(f => f.id)} onCancel={()=>setEnabling(false)}
     onSave={(ids)=>{ store.setEnabled(contact.id, ids); setEnabling(false); }}/>;
   if(!form) return (
     <div style={{padding:'20px 24px 32px'}}>
@@ -832,7 +843,8 @@ function ProfileTypeValue({contactId}){
   const store = useProfileForms();
   if(!store || contactId == null) return <span style={{fontSize:13, color:T.attioFaint}}>—</span>;
   // None while the person's Customer Profile is off; picking a template shows (and enables) it.
-  const list = store.forms, id = store.typeOf(contactId), cur = list.find(f => f.id === id);
+  // Only templates the person may use, and the one already set (2026-12-01, the audit).
+  const id = store.typeOf(contactId), list = store.forms.filter(f => f.id === id || profileFormCan('use', f)), cur = list.find(f => f.id === id);
   if(!profileEditAny()) return <span style={{fontSize:13, color: cur ? T.attioText : T.attioFaint}}>{cur ? cur.name : '—'}</span>;
   return <OwnerEditableValue prop={{key:'profileType', label:'Customer Profile Type', type:'Single Selection', options:list.map(f => f.id)}} value={id || ''}
     options={list.map(f => ({value:f.id, label:f.name}))} display={cur ? cur.name : ''} pencil="always" onSave={(v)=>v && store.setType(contactId, v)}/>;
@@ -873,7 +885,8 @@ function withSampleProfileData(data, contacts){
 /* ── Settings → Customer Profile ───────────────────────────────────────────────────────────── */
 const PF_COLUMNS = [
   {key:'name', label:'Form Name', width:240}, {key:'description', label:'Description', width:320}, {key:'fieldCount', label:'Fields', width:90},
-  {key:'customerCount', label:'Customers', width:110}, {key:'createdBy', label:'Created By', width:160}, {key:'createdText', label:'Created', width:150},
+  {key:'customerCount', label:'Customers', width:110}, {key:'publishedFor', label:'Published For', width:160}, {key:'owner', label:'Owner', width:160},
+  {key:'createdBy', label:'Created By', width:160}, {key:'canUse', label:'Can Use', width:110}, {key:'createdText', label:'Created', width:150},
 ];
 function ProfileFormsSettings({data, setData}){
   const store = useProfileForms();
@@ -888,10 +901,12 @@ function ProfileFormsSettings({data, setData}){
   const holderExists = (k) => !hub || ['contacts', 'deals', 'customers'].some(o => ((hub.records || {})[o] || []).some(r => String(r.id) === String(k)));
   const usedBy = (id) => Object.entries((store && store.data) || {}).filter(([k, m]) => m && m[id] && Object.keys(m[id].values || {}).length && holderExists(k)).length;
   const byId = (id) => forms.find(f => f.id === id);
-  // Templates → Customer Profile: Create, Edit form fields, Delete, by who created each form; everyone sees them.
+  // Templates → Customer Profile: the template grid (2026-11-26 — whose form it is × Create, View, Use, Edit, Delete); Publish For on save; Can Use.
   const can = (action, f) => profileFormCan(action, f);
   const shownForms = forms.filter(f => can('view', f));
-  const rows = shownForms.map(f => ({...f, createdBy:creatorOf(f), fieldCount:f.fields.length, customerCount:usedBy(f.id),
+  const [publish, publishModal] = usePublishTemplate('profileForms', 'Template');
+  const [canUseCell, canUseModal] = useCanUse('profileForms');
+  const rows = shownForms.map(f => ({...f, fieldCount:f.fields.length, customerCount:usedBy(f.id), ...templateAccessRow('profileForms', f, data),
     createdText: f.createdAt ? fmtActStamp(new Date(f.createdAt)) : ''}));
   const actionsFor = (f) => [
     ...(can('edit', f) ? [{label:'Edit Form', onClick:()=>setEditor({id:f.id})}] : []),
@@ -903,17 +918,19 @@ function ProfileFormsSettings({data, setData}){
     remove:(ids) => setForms(fs => fs.filter(f => !ids.includes(f.id)))});
   const schema = {
     properties:PF_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, fillWidth:true, bulkActions:pfBulk.bulkActions,
-    filterProps:[{key:'createdBy', label:'Created By', type:'select'}, {key:'customerCount', label:'Customers', type:'number'}],
-    selectValues:{createdBy:[...new Set(forms.map(f => f.createdBy).filter(Boolean))]},
+    filterProps:[{key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}, {key:'customerCount', label:'Customers', type:'number'}],
+    selectValues:{createdBy:[...new Set(rows.map(f => f.createdBy).filter(Boolean))], owner:[...new Set(rows.map(f => f.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(f => f.publishedFor))]},
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} onOpen={()=>can('edit', r) ? setEditor({id:r.id}) : setPreviewId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
+      : key === 'canUse' ? canUseCell(byId(r.id), r.canUse)
       : key === 'fieldCount' || key === 'customerCount' ? <span style={{fontVariantNumeric:'tabular-nums'}}>{r[key]}</span> : undefined,
     renderActions:(r) => <RowActionsMenu title="Form Actions" width={MENU_W} items={actionsFor(byId(r.id))}/>,
   };
-  const save = (v) => {
-    if(editor && editor.id) setForms(fs => fs.map(f => f.id === editor.id ? {...f, ...v, updatedAt:new Date().toISOString()} : f));
-    else setForms(fs => [...fs, {id:`pf-${Date.now().toString(36)}`, ...v, createdBy:CURRENT_USER.name, createdAt:new Date().toISOString()}]);
-    setEditor(null);
-  };
+  const save = (v) => { const id = editor && editor.id;
+    publish(id ? byId(id) : null, (where) => {
+      if(id) setForms(fs => fs.map(f => f.id === id ? {...f, ...v, ...where, updatedAt:new Date().toISOString()} : f));
+      else setForms(fs => [...fs, {id:`pf-${Date.now().toString(36)}`, ...v, ...where, createdBy:CURRENT_USER.name, createdAt:new Date().toISOString()}]);
+      setEditor(null);
+    }); };
   const deletingForm = deleting && byId(deleting);
   return (
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
@@ -927,7 +944,7 @@ function ProfileFormsSettings({data, setData}){
       {editor && <ProfileFormEditor key={editor.id || 'new'} form={editor.id ? byId(editor.id) : null} taken={forms.filter(f => f.id !== editor.id).map(f => f.name.trim().toLowerCase())}
         onCancel={()=>setEditor(null)} onSave={save}/>}
       {previewId && byId(previewId) && <FormPreviewModal form={byId(previewId)} onClose={()=>setPreviewId(null)}/>}
-      {pfBulk.bulkModal}
+      {pfBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deletingForm && (usedBy(deletingForm.id)
         ? <StModal title="Delete form" primary="OK" hideCancel onCancel={()=>setDeleting(null)} onSubmit={()=>setDeleting(null)}>
             <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} has information for {usedBy(deletingForm.id)} customer{usedBy(deletingForm.id) === 1 ? '' : 's'}, so it can't be deleted.</div>
@@ -985,11 +1002,11 @@ function ProfileFormEditor({form, taken = [], onCancel, onSave}){
     );
   };
   return (
-    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width="min(1120px, calc(100vw - 72px))" flush
+    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
       actions={<>
         {!ok && <span style={{flex:1, fontSize:12, color:T.attioMuted}}>{problems[0]}</span>}
         <StSecondary label="Cancel" onClick={onCancel}/>
-        <StCta label="Save" disabled={!ok} onClick={save}/>
+        <StCta label="Publish Template" disabled={!ok} onClick={save}/>
       </>}>
       <div style={{flex:1, minWidth:0, overflowY:'auto', padding:20, display:'flex', flexDirection:'column', gap:16}}>
         <span style={section}>Form details</span>

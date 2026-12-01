@@ -19,10 +19,15 @@
                  creation — for values that come from forms, enrichment, integrations or automation
                  (sources not defined yet). Name and Contact Owner on Contacts are locked on.
 
-   Pipeline    — a configurable lifecycle belonging to ONE Object, with ordered stages. Deals
-                 reference a pipeline and a stage of it (Pipeline → Stages → Deal), so each
-                 pipeline can later carry its own stages, requirements, rules and automation
-                 without restructuring the Deal. Only US NIW exists; stage logic is not defined.
+   Pipeline    — a configurable lifecycle belonging to ONE Object, with ordered stages. Leads
+                 (since 2026-11-27), Deals and Customers reference a manual pipeline and a stage of
+                 it (Pipeline → Stages → Record); a property-based pipeline (Leads' Type of Lead)
+                 follows a property's values. A record type's Pipeline / Stage properties show only
+                 while it has a manual pipeline (propertyShown).
+
+   General properties (2026-11-27): Leads, Deals and Customers have the same built-in Status,
+   Company, Created Date (date and time), Owner Assignment Date, Last Contacted, Next Activity Date
+   and Lost Reason (SHARED_PROPERTY_KEYS; added once to saved settings — `sharedPropertiesV2`).
 
    Contacts and Deals have properties; each Object's creation form is built from them
    (ContactFormModal, contactActions.jsx). Not defined yet: what the Associated Objects count
@@ -34,7 +39,13 @@
    Referred By (2026-11-23): a built-in, system-generated property on Leads and Deals (key
    `referrer`) — the name of the record a referral was created from, read from the record's
    `referredBy` {object, id} (referrerOf / referralsOf); added once to settings saved before it
-   (`referredByProperty`). */
+   (`referredByProperty`).
+
+   Enabled (2026-11-27): Settings → Properties has an Enabled switch on each built-in Lead, Deal and
+   Customer property (`disabled:true` when off — not `archived`); off, objectProperties leaves it out,
+   so every form, table, filter, card, panel, Highlight and workflow drops it, and it isn't asked for
+   (propertyOn: Lost Reason, Not Qualified Reason). Name, owner, pipeline and stage stay on
+   (ALWAYS_ENABLED_KEYS). withReachFrom: a record created from another takes its email and phone. */
 
 /* The property types (propertyTypes.jsx — each type's input, value, display, validation and
    operators): the ones a property can be created with, the ones with options to configure, and
@@ -77,6 +88,19 @@ const DEFAULT_ASSOCIATIONS = [
    Connected, not qualified (activityCards.jsx NotQualifiedReasonField) and set on the lead from
    it; its options are editable like any other property's. */
 const NOT_QUALIFIED_REASONS = ['Age', 'Budget', 'Education', 'Nationality', 'Not Interested', 'Already Applied Elsewhere'];
+/* Lost Reason (2026-11-20; on every record type since 2026-11-27): why a record was lost — asked when
+   a person moves it into a Lost stage (board.jsx withLostReason); kept when it moves out again. Its
+   options are editable per record type like any other property's. */
+const LOST_REASONS = ['Not Eligible', 'Too Expensive', 'Chose Another Consultant', 'Not Responding', 'Changed Plans', 'Other'];
+// Status — Customers' options, and Deals' too (2026-11-27); Leads keep LEAD_STATUSES.
+const CUSTOMER_STATUSES = ['Active', 'On Hold', 'Closed'];
+/* The general built-in properties every record type has (2026-11-27, Mohsin: Leads, Deals and
+   Customers are the same kind of record): Status, Company, Created Date (date and time), Owner
+   Assignment Date, Last Contacted, Next Activity Date and Lost Reason — and, while the record type
+   has a manual pipeline, its Pipeline and Stage (propertyShown). The keys stay as stored
+   (`leadStatus` on Leads, `status` on Deals and Customers). Saved settings take them once
+   (`sharedPropertiesV2`, migrateDataModel). */
+const SHARED_PROPERTY_KEYS = ['pipeline', 'stage', 'status', 'leadStatus', 'company', 'created', 'ownerAssigned', 'lastContacted', 'nextActivity', 'lostReason'];
 const CONTACT_PROPERTY_SETUP = {
   name:          {type:'Avatar',           onCreate:true, mandatory:true, locked:true, formLabel:'Full Name', placeholder:'Full name'},
   email:         {type:'Email',            onCreate:true, half:true, placeholder:'name@company.com'},
@@ -84,19 +108,24 @@ const CONTACT_PROPERTY_SETUP = {
   country:       {type:'Country'},
   city:          {type:'Single-Line Text'},
   contactType:   {type:'Single Selection', onCreate:true, placeholder:'Select lead type', options:CONTACT_TYPE_STAGES.map(s => s.value)},
+  // A lead's manual pipeline and its stage there (2026-11-27) — shown while Leads have a manual pipeline.
+  pipeline:      {type:'Pipeline',         onCreate:true, mandatory:true, locked:true, half:true},
+  stage:         {type:'Pipeline stage',   onCreate:true, mandatory:true, locked:true, half:true},
   jobTitle:      {type:'Single-Line Text'},
   company:       {type:'Single-Line Text'},
   industry:      {type:'Single Selection', options:CONTACT_INDUSTRIES},
   source:        {type:'Single Selection', options:CONTACT_SOURCES, locked:true, auto:true},
   leadStatus:    {type:'Single Selection', options:LEAD_STATUSES},
   notQualifiedReason: {type:'Single Selection', options:NOT_QUALIFIED_REASONS},
+  lostReason:    {type:'Single Selection', options:LOST_REASONS},
   owner:         {type:'User',             onCreate:true, mandatory:true, locked:true, placeholder:'Select owner'},
   ownerAssigned: {type:'Date', locked:true, auto:true, derived:true},
   deals:         {type:'Single-Line Text', locked:true, auto:true, derived:true},
   customers:     {type:'Single-Line Text', locked:true, auto:true, derived:true},
-  created:       {type:'Date', locked:true, auto:true},
+  created:       {type:'Timestamp', locked:true, auto:true},
   lastActivity:  {type:'Date', locked:true, auto:true},
   lastContacted: {type:'Date', locked:true, auto:true},
+  nextActivity:  {type:'Date', locked:true, auto:true, derived:true},
   lifecycle:     {type:'Single Selection', options:[...new Set(SAMPLE_CONTACTS.map(c => c.lifecycle).filter(Boolean))], archived:true},
 };
 /* Deals. Deal Name, Deal Pipeline, Deal Stage and Deal Owner are mandatory and locked. Deal
@@ -105,10 +134,6 @@ const CONTACT_PROPERTY_SETUP = {
    archived: it's entered with Deal Amount (amountCurrencyKey, propertyTypes.jsx), starting at
    the default currency. */
 const DEAL_TYPES = ['New Business', 'Existing Business'];
-/* Lost Reason (2026-11-20): why a deal was lost — asked when a person moves it into a Lost stage
-   (board.jsx withLostReason); kept when it moves out again. Its options are editable like any
-   other property's. */
-const LOST_REASONS = ['Not Eligible', 'Too Expensive', 'Chose Another Consultant', 'Not Responding', 'Changed Plans', 'Other'];
 const DEAL_PROPERTY_SETUP = [
   {key:'name',      label:'Deal Name',     type:'Avatar',           onCreate:true, mandatory:true, locked:true, placeholder:'e.g. Ali Khan', width:220},
   // Email and Phone Number: filled in from the contact a deal is created from (editable).
@@ -117,6 +142,8 @@ const DEAL_PROPERTY_SETUP = [
   {key:'pipeline',  label:'Deal Pipeline', type:'Pipeline',         onCreate:true, mandatory:true, locked:true, half:true, width:170},
   {key:'stage',     label:'Deal Stage',    type:'Pipeline stage',   onCreate:true, mandatory:true, locked:true, half:true, width:190},
   {key:'dealType',  label:'Deal Type',     type:'Single Selection', options:DEAL_TYPES, width:160},
+  {key:'status',    label:'Status',        type:'Single Selection', options:CUSTOMER_STATUSES, width:160},
+  {key:'company',   label:'Company',       type:'Single-Line Text', width:200},
   {key:'owner',     label:'Deal Owner',    type:'User',             onCreate:true, mandatory:true, locked:true, width:190},
   {key:'source',    label:'Deal Source',   type:'Single Selection', options:CONTACT_SOURCES, locked:true, auto:true, width:150},
   {key:'closeDate', label:'Expected Close Date', type:'Date',       onCreate:true, half:true, width:200},
@@ -124,6 +151,9 @@ const DEAL_PROPERTY_SETUP = [
   {key:'lostReason', label:'Lost Reason',  type:'Single Selection', options:LOST_REASONS, width:200},
   {key:'created',   label:'Created Date',  type:'Timestamp',        locked:true, auto:true, width:200},
   {key:'lastActivity', label:'Last Activity Date', type:'Date',     locked:true, auto:true, derived:true, width:170},
+  {key:'ownerAssigned', label:'Owner Assignment Date', type:'Date',  locked:true, auto:true, derived:true, width:230},
+  {key:'lastContacted', label:'Last Contacted', type:'Date',         locked:true, auto:true, derived:true, width:170},
+  {key:'nextActivity', label:'Next Activity Date', type:'Date',     locked:true, auto:true, derived:true, width:170},
   {key:'amount',    label:'Deal Amount',   type:'Number',           onCreate:true, half:true, width:150},
   {key:'contact',   label:'Associated Lead',     type:'Single-Line Text', locked:true, auto:true, derived:true, width:190},
   {key:'customers', label:'Associated Customer', type:'Single-Line Text', locked:true, auto:true, derived:true, width:200},
@@ -134,7 +164,6 @@ const DEAL_PROPERTY_SETUP = [
    locked. Customer Pipeline is the customer's one manual pipeline (Settings → Pipelines); Customer
    Stage, its stage there. Customer Source (how it came in: a Deal, a Contact, Manual, Meta Form)
    and Customer Since (the day it became a customer) are set when the customer is created. */
-const CUSTOMER_STATUSES = ['Active', 'On Hold', 'Closed'];
 const CUSTOMER_SOURCES = ['Deal', 'Lead', 'Manual', 'Meta Form', 'Website Form'];
 /* Form Name and Form Submission Date: the form submission that created the record (Marketing →
    Forms; each submission creates its record) — worked out from that submission, on Contacts,
@@ -153,7 +182,9 @@ const ownerRecordProperty = (objectId) => ({key:'ownerAssignedBy', label:'Owner 
    or phone. The newest of them is Form Refill (a form submission created it) or Duplicate (added
    any other way); the oldest, and every record with no match, Unique — or Merged, once other
    records were merged into it (2026-11-13; until it's split again). Worked out, never edited. */
-const MERGE_STATUSES = ['Unique', 'Duplicate', 'Form Refill', 'Merged'];
+/* Split (2026-11-27): the records a split brought back read Split — until they're merged again or
+   kept separate — with a Merge action beside the value (merge.jsx MergeStatusValue). */
+const MERGE_STATUSES = ['Unique', 'Duplicate', 'Form Refill', 'Merged', 'Split'];
 const mergeRecordProperty = (objectId) => ({key:'mergeStatus', label:'Merge Status', type:'Single Selection', options:MERGE_STATUSES, system:true, objectId,
   onCreate:false, mandatory:false, locked:true, auto:true, derived:true, width:150});
 /* Referred By (2026-11-23), on Leads and Deals: the record a referral lead or deal was created from
@@ -167,16 +198,19 @@ const CUSTOMER_PROPERTY_SETUP = [
   {key:'name',    label:'Customer Name',  type:'Avatar',           onCreate:true, mandatory:true, locked:true, formLabel:'Customer Name', placeholder:'Full name', width:220},
   {key:'pipeline', label:'Customer Pipeline', type:'Pipeline',     onCreate:true, mandatory:true, locked:true, half:true, width:190},
   {key:'stage',   label:'Customer Stage', type:'Pipeline stage',   onCreate:true, mandatory:true, locked:true, half:true, width:190},
-  {key:'status',  label:'Customer Status', type:'Single Selection', options:CUSTOMER_STATUSES, width:160},
+  {key:'status',  label:'Status',         type:'Single Selection', options:CUSTOMER_STATUSES, width:160},
   {key:'owner',   label:'Customer Owner', type:'User',             onCreate:true, mandatory:true, locked:true, placeholder:'Select owner', width:190},
   {key:'source',  label:'Customer Source', type:'Single Selection', options:CUSTOMER_SOURCES, locked:true, auto:true, width:160},
   {key:'customerSince', label:'Customer Since', type:'Date',       locked:true, auto:true, width:160},
   {key:'contact', label:'Associated Lead', type:'Single-Line Text', locked:true, auto:true, derived:true, width:190},
   {key:'deals',   label:'Associated Deal', type:'Single-Line Text', locked:true, auto:true, derived:true, width:200},
-  {key:'company', label:'Associated Company', type:'Single-Line Text', width:200},
+  {key:'company', label:'Company',        type:'Single-Line Text', width:200},
   {key:'created', label:'Created Date',   type:'Timestamp',        locked:true, auto:true, width:200},
   {key:'lastActivity', label:'Last Activity Date', type:'Date',    locked:true, auto:true, derived:true, width:170},
+  {key:'ownerAssigned', label:'Owner Assignment Date', type:'Date', locked:true, auto:true, derived:true, width:230},
+  {key:'lastContacted', label:'Last Contacted', type:'Date',        locked:true, auto:true, derived:true, width:170},
   {key:'nextActivity', label:'Next Activity Date', type:'Date',    locked:true, auto:true, derived:true, width:170},
+  {key:'lostReason', label:'Lost Reason',  type:'Single Selection', options:LOST_REASONS, width:200},
   // Email and Phone Number: carried over from the contact or deal a customer is created from.
   {key:'email',   label:'Email',          type:'Email',            onCreate:true, placeholder:'name@company.com', width:240},
   {key:'phone',   label:'Phone Number',   type:'Phone Number',     onCreate:true, width:170},
@@ -245,7 +279,11 @@ const withLeadNames = (d) => {
 };
 const migrateDataModel = (d0) => {
   // Lead / Leads, once (withLeadNames above).
-  const d = withLeadNames(d0);
+  const d1 = withLeadNames(d0);
+  /* Leads is always Leads (Mohsin 2026-11-27): a `contacts` object still named Contact / Contacts
+     (renamed back after 2026-11-19, or never migrated) takes the name once more. */
+  const d = d1.leadNamesV2 ? d1 : {...d1, leadNamesV2:true,
+    objects:(d1.objects || []).map(o => o.id === 'contacts' && ['Contact', 'Contacts'].includes(String(o.name).trim()) ? {...o, name:'Leads'} : o)};
   // The Automation navigation group is Administrative.
   const objects = (d.objects || []).filter(o => !REMOVED_DEFAULT_OBJECTS.includes(o.id)).map(o => o.group === 'Automation' ? {...o, group:'Administrative'} : o)
     // Contacts start with Merge Cases Reporting on (2026-11-13); one switch (an earlier build had a second, `merge`).
@@ -315,10 +353,34 @@ const migrateDataModel = (d0) => {
     const at = properties.reduce((last, p, i) => p.objectId === obj ? i : last, -1), rp = referrerRecordProperty(obj);
     properties = at < 0 ? [...properties, rp] : [...properties.slice(0, at + 1), rp, ...properties.slice(at + 1)];
   });
+  /* The general built-in properties on every record type (2026-11-27 — SHARED_PROPERTY_KEYS), once
+     (`sharedPropertiesV2`): each one a record type doesn't have yet joins after its other properties
+     (Leads' Lead Pipeline / Lead Stage, Lost Reason, Next Activity Date; Deals' Status, Company, Owner
+     Assignment Date, Last Contacted, Next Activity Date; Customers' Owner Assignment Date, Last
+     Contacted, Lost Reason); Lead Status and Customer Status read Status, Company Name and Associated
+     Company read Company (where still named so); Leads' Created Date is a date and time. */
+  if(!d.sharedPropertiesV2){
+    const defs = DEFAULT_PROPERTIES(), RENAMED = {'contacts:leadStatus':['Lead Status'], 'contacts:company':['Company Name'], 'customers:status':['Customer Status'], 'customers:company':['Associated Company']};
+    properties = properties.map(p => {
+      const dp = defs.find(x => x.objectId === p.objectId && x.key === p.key);
+      if(!dp) return p;
+      let q = (RENAMED[`${p.objectId}:${p.key}`] || []).includes(p.label) ? {...p, label:dp.label} : p;
+      if(p.objectId === 'contacts' && p.key === 'created' && propertyTypeId(p.type) === 'Date') q = {...q, type:'Timestamp'};
+      return q;
+    });
+    ['contacts', 'deals', 'customers'].filter(has).forEach(obj => {
+      defs.filter(dp => dp.objectId === obj && SHARED_PROPERTY_KEYS.includes(dp.key) && !properties.some(p => p.objectId === obj && p.key === dp.key)).forEach(dp => {
+        const at = properties.reduce((last, p, i) => p.objectId === obj ? i : last, -1);
+        properties = at < 0 ? [...properties, dp] : [...properties.slice(0, at + 1), dp, ...properties.slice(at + 1)];
+      });
+    });
+  }
   // Merge Status (2026-11-12), on each record type that doesn't have it yet.
   properties = [...properties, ...['contacts', 'deals', 'customers'].filter(has).map(mergeRecordProperty).filter(mp => !properties.some(p => p.objectId === mp.objectId && p.key === mp.key))];
   // Merge Status gained Merged (2026-11-13).
   properties = properties.map(p => p.key === 'mergeStatus' && !(p.options || []).includes('Merged') ? {...p, options:MERGE_STATUSES} : p);
+  // …and Split (2026-11-27): the records a split brought back, until they're merged again.
+  properties = properties.map(p => p.key === 'mergeStatus' && !(p.options || []).includes('Split') ? {...p, options:[...(p.options || []), 'Split']} : p);
   // The sources gained Website Form (a Website RFQ or public-link submission).
   properties = properties.map(p => p.key === 'source' && ['contacts', 'deals', 'customers'].includes(p.objectId) && (p.options || []).length && !p.options.includes('Website Form') ? {...p, options:[...p.options, 'Website Form']} : p);
   /* Property types saved before are their new types (propertyTypes.jsx); the system properties
@@ -346,7 +408,7 @@ const migrateDataModel = (d0) => {
   // Settings → Defaults' currency is a code (was "AED — UAE Dirham"); the earlier default, PKR, is AED (decided 2026-11-11).
   const cur = d.defaults && d.defaults.currency;
   if(cur && !/^[A-Z]{3}$/.test(cur)) rest.defaults = {...d.defaults, currency:/^PKR/.test(cur) ? 'AED' : cur.slice(0, 3)};
-  return {...rest, objects, associations, properties, pipelines, profileForms, postponedOpen:true, closeDateDay:true, lostReasonProperty:true, notQualifiedReasonProperty:true, referredByProperty:true, propertySet:PROPERTY_SET_VERSION, propertiesObjectId: has(d.propertiesObjectId) ? d.propertiesObjectId : null};
+  return {...rest, objects, associations, properties, pipelines:withPropertyStages({properties, pipelines}).pipelines, profileForms, postponedOpen:true, closeDateDay:true, lostReasonProperty:true, notQualifiedReasonProperty:true, referredByProperty:true, sharedPropertiesV2:true, propertySet:PROPERTY_SET_VERSION, propertiesObjectId: has(d.propertiesObjectId) ? d.propertiesObjectId : null};
 };
 
 /* Pipelines — one store for every Object's pipelines. Contacts' Types of Contact is the existing
@@ -382,11 +444,18 @@ const REMOVED_PIPELINE_IDS = ['customer-lifecycle'];
    placed by its deal): US NIW → USA NIW - Service; Australia and Canada → Canada & AUS Service. */
 const CUSTOMER_PIPELINE_FOR_DEAL = {'us-niw':'usa-niw-service', 'australia-canada':'canada-aus-service'};
 const objectPipelines = (data, objectId) => (data.pipelines || []).filter(p => p.objectId === objectId);
-/* A record's own (manual) pipelines — the Pipeline property's choices: a deal or customer is in
-   exactly one of them (its Pipeline and Stage). Property-based pipelines are views of a property,
-   so a record shows in every one of them; Contacts have only property-based pipelines. */
+/* A record's own (manual) pipelines — the Pipeline property's choices: a lead, deal or customer is
+   in exactly one of them (its Pipeline and Stage) once its record type has one (Leads since
+   2026-11-27). Property-based pipelines are views of a property, so a record shows in every one of
+   them (Leads' Type of Lead, beside their manual pipelines). */
 const recordPipelines = (data, objectId) => objectPipelines(data, objectId).filter(p => p.source !== 'property');
 const recordInPipeline = (pipeline, record) => pipeline.source === 'property' || record.pipeline === pipeline.id;
+/* Where a record of a type with manual pipelines starts when nothing put it anywhere — its first
+   manual pipeline's first stage ({} without one): a lead placed once Leads get their first manual
+   pipeline (app.jsx), a lead a form or a workflow creates. */
+const recordEntryStage = (data, objectId) => { const pl = recordPipelines(data, objectId)[0]; return pl && pl.stages[0] ? {pipeline:pl.id, stage:pl.stages[0].id} : {}; };
+// Whether a record sits in one of its type's manual pipelines, at a stage of it.
+const inRecordPipeline = (data, objectId, r) => { const pl = recordPipelines(data, objectId).find(p => p.id === r.pipeline); return !!pl && pl.stages.some(st => st.id === r.stage); };
 const DEFAULT_DATA_MODEL = () => ({
   objects:DEFAULT_OBJECTS.map(o => ({...o})), associations:DEFAULT_ASSOCIATIONS.map(a => ({...a})),
   properties:DEFAULT_PROPERTIES(), propertiesObjectId:null, pipelines:DEFAULT_PIPELINES(),
@@ -494,11 +563,31 @@ const creationAssociations = (data, objectId) => objectAssociations(data, object
    for every other record type until it's switched on. */
 const objectFlag = (data, objectId, key) => !!(((data && data.objects) || []).find(o => o.id === objectId) || {})[key];
 const mergeReportingOn = (data, objectId) => objectFlag(data, objectId, 'mergeReporting');
-// Merge Status shows only where Merge Reporting is on.
-const propertyShown = (data, p) => p.key !== 'mergeStatus' || mergeReportingOn(data, p.objectId);
-// A record type's properties in use — archived ones are hidden everywhere but Settings (allObjectProperties).
+/* Merge Status shows only where Merge Reporting is on; a record type's Pipeline and Stage only while
+   it has a manual pipeline (2026-11-27 — Deals and Customers always do; Leads once one is made). */
+const propertyShown = (data, p) => (p.key !== 'mergeStatus' || mergeReportingOn(data, p.objectId))
+  && (!SYSTEM_PROPERTY_TYPES.includes(p.type) || recordPipelines(data, p.objectId).length > 0);
+/* Enabled (2026-11-27): a built-in property of a record type can be switched off in Settings →
+   Properties (`disabled:true` on the property — not `archived`). Off, it's gone from forms, tables,
+   filters, cards, side panels, Highlights, Card / Side Panel Settings and workflows, and isn't asked
+   for (Lost Reason, Not Qualified Reason); its stored values stay and come back when it's on again.
+   The record's name, owner, pipeline and stage can't be switched off. */
+const ALWAYS_ENABLED_KEYS = ['name', 'owner', 'pipeline', 'stage'];
+const propertyEnabled = (p) => !!p && (!p.disabled || ALWAYS_ENABLED_KEYS.includes(p.key));
+const propertyOn = (data, objectId, key) => propertyEnabled(((data && data.properties) || []).find(p => p.objectId === objectId && p.key === key));
+// A record type's properties in use — archived ones are hidden everywhere but Settings (allObjectProperties); switched-off ones too.
 const allObjectProperties = (data, objectId) => data.properties.filter(p => p.objectId === objectId && propertyShown(data, p));
-const objectProperties = (data, objectId) => allObjectProperties(data, objectId).filter(p => !p.archived);
+const objectProperties = (data, objectId) => allObjectProperties(data, objectId).filter(p => !p.archived && propertyEnabled(p));
+/* Created from another record (2026-11-27, every record type alike): a record created from another —
+   by a person (Create Deal / Customer, an Add form with a linked record) or by a workflow — takes its
+   email and phone (the record's own, else its person's: `person`) where its own values leave them empty. */
+const withReachFrom = (vals, from, person) => {
+  const v = vals || {}; if(!from && !person) return v;
+  // A phone with only its country code is empty (propertyTypes.jsx ptPhone).
+  const has = (k, x) => !!x && (k !== 'phone' || !!ptPhone(x).number);
+  const pick = (k) => [v[k], from && from[k], person && person[k]].find(x => has(k, x)) || v[k] || '';
+  return {...v, email:pick('email'), phone:pick('phone')};
+};
 // What a creation form reads: the Object's properties, required = available && mandatory.
 const objectFormProperties = (data, objectId) => objectProperties(data, objectId).map(p => ({...p, required:p.onCreate && p.mandatory}));
 // Users hold properties too (not an Object: no pipelines, no records of their own here).
@@ -536,7 +625,7 @@ const customContactSchema = (props) => {
   const all = props || [];
   const width = (k) => (CONTACT_PROPERTIES.find(p => p.key === k) || {}).width || 170;
   return {
-    properties:all.map(p => ({key:p.key, label:p.label, width:width(p.key), money:propertyTypeId(p.type) === 'Currency' && !p.currencyOnly})),
+    properties:all.map(p => ({key:p.key, label:p.label, type:p.type, width:width(p.key), money:propertyTypeId(p.type) === 'Currency' && !p.currencyOnly})),
     filterProps:all.map(propertyFilterMeta),
     selectValues:{...Object.fromEntries(all.filter(p => p.options).map(p => [p.key, p.options])),
       ...Object.fromEntries(all.filter(p => p.type === 'User').map(p => [p.key, USER_DIRECTORY.filter(u => !u.deleted).map(u => u.name)]))},
@@ -708,7 +797,7 @@ function changeConsequences(data, records, change){
       : `${kept.toLocaleString('en-US')} will be ${typeChanged ? 'converted' : 'kept'}, ${cleared.toLocaleString('en-US')} cleared because ${fit} fit`;
     if(withValue.length) lines.push(`${what} ${holderNoun(data, p.objectId, withValue.length)} ${withValue.length === 1 ? 'has' : 'have'} a value — ${outcome}.${usedIn}`);
     else if(flows.length) lines.push(`${what}${usedIn}`);
-    if(pipes.length && JSON.stringify(p.options || []) !== JSON.stringify(a.options || [])) lines.push(`The pipeline ${pipes.map(x => `“${x.label}”`).join(', ')} keeps its stages — edit them in Pipelines.`);
+    if(pipes.length && JSON.stringify(p.options || []) !== JSON.stringify(a.options || [])) lines.push(`The pipeline ${pipes.map(x => `“${x.label}”`).join(', ')} takes the new options as its stages.`);
   }
   return {lines, blockers};
 }
@@ -983,7 +1072,7 @@ function RecordTypePanel({data, objectId, onClose, onSave, records = {}}){
   useEscapeClose(onClose);
   // A side panel like the others (beneath the app header, title left, × right; Escape closes it), wide for its two columns.
   return (
-    <ContentSidePanel width={960} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_LARGE} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
         <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{flex:1, fontSize:15, fontWeight:600, color:T.attioText}}>{editing ? 'Edit Record' : 'Add Record'}</span>
           <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
@@ -1047,7 +1136,8 @@ function RecordTypePanel({data, objectId, onClose, onSave, records = {}}){
 
         <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:8, padding:'12px 20px', borderTop:`1px solid ${T.border}`, flexShrink:0}}>
           <StSecondary label="Cancel" onClick={onClose}/>
-          <StCta label={editing ? 'Save Changes' : 'Add Record'} disabled={!ok} onClick={()=>ok && save()}/>
+          {/* Saving changes a record type: Settings & Administration → Records → Edit (Create for a new one) — View alone reads it (2026-12-01, the audit). */}
+          {(editing ? adminRecordsCan('edit', obj) : adminRecordsCan('create')) && <StCta label={editing ? 'Save Changes' : 'Add Record'} disabled={!ok} onClick={()=>ok && save()}/>}
         </div>
       {review && <ConsequencesModal lines={review.lines} blockers={review.blockers} onCancel={()=>setReview(null)}
         onConfirm={()=>{ const r = review; setReview(null); onSave(r.result, r.changes); }}/>}
@@ -1060,6 +1150,8 @@ const CreateObjectPanel = ({data, onClose, onCreate}) => <RecordTypePanel data={
 
 const PROPERTY_COLS = [
   {key:'label', label:'Property Label', width:260}, {key:'type', label:'Property Type', width:200}, {key:'objectName', label:'Record', width:180}, {key:'createdBy', label:'Created By', width:170},
+  // Enabled (2026-11-27): a built-in Lead, Deal or Customer property's switch (propertyEnabled).
+  {key:'enabled', label:'Enabled', width:120},
 ];
 function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkflowOpen, target, onTargetDone}){
   const [editing, setEditing] = React.useState(null);   // 'new' | property
@@ -1072,6 +1164,7 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
     setReview({title, ...c, confirmLabel, danger, apply});
   };
   const setArchived = (p, archived) => setData(d => ({...d, properties:d.properties.map(x => x.key === p.key && x.objectId === p.objectId ? (archived ? {...x, archived:true} : (({archived:_, ...rest}) => rest)(x)) : x)}));
+  const setEnabled = (p, on) => p && setData(d => ({...d, properties:d.properties.map(x => x.key === p.key && x.objectId === p.objectId ? (on ? (({disabled:_, ...rest}) => rest)(x) : {...x, disabled:true}) : x)}));
   const archive = (p) => reviewThen({kind:'archive', before:p}, `Archive ${p.label}`, 'Archive Property', false, () => setArchived(p, true));
   const remove = (p) => reviewThen({kind:'delete', before:p}, `Delete ${p.label}`, 'Delete Property', true, () => {
     applyEffects([{kind:'delete', before:p}]);
@@ -1081,7 +1174,8 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
   React.useEffect(() => {
     if(!target) return;
     const p = target.kind === 'property' && data.properties.find(x => x.objectId === target.objectId && x.key === target.key);
-    if(p) setEditing(p);
+    // Opened for editing only with its Edit (2026-12-01, the audit — Quick Search skipped it).
+    if(p && (!ADMIN_RECORD_OBJECTS.includes(p.objectId) || adminPropertyCan(p.objectId, 'edit', p))) setEditing(p);
     onTargetDone && onTargetDone();
   }, [target && target.nonce]);
   const [workflow, setWorkflow] = React.useState(null);   // a new workflow for a property
@@ -1090,8 +1184,10 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
   React.useEffect(()=>{ if(data.propertiesObjectId) setData(d => ({...d, propertiesObjectId:null})); }, []);
   /* Source: System (built in) or Custom (added in Settings); Created By: who added it — "System"
      for a built-in one (2026-11-17). Both are filters. */
-  const rows = data.properties.filter(p => propertyShown(data, p)).map(p => ({...p, id:`${p.objectId}:${p.key}`, objectName:objectName(data, p.objectId), type:propertyTypeId(p.type),
-    source: p.system ? 'System' : 'Custom', createdBy: p.system ? 'System' : creatorOf(p)}));
+  // A record type's properties show with its View (Settings & Administration → Properties, 2026-11-26).
+  const rows = data.properties.filter(p => propertyShown(data, p) && (!ADMIN_RECORD_OBJECTS.includes(p.objectId) || adminPropertyCan(p.objectId, 'view'))).map(p => ({...p, id:`${p.objectId}:${p.key}`, objectName:objectName(data, p.objectId), type:propertyTypeId(p.type),
+    source: p.system ? 'System' : 'Custom', createdBy: p.system ? 'System' : creatorOf(p),
+    enabled: p.system && RECORD_OBJECTS.includes(p.objectId) ? (propertyEnabled(p) ? 'On' : 'Off') : ''}));
   // Users' properties have no Properties permissions; the record types' follow Settings & Administration → Properties (by who created each).
   const propCan = (objectId, action, prop) => !ADMIN_RECORD_OBJECTS.includes(objectId) || adminPropertyCan(objectId, action, prop);
   const addableHolders = PROPERTY_HOLDERS(data).filter(o => propCan(o.id, 'add'));
@@ -1139,7 +1235,12 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
       return actionsWithWorkflow(workflowsAvailableFor(r.objectId) && workflowCan('create') && triggerProperties(data, r.objectId).some(p => p.key === r.key),
         ()=>setWorkflow(newWorkflowDraft({object:r.objectId, property:r.key}, {type:'property', objectId:r.objectId, propertyKey:r.key})),
         items.length ? <RowActionsMenu title="Property Actions" items={items}/> : null); },
-    renderCell: (key, r) => key === 'label' && r.archived ? <span style={{color:T.gray600}}>{r.label}{archivedTag}</span> : undefined,
+    renderCell: (key, r) => key === 'label' && r.archived ? <span style={{color:T.gray600}}>{r.label}{archivedTag}</span>
+      /* Enabled: a built-in property of a record type switches on or off for that record type (the
+         Properties Edit permission); the name, owner, pipeline and stage stay on. */
+      : key === 'enabled' && r.enabled ? <span onMouseDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} title={ALWAYS_ENABLED_KEYS.includes(r.key) ? 'Always on' : undefined} style={{display:'inline-flex'}}>
+          <UtToggle on={r.enabled === 'On'} disabled={ALWAYS_ENABLED_KEYS.includes(r.key) || !propCan(r.objectId, 'edit', findProp(r))} onChange={(on)=>setEnabled(findProp(r), on)}/></span>
+      : undefined,
   };
   /* Views: All Properties, Contact / Deal / Customer Properties (by default). From a record type's
      Properties count: its view opens; any other record type filters All Properties to it
@@ -1148,8 +1249,13 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
   const [focus] = React.useState(() => fromObject ? {prop:'objectName', op:'is', value:objectName(data, fromObject), nonce:Date.now()} : null);
   const same = (a, b) => a.key === b.key && a.objectId === b.objectId;
   // Saved before Contact was called Lead (2026-11-19): "Contact Properties" and its Contacts filter take the object's name, once (`leadName`).
-  const leadPropertiesView = (list) => (list || []).map(v => v.id !== 'prv-contacts' || v.leadName ? v : {...v, leadName:true, ...(v.name === 'Contact Properties'
-    ? {name:`${typeSingular('contacts', 'Lead')} Properties`, filters:objectFilter(objectName(data, 'contacts'))} : {})});
+  /* Also while it still reads Contact / Contacts Properties (the object was named Contact for a while,
+     2026-11-27: the view took that name) — it follows the object's name whenever it does (2026-11-30). */
+  const leadPropertiesView = (list) => (list || []).map(v => { if(v.id !== 'prv-contacts') return v;
+    const stale = ['Contact Properties', 'Contacts Properties'].includes(v.name) && typeSingular('contacts', 'Lead') !== 'Contact';
+    return stale ? {...v, leadName:true, name:`${typeSingular('contacts', 'Lead')} Properties`, filters:objectFilter(objectName(data, 'contacts'))} : v.leadName ? v : {...v, leadName:true}; })
+    // Views saved with their own columns take the Enabled column once (2026-11-27).
+    .map(v => v.enabledCol || !Array.isArray(v.columnOrder) || v.columnOrder.includes('enabled') ? v : {...v, enabledCol:true, columnOrder:[...v.columnOrder, 'enabled']});
   return (
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
     <SettingsPage fill>
@@ -1170,7 +1276,8 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
           const apply = () => {
             if(before) applyEffects([{kind:'edit', before, after:p}]);
             // A new property is its creator's.
-            setData(d => ({...d, properties: !before ? [...d.properties, {...p, createdBy:CURRENT_USER.name}] : d.properties.map(x => same(x, before) ? p : x)}));
+            // A property a pipeline follows: its options are that pipeline's stages (withPropertyStages).
+            setData(d => withPropertyStages({...d, properties: !before ? [...d.properties, {...p, createdBy:CURRENT_USER.name}] : d.properties.map(x => same(x, before) ? p : x)}));
             setEditing(null);
           };
           if(before) reviewThen({kind:'edit', before, after:p}, `Change ${before.label}`, 'Save Changes', false, apply); else apply();
@@ -1270,6 +1377,28 @@ const PIPELINE_COLS = [
 const PIPELINE_PROPERTY_TYPES = ['Single Selection'];
 const pipelineStageId = (label) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'stage';
 // Stage ids from their names, kept unique within the pipeline.
+/* A property-based pipeline's stages ARE its property's options (2026-11-30, Mohsin): an option
+   added to the property is a stage there, at its place; a removed one is no stage; the order is the
+   options' order (reordering the stages in the pipeline reorders the options — pipelinePanel.jsx).
+   A stage kept keeps its id, Stage Type and workflows; a new one is Open. Lead stages retired before
+   (REMOVED_CONTACT_STAGES) stay out, as at load. */
+function withPropertyStages(d){
+  const props = d.properties || [];
+  const pipelines = (d.pipelines || []).map(pl => {
+    if(pl.source !== 'property') return pl;
+    const prop = props.find(p => p.objectId === pl.objectId && p.key === pl.propertyKey && !p.archived);
+    const values = prop ? [...new Set((prop.options || []).map(o => String(o).trim()).filter(Boolean))]
+      .filter(v => pl.objectId !== 'contacts' || typeof REMOVED_CONTACT_STAGES === 'undefined' || !REMOVED_CONTACT_STAGES.includes(v)) : [];
+    if(!values.length) return pl;
+    const old = pl.stages || [], valueOf = (st) => String(st.value != null ? st.value : st.label || '').trim();
+    const fresh = values.filter(v => !old.some(st => valueOf(st) === v)), ids = pipelineStageIds(fresh);
+    const taken = new Set(old.map(st => st.id));
+    const stages = values.map(v => old.find(st => valueOf(st) === v) || (() => { let id = ids[fresh.indexOf(v)], n = 2; while(taken.has(id)) id = `${ids[fresh.indexOf(v)]}-${n++}`; taken.add(id);
+      return {id, label:v, value:v, type:'open'}; })());
+    return JSON.stringify(stages) === JSON.stringify(old) ? pl : {...pl, stages};
+  });
+  return pipelines.some((pl, i) => pl !== (d.pipelines || [])[i]) ? {...d, pipelines} : d;
+}
 const pipelineStageIds = (labels) => { const seen = {}; return labels.map(l => { const b = pipelineStageId(l); seen[b] = (seen[b] || 0) + 1; return seen[b] > 1 ? `${b}-${seen[b]}` : b; }); };
 // A stage's Stage Type picker (New Pipeline, Edit Pipeline, Add Stage): Open, Won, Lost, Undecided.
 function StageTypeSelect({value, onChange}){
@@ -1306,7 +1435,7 @@ function NewPipelinePanel({data, records = {}, onCancel, onSave}){
     const base = {id:`pl-${Date.now().toString(36)}`, label:name.trim(), objectId};
     if(kind === 'property'){ const ids = pipelineStageIds(values); return onSave({...base, source:'property', propertyKey, stages:values.map((v, i) => ({id:ids[i], label:v, value:v, type:valueTypes[v] || 'open'}))}); }
     const ids = pipelineStageIds(stages.map(s => s.label));
-    // A manual pipeline: a deal or customer is in one of them ('record'). Contacts have none.
+    // A manual pipeline: a lead, deal or customer is in one of them ('record').
     onSave({...base, source:'record',
       stages:stages.map((s, i) => ({id:ids[i], label:s.label.trim(), type:s.type || 'open'}))});
   };
@@ -1325,12 +1454,11 @@ function NewPipelinePanel({data, records = {}, onCancel, onSave}){
         </Field>
         <Field label="Record" required>
           <Select value={objectId} placeholder="Select record" options={RECORD_OBJECTS.filter(id => data.objects.some(o => o.id === id) && pipelineAdminCan(id, 'create')).map(id => ({value:id, label:objectName(data, id)}))}
-            onChange={v=>{ setObjectId(v || ''); setPropertyKey(''); if(v === 'contacts') setKind('property'); }}/>
+            onChange={v=>{ setObjectId(v || ''); setPropertyKey(''); }}/>
         </Field>
         <Field label="Type" required>
           <div role="radiogroup" aria-label="Pipeline type" style={{display:'flex', gap:8}}>
-            {/* Contacts have property-based pipelines only. */}
-            {objectId !== 'contacts' && <StRadioCard selected={kind === 'manual'} title="Manual" onSelect={()=>setKind('manual')}/>}
+            <StRadioCard selected={kind === 'manual'} title="Manual" onSelect={()=>setKind('manual')}/>
             <StRadioCard selected={kind === 'property'} title="Property-Based" onSelect={()=>setKind('property')}/>
           </div>
         </Field>
@@ -1388,7 +1516,7 @@ function NewPipelinePanel({data, records = {}, onCancel, onSave}){
   );
 }
 
-function PipelinesSettings({data, setData, records = {}, onWorkflowOpen, target, onTargetDone}){
+function PipelinesSettings({data, setData, records = {}, updateRecords, onWorkflowOpen, target, onTargetDone}){
   /* The pipeline side panel (pipelinePanel.jsx) over this table: {id} opens its stages, {id,
      workflow:true} opens straight into a new workflow for it (the row's Workflow action). */
   const [open, setOpen] = React.useState(null);
@@ -1413,7 +1541,7 @@ function PipelinesSettings({data, setData, records = {}, onWorkflowOpen, target,
   /* Bulk Actions → Delete: the pipelines Delete allows (no records or workflows in them, not a record
      type's only one) — a record type always keeps one. */
   const pipelineBulk = useTableBulkDelete({rows, noun:'pipeline', skipNote:'in use',
-    canDelete:(r) => pipelineAdminCan(r.objectId, 'delete', r) && pipelineDeletable(r, records[r.objectId], data),
+    canDelete:(r) => pipelineAdminCan(r.objectId, 'delete', r) && pipelineDeletable(r, records[r.objectId], data) && !pipelineDealCount(r, records[r.objectId]),   // with records: one at a time, to move them
     remove:(ids) => setData(d => { let pls = d.pipelines || [];
       ids.forEach(id => { const p = pls.find(x => x.id === id); if(p && pls.some(x => x.objectId === p.objectId && x.id !== id)) pls = pls.filter(x => x.id !== id); });
       return {...d, pipelines:pls}; })});
@@ -1440,18 +1568,19 @@ function PipelinesSettings({data, setData, records = {}, onWorkflowOpen, target,
       </div>
     </SettingsPage>
     {open && <PipelinePanel key={`${open.id}-${open.workflow ? 'wf' : 'stages'}`} data={data} setData={setData} pipelineId={open.id} deals={records[((data.pipelines || []).find(p => p.id === open.id) || {}).objectId] || []}
-      startWorkflow={!!open.workflow} onClose={()=>setOpen(null)} onStub={setStub} onWorkflowOpen={onWorkflowOpen}/>}
+      startWorkflow={!!open.workflow} onClose={()=>setOpen(null)} onStub={setStub} onWorkflowOpen={onWorkflowOpen} updateRecords={updateRecords}/>}
     {creating && <NewPipelinePanel data={data} records={records} onCancel={()=>setCreating(false)}
       onSave={(p)=>{ setData(d => ({...d, pipelines:[...(d.pipelines || []), {...p, createdBy:CURRENT_USER.name}]})); setCreating(false); }}/>}
     {editingId && (() => { const pl = data.pipelines.find(p => p.id === editingId);
       return <EditPipelineModal pipeline={pl} setData={setData} onClose={()=>setEditingId(null)}
         taken={(data.pipelines || []).filter(p => p.objectId === pl.objectId && p.id !== pl.id).map(p => p.label.toLowerCase())}/>; })()}
-    {deletingId && <DeletePipelineModal pipeline={data.pipelines.find(p => p.id === deletingId)} setData={setData} onCancel={()=>setDeletingId(null)} onDeleted={()=>setDeletingId(null)}/>}
+    {deletingId && <DeletePipelineModal pipeline={data.pipelines.find(p => p.id === deletingId)} setData={setData} data={data} records={records[(data.pipelines.find(p => p.id === deletingId) || {}).objectId]} updateRecords={updateRecords}
+      onCancel={()=>setDeletingId(null)} onDeleted={()=>setDeletingId(null)}/>}
     {pipelineBulk.bulkModal}
     {stub && <StubPanel title={stub} onClose={()=>setStub(null)} zIndex={110}/>}
     </div>
   );
 }
 
-Object.assign(window, {referrerOf, referralsOf, referrerRecordProperty, REFERRAL_OBJECTS, LINK_STORE, linkStoreOf, setLinkAssociations, sameId, contactIdsOf, personIdOf, linkRule, linkRuleLimit, isLinked, linkedOf, canLink, withLinkId, withoutLinkId, linkPatch, withContactIds, linkBreaks, NEW_RECORD, mergeReportingOn, propertyShown, StageTypeSelect, CUSTOMER_PIPELINE_FOR_DEAL, REMOVED_PIPELINE_IDS, PipelinesSettings, DEFAULT_PIPELINES, objectPipelines, recordPipelines, recordInPipeline, DEAL_TYPES, LOST_REASONS, NOT_QUALIFIED_REASONS, PROPERTY_SET_VERSION, SYSTEM_PROPERTY_TYPES, PROPERTY_TYPES, RELATIONSHIP_TYPES, OBJECT_GROUPS, DEFAULT_DATA_MODEL, PropertyInput, storePropertyValue, inputPropertyValue,
+Object.assign(window, {withPropertyStages, ALWAYS_ENABLED_KEYS, propertyEnabled, propertyOn, withReachFrom, SHARED_PROPERTY_KEYS, CUSTOMER_STATUSES, recordEntryStage, inRecordPipeline, referrerOf, referralsOf, referrerRecordProperty, REFERRAL_OBJECTS, LINK_STORE, linkStoreOf, setLinkAssociations, sameId, contactIdsOf, personIdOf, linkRule, linkRuleLimit, isLinked, linkedOf, canLink, withLinkId, withoutLinkId, linkPatch, withContactIds, linkBreaks, NEW_RECORD, mergeReportingOn, propertyShown, StageTypeSelect, CUSTOMER_PIPELINE_FOR_DEAL, REMOVED_PIPELINE_IDS, PipelinesSettings, DEFAULT_PIPELINES, objectPipelines, recordPipelines, recordInPipeline, DEAL_TYPES, LOST_REASONS, NOT_QUALIFIED_REASONS, PROPERTY_SET_VERSION, SYSTEM_PROPERTY_TYPES, PROPERTY_TYPES, RELATIONSHIP_TYPES, OBJECT_GROUPS, DEFAULT_DATA_MODEL, PropertyInput, storePropertyValue, inputPropertyValue,
   isEmptyValue, migrateDataModel, leadTokenLabel, withLeadTokens, propertyFilterMeta, PROPERTY_HOLDERS, userDefaultProperties, customerDefaultProperties, customContactSchema, propertyFilterType, creationAssociations, RECORD_OBJECTS, objectFormProperties, ObjectsSettings, PropertiesSettings, inverseRelationship});

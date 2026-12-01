@@ -2,7 +2,7 @@
 
    Rows ticked in a table (the grid's selection) get a Bulk Actions dropdown beside the selection
    readout at the bottom of the table. A table offers only what it already does for one row:
-     Contacts, Deals, Customers — Enroll in Email Sequence, Edit Properties, Delete.
+     Leads, Deals, Customers — the record actions below, the same as the Board's.
      Other tables — Delete, where they delete a row today (Forms, Quotes, Services, Email
                     Templates and Sequences, Quote Templates, Playbooks, Customer Profile
                     forms, Records, Pipelines).
@@ -13,7 +13,7 @@
    dropdown while rows are ticked.
 
    Edit Properties: a side panel with the record type's editable properties (not its name, and not
-   Pipeline / Stage — those move with Move to Stage / Move to Pipeline on the Board). A
+   Pipeline / Stage — those move with Move to Stage / Move to Pipeline). A
    property the selected records share shows its value; one they differ on shows "Mixed values".
    Only the properties changed are written — to every selected record the person may edit (the
    others are skipped and counted). Delete: confirmed by typing Delete; records the person may not
@@ -21,16 +21,22 @@
    each record from now (as the workflow action does); records without an email address are skipped.
    Cc and Bcc typed there go on every email of the sequence, for each record enrolled.
 
-   The Board (Contacts, Deals — board.jsx) uses the same windows for a stage's records (its ⋯
-   menu) and for the cards ticked (its Bulk Actions), through `board(pipeline)`: only what the
-   record type supports is returned. On top of the table's three:
-     Add Workflow      the workflow builder, its context the board's pipeline and the stage.
+   Leads, Deals and Customers have the same record actions everywhere — a table's Bulk Actions,
+   the Board's selection bar and a stage's ⋯ menu (board.jsx, through `board(pipeline)`) — with
+   the same names, in this order (Mohsin 2026-11-27); one the record type can't do isn't shown:
      Email             one email written once in the composer, sent to each record (emails.jsx).
-     Move to Stage     a stage of the board's pipeline; records already there stay. Deals moved
-                       into a Lost stage: one Lost Reason asked once, for all (board.jsx
-                       askLostReason); Cancel moves none.
-     Move to Pipeline  another pipeline of the record type (records that reference a pipeline:
-                       Deals), into its first open stage — as the workflow action does.
+     Enroll in Email Sequence, then
+     Move to Pipeline  another pipeline the records sit in, entered at its first open stage — as
+                       the workflow action does. Only where a record type has more than one such
+                       manual pipeline (Leads too since 2026-11-27, once they have two; Type of
+                       Lead is a property's and isn't one).
+     Move to Stage     a Pipeline (asked only when the record type has more than one; filled in —
+                       the Board's, or the one every ticked record shares) and a Stage of it;
+                       records in another pipeline move into the one chosen; records already
+                       there stay. Into a Lost stage — any record type's, Type of Lead too: one
+                       Lost Reason asked once, for all (board.jsx askLostReason); Cancel moves none.
+     Edit Properties, Delete.
+   A stage's ⋯ menu also has Add Workflow: the builder, its context the board's pipeline and stage.
    Moves are written in one change through the page's `move` (the workflow engine): a record a
    Block Entry workflow keeps out stays where it was, and is counted; records the person may not
    move between stages are skipped and counted. */
@@ -121,7 +127,8 @@ function BulkEditPanel({data, object, records, onSave, onClose}){
 /* Enroll in Email Sequence — choose the sequence; the records with an email address are enrolled.
    Cc / Bcc (emails.jsx): copied on every email of the sequence. */
 function BulkEnrollModal({data, records, onEnroll, onCancel}){
-  const sequences = emailSequencesOf(data);
+  // Only the sequences the person may use (Templates → Email Sequences → Use, 2026-11-26).
+  const sequences = emailSequencesOf(data).filter(q => templateCan('emailSequences', 'use', q));
   const [seq, setSeq] = React.useState('');
   const [cc, setCc] = React.useState(''), [bcc, setBcc] = React.useState('');
   const withEmail = records.filter(r => String(r.email || '').trim()).length, without = records.length - withEmail;
@@ -150,6 +157,24 @@ function BulkMoveModal({title, label, placeholder, options, primary, note, onMov
     </StModal>, document.body);
 }
 
+/* Move to Stage — a Pipeline (only when the record type has more than one; filled in when every
+   record is in the same one) and a Stage of it. `stagesOf(pipelineId)`: its stage options. */
+function BulkStageModal({pipelines, initialPipeline, stagesOf, primary, note, onMove, onCancel}){
+  const [pl, setPl] = React.useState(initialPipeline || (pipelines.length === 1 ? pipelines[0].id : ''));
+  const [to, setTo] = React.useState('');
+  const line = note && note(pl, to);
+  return ReactDOM.createPortal(
+    <StModal title="Move to Stage" primary={primary} canSubmit={!!pl && !!to} onCancel={onCancel} onSubmit={()=>onMove(pl, to)}>
+      <div style={{display:'flex', flexDirection:'column', gap:12}}>
+        {pipelines.length > 1 && <div><label style={fieldLabel}>Pipeline<Req/></label>
+          <FormSelect value={pl} placeholder="Select pipeline" options={pipelines.map(p => ({value:p.id, label:p.label}))} onChange={(v)=>{ setPl(v); setTo(''); }}/></div>}
+        <div><label style={fieldLabel}>Stage<Req/></label>
+          <FormSelect value={to} placeholder="Select stage" options={pl ? stagesOf(pl) : []} onChange={setTo}/></div>
+        {line && <div style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.5}}>{line}</div>}
+      </div>
+    </StModal>, document.body);
+}
+
 /* A record table's bulk actions and their windows. `records`: the table's records; `update(ids,
    patch)` / `remove(ids)`: the table's own edit and delete (each record as it's edited or deleted
    today: owner history, unlinking, its activity). `move(ids, fn)`: the page's stage write for
@@ -161,65 +186,93 @@ function useRecordBulk({object, data, records, update, remove, move}){
   const [stub, setStub] = React.useState(null);
   const noun = (HUB_NOUN[object] || 'Record').toLowerCase();
   const pick = (ids) => records.filter(r => ids.some(id => String(id) === String(r.id)));
-  const bulkActions = (ids, clear) => [
-    {label:'Enroll in Email Sequence', onClick:()=>setBulk({kind:'enroll', ids, clear})},
-    {label:'Edit Properties', onClick:()=>setBulk({kind:'edit', ids, clear})},
-    {label:'Delete', danger:true, onClick:()=>setBulk({kind:'delete', ids, clear})},
-  ];
-  /* The Board's actions on the pipeline it shows (see the header): each takes the records' ids
-     and `clear` (the selection to empty once done); one the record type doesn't support is null. */
-  const otherPipelines = (pipeline) => recordPipelines(data, object).filter(p => p.id !== pipeline.id);
-  const board = (pipeline) => {
+  /* The actions, the same in a table's Bulk Actions, the Board's selection bar and a stage's ⋯
+     menu (Mohsin 2026-11-27): each takes the records' ids and `clear` (the selection to empty
+     once done); one the record type can't do is null. `pipeline`: the Board's (null in a table). */
+  const allPipelines = objectPipelines(data, object), heldPipelines = recordPipelines(data, object);
+  const actionsFor = (pipeline) => {
     const open = (kind) => (ids, clear) => setBulk({kind, ids, clear, pipeline});
     return {
-      workflow: hub && workflowsAvailableFor(object) && workflowCan('create')
-        ? (stage) => setBulk({kind:'workflow', workflow:newWorkflowDraft({object, pipeline:pipeline.id, stage:stage.id}, {type:'pipelineStage', pipelineId:pipeline.id, stageId:stage.id})}) : null,
-      enroll: open('enroll'),
-      email: hub ? (ids, clear) => hub.composeEmail({recipients:ids.map(id => ({object, id})), onSent:clear}) : null,
+      // Email and Enroll in Email Sequence: Tools → Emails → Create somewhere (2026-12-01, decision 3); each record is checked as it's sent to (the composer) or enrolled (below).
+      email: hub && canAddAny('email') ? (ids, clear) => hub.composeEmail({recipients:ids.map(id => ({object, id})), onSent:clear}) : null,
+      enroll: canAddAny('email') ? open('enroll') : null,
+      // Records sit in one of several pipelines (Deals, Customers today): somewhere else to go.
+      movePipeline: move && heldPipelines.length > 1 && (!pipeline || pipeline.source !== 'property') ? open('movePipeline') : null,
+      moveStage: move && allPipelines.length ? open('moveStage') : null,
       edit: open('edit'),
-      movePipeline: move && pipeline.source !== 'property' && otherPipelines(pipeline).length ? open('movePipeline') : null,
-      moveStage: move ? open('moveStage') : null,
       remove: open('delete'),
     };
   };
+  const ACTION_LABELS = [['email', 'Email'], ['enroll', 'Enroll in Email Sequence'], ['movePipeline', 'Move to Pipeline'], ['moveStage', 'Move to Stage'], ['edit', 'Edit Properties'], ['remove', 'Delete']];
+  const bulkActions = (ids, clear) => { const a = actionsFor(null);
+    return ACTION_LABELS.filter(([k]) => a[k]).map(([k, label]) => ({label, danger:k === 'remove', onClick:()=>a[k](ids, clear)})); };
+  // The Board: the same actions on its pipeline, and a stage's Add Workflow.
+  const board = (pipeline) => ({...actionsFor(pipeline),
+    workflow: hub && workflowsAvailableFor(object) && workflowCan('create')
+      ? (stage) => setBulk({kind:'workflow', workflow:newWorkflowDraft({object, pipeline:pipeline.id, stage:stage.id}, {type:'pipelineStage', pipelineId:pipeline.id, stageId:stage.id})}) : null});
   const toast = (m) => hub && hub.toast && hub.toast(m);
   const done = () => { if(bulk && bulk.clear) bulk.clear(); setBulk(null); };
   let modal = null;
   if(bulk && bulk.kind === 'workflow') modal = <WorkflowEditorOverlay data={hub.data} setData={hub.setData} workflow={bulk.workflow} onClose={()=>setBulk(null)} onStub={setStub}/>;
   else if(bulk && (bulk.kind === 'moveStage' || bulk.kind === 'movePipeline')){
-    const pl = bulk.pipeline, toPipeline = bulk.kind === 'movePipeline', chosen = pick(bulk.ids);
-    const may = chosen.filter(r => stageMoveCan(object, r)), skipped = chosen.length - may.length;
-    // The stage every record is already in isn't somewhere to move them.
-    const here = new Set(chosen.map(r => stageIdOf(pl, r)));
+    const toPipeline = bulk.kind === 'movePipeline', chosen = pick(bulk.ids);
+    // The pipeline every record is in (the Board's; in a table, the one they share), if any.
+    const held = [...new Set(chosen.map(r => r.pipeline))];
+    const shared = bulk.pipeline ? bulk.pipeline.id : allPipelines.length === 1 ? allPipelines[0].id
+      : held.length === 1 && heldPipelines.some(p => p.id === held[0]) ? held[0] : '';
     const entryStage = (p) => p && (p.stages.find(s => !isClosedStage(s)) || p.stages[0]);
-    const destOf = (to) => { const p = toPipeline ? otherPipelines(pl).find(x => x.id === to) : pl; return {p, stage: toPipeline ? entryStage(p) : p.stages.find(s => s.id === to)}; };
-    modal = <BulkMoveModal title={toPipeline ? 'Move to Pipeline' : 'Move to Stage'} label={toPipeline ? 'Pipeline' : 'Stage'} placeholder={toPipeline ? 'Select pipeline' : 'Select stage'}
-      options={toPipeline ? otherPipelines(pl).map(p => ({value:p.id, label:p.label})) : pl.stages.filter(s => !(here.size === 1 && here.has(s.id))).map(s => ({value:s.id, label:s.label}))}
-      primary={`Move ${bulkPlural(may.length, noun)}`} onCancel={()=>setBulk(null)}
-      note={(to) => [toPipeline && to && destOf(to).stage ? `They enter ${destOf(to).stage.label}.` : '', skipped ? `${bulkPlural(skipped, noun)} skipped (no permission).` : ''].filter(Boolean).join(' ')}
-      onMove={(to)=>{
-        const {p, stage} = destOf(to);
-        if(!p || !stage) return setBulk(null);
-        const list = may.filter(r => toPipeline || stageIdOf(pl, r) !== stage.id);
-        const write = (extra) => {
-          const res = list.length ? move(list.map(r => r.id), r => ({...withStage(p, r, stage.id), ...extra})) : null;
-          const blocked = res && res.blocked ? res.blocked.length : 0;
-          toast(`${bulkPlural(list.length - blocked, noun)} moved to ${toPipeline ? p.label : stage.label}${blocked ? ` · ${blocked} blocked by a workflow` : ''}${skipped ? ` · ${skipped} skipped (no permission)` : ''}`);
-          done();
-        };
-        // Deals into a Lost stage: one Lost Reason, asked once, for all of them (board.jsx); Cancel moves none.
-        const lost = object === 'deals' && list.length && lostStageMove(data, null, {pipeline:p.id, stage:stage.id});
-        if(!lost) return write({});
-        askLostReason(data, lost, (lostReason) => write({lostReason}));
-        setBulk(null);
-      }}/>;
+    const pipelineOf = (id) => allPipelines.find(p => p.id === id);
+    // Records → Pipelines (2026-12-01): Move Between Pipelines, or moving between the chosen pipeline's stages.
+    // Move to Stage into another pipeline moves the records between pipelines too: then Move Between Pipelines as well (2026-12-01, the audit).
+    const mayIn = (p) => chosen.filter(r => toPipeline ? pipelineMoveCan(object, r)
+      : stageMoveCan(object, r, p ? p.id : r.pipeline) && (!p || p.source === 'property' || recordInPipeline(p, r) || pipelineMoveCan(object, r)));
+    const may = mayIn(pipelineOf(shared)), skipped = chosen.length - may.length;
+    // A record already where it's sent stays (and isn't counted as moved).
+    const isThere = (r, p, stage) => toPipeline ? recordInPipeline(p, r) : stageIdOf(p, r) === stage.id;
+    const skipNote = skipped ? `${bulkPlural(skipped, noun)} skipped (no permission).` : '';
+    const run = (p, stage) => {
+      if(!p || !stage) return setBulk(null);
+      const mayHere = mayIn(p), skippedHere = chosen.length - mayHere.length, list = mayHere.filter(r => !isThere(r, p, stage));
+      const write = (extra) => {
+        const res = list.length ? move(list.map(r => r.id), r => ({...withStage(p, r, stage.id), ...extra})) : null;
+        const blocked = res && res.blocked ? res.blocked.length : 0;
+        toast(`${bulkPlural(list.length - blocked, noun)} moved to ${toPipeline ? p.label : stage.label}${blocked ? ` · ${blocked} blocked by a workflow` : ''}${skippedHere ? ` · ${skippedHere} skipped (no permission)` : ''}`);
+        done();
+      };
+      // Into a Lost stage: one Lost Reason, asked once, for all of them (board.jsx); Cancel moves none.
+      const lost = list.length && lostStageMove(data, null, withStage(p, {}, stage.id), object);
+      if(!lost) return write({});
+      askLostReason(data, lost, (lostReason) => write({lostReason}), undefined, object);
+      setBulk(null);
+    };
+    // Move to Pipeline: another pipeline the records sit in, entered at its first open stage.
+    const targets = heldPipelines.filter(p => !(held.length === 1 && p.id === held[0]));
+    modal = toPipeline ? <BulkMoveModal title="Move to Pipeline" label="Pipeline" placeholder="Select pipeline"
+        options={targets.map(p => ({value:p.id, label:p.label}))} primary={`Move ${bulkPlural(may.length, noun)}`} onCancel={()=>setBulk(null)}
+        note={(to) => [to && entryStage(pipelineOf(to)) ? `They enter ${entryStage(pipelineOf(to)).label}.` : '', skipNote].filter(Boolean).join(' ')}
+        onMove={(to)=>run(pipelineOf(to), entryStage(pipelineOf(to)))}/>
+      // Move to Stage: a pipeline (filled in when they share one), then its stage — the stage they're all in already isn't offered.
+      : <BulkStageModal pipelines={allPipelines} initialPipeline={shared} primary={`Move ${bulkPlural(may.length, noun)}`} onCancel={()=>setBulk(null)}
+        stagesOf={(id) => { const p = pipelineOf(id); if(!p) return []; const here = new Set(chosen.map(r => stageIdOf(p, r)));
+          return p.stages.filter(s => !(here.size === 1 && here.has(s.id))).map(s => ({value:s.id, label:s.label})); }}
+        note={(pl, to) => { const p = pipelineOf(pl);
+          const out = p && p.source !== 'property' && to ? chosen.filter(r => !recordInPipeline(p, r)).length : 0;
+          return [out ? `${bulkPlural(out, noun)} in another pipeline will move into ${p.label}.` : '', skipNote].filter(Boolean).join(' '); }}
+        onMove={(pl, to)=>{ const p = pipelineOf(pl); run(p, p && p.stages.find(s => s.id === to)); }}/>;
   }
   else if(bulk){
     const chosen = pick(bulk.ids);
     if(bulk.kind === 'edit') modal = <BulkEditPanel data={data} object={object} records={chosen} onClose={()=>setBulk(null)}
-      onSave={(patch)=>{ const ok = chosen.filter(r => recordCan(object, r, 'edit')), skipped = chosen.length - ok.length;
-        if(ok.length) update(ok.map(r => r.id), patch);
-        toast(`${bulkPlural(ok.length, noun)} updated${skipped ? ` · ${skipped} skipped (no permission)` : ''}`); done(); }}/>;
+      /* Values go to the records the person may edit; the owner, to those whose owner they may assign
+         (Administrative → Assign <Record> Owner — 2026-12-01; it went with Edit). */
+      onSave={(patch)=>{ const {owner, ...values} = patch, withOwner = 'owner' in patch, withValues = Object.keys(values).length > 0;
+        const mayEdit = (r) => withValues && recordCan(object, r, 'edit'), mayOwner = (r) => withOwner && ownerChangeCan(object, r);
+        const both = chosen.filter(r => mayEdit(r) && mayOwner(r)), onlyValues = chosen.filter(r => mayEdit(r) && !mayOwner(r)), onlyOwner = chosen.filter(r => !mayEdit(r) && mayOwner(r));
+        if(both.length) update(both.map(r => r.id), patch);
+        if(onlyValues.length) update(onlyValues.map(r => r.id), values);
+        if(onlyOwner.length) update(onlyOwner.map(r => r.id), {owner});
+        const done1 = both.length + onlyValues.length + onlyOwner.length, skipped = chosen.length - done1;
+        toast(`${bulkPlural(done1, noun)} updated${skipped ? ` · ${skipped} skipped (no permission)` : ''}`); done(); }}/>;
     // Delete: records with payments recorded are kept (they can't be deleted), as are those without permission.
     if(bulk.kind === 'delete'){ const may = chosen.filter(r => recordCan(object, r, 'delete')), ok = may.filter(r => !recordHasPayments(object, r.id));
       const noPerm = chosen.length - may.length, paid = may.length - ok.length;
@@ -227,12 +280,13 @@ function useRecordBulk({object, data, records, update, remove, move}){
         onConfirm={()=>{ if(ok.length) remove(ok.map(r => r.id));
           toast(`${bulkPlural(ok.length, noun)} deleted${noPerm ? ` · ${noPerm} skipped (no permission)` : ''}${paid ? ` · ${paid} kept (payments recorded)` : ''}`); done(); }}/>; }
     if(bulk.kind === 'enroll') modal = <BulkEnrollModal data={data} records={chosen} onCancel={()=>setBulk(null)}
-      onEnroll={(seqId, copies)=>{ const withEmail = chosen.filter(r => String(r.email || '').trim());
+      onEnroll={(seqId, copies)=>{ const may = chosen.filter(r => canAdd(object, r, 'email')), noPerm = chosen.length - may.length;   // Tools → Emails → Create on each record
+        const withEmail = may.filter(r => String(r.email || '').trim());
         const results = engineCtx ? withEmail.map(r => engineCtx.api.enrollInSequence(object === 'contacts' ? String(r.id) : r.id, seqId, copies)) : [];
-        const n = results.filter(x => x === 'enrolled').length, already = results.filter(x => x === 'already').length, noEmail = chosen.length - withEmail.length;
+        const n = results.filter(x => x === 'enrolled').length, already = results.filter(x => x === 'already').length, noEmail = may.length - withEmail.length;
         const seq = emailSequencesOf(data).find(q => q.id === seqId);
         // Records already in the sequence are skipped (their emails aren't scheduled twice).
-        toast(`${bulkPlural(n, noun)} enrolled in ${seq ? seq.name : 'the sequence'}${already ? ` · ${already} already enrolled` : ''}${noEmail ? ` · ${noEmail} skipped (no email)` : ''}`); done(); }}/>;
+        toast(`${bulkPlural(n, noun)} enrolled in ${seq ? seq.name : 'the sequence'}${already ? ` · ${already} already enrolled` : ''}${noEmail ? ` · ${noEmail} skipped (no email)` : ''}${noPerm ? ` · ${noPerm} skipped (no permission)` : ''}`); done(); }}/>;
   }
   return {bulkActions, board, bulkModal:<>{modal}{stub && <StubPanel title={stub} onClose={()=>setStub(null)}/>}</>};
 }

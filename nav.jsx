@@ -1,7 +1,8 @@
 /* HOF Pulse ERP — CRM navigation.
 
-   Default structure (product definition): Dashboard, then five expandable/collapsible groups —
-   Marketing, Pre-Sales, Sales, Tools, Administrative (Reports, Workflows, Settings). Settings is
+   Default structure (product definition): Dashboard and My Day (each shown by its permission —
+   2026-11-26, `navCan`), then five expandable/collapsible groups — Marketing, Pre-Sales, Sales,
+   Tools, Administrative (Reports, Team Call Performance, Workflows, Settings). Settings is
    always shown: it can't be hidden, nor can the Administrative group. In Marketing only Forms
    shows by default (Campaigns, SEO, Socials and Ads are hidden until an
    admin shows them — Edit Nav, or Settings → Navigation). Brand is a CRM Settings page
@@ -10,12 +11,15 @@
    bottom, opens Navigation Management: hide / unhide any entry or item, and reorder the
    top-level entries and the items inside each group (items stay in their group, so the
    hierarchy holds). Changes apply on Save, as in Settings → Navigation. The collapsed sidebar is the standard icons-only
-   rail with tooltips.
+   rail with tooltips. Since 2026-11-26 everyone has their own navigation, starting from the branch's:
+   Edit Nav changes one's own (Manage Own Navigation), Settings → Navigation the branch's (Edit
+   Branch Navigation) — app.jsx `userNavs`.
 
    Every item navigates; pages whose content isn't specified say so on the canvas. */
 
 const CRM_NAV_DEFAULT = () => ([
   {id:'dashboard', label:'Dashboard', icon:'dashboard', hidden:false},
+  {id:'myDay', label:'My Day', icon:'home', hidden:false},
   {id:'marketing', label:'Marketing', group:true, hidden:false, items:[
     {id:'campaigns',   label:'Campaigns',    icon:'campaigns', hidden:true},
     {id:'seo',         label:'SEO',          icon:'seo',       hidden:true},
@@ -43,6 +47,7 @@ const CRM_NAV_DEFAULT = () => ([
   // Services moved to Settings → Templates (a kind of template).
   {id:'automation', label:'Administrative', group:true, hidden:false, items:[
     {id:'reports',   label:'Reports',   icon:'analytical',   hidden:false},
+    {id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false},
     {id:'workflows', label:'Workflows', icon:'workflows',    hidden:false},
     {id:'settings',  label:'Settings',  icon:'settingsGear', hidden:false},
   ]},
@@ -51,25 +56,29 @@ const CRM_NAV_DEFAULT = () => ([
 const NAV_ALWAYS_SHOWN = ['settings', 'automation'];
 
 /* Settings' secondary navigation (product definition): three collapsible groups, in this
-   order. Ids are prefixed so they never collide with main-nav ids (Tasks, Calls, …). */
+   order. Ids are prefixed so they never collide with main-nav ids (Tasks, Calls, …).
+   Tools (2026-11-30, Mohsin) is the signed-in person's own: their Email, Calls, Meetings and
+   Calendar connections, their Booking Link and their Notifications — always theirs (no
+   permission; no company connections; My Settings is gone). */
 const CRM_SETTINGS_NAV = [
   {id:'settings.tools', label:'Tools', group:true, items:[
     {id:'settings.email',    label:'Email',    icon:'envelope'},
     {id:'settings.calls',    label:'Calls',    icon:'call'},
     {id:'settings.meetings', label:'Meetings', icon:'videoCamera'},
     {id:'settings.calendar', label:'Calendar', icon:'calendar'},
-    {id:'settings.tasks',    label:'Tasks',    icon:'tasks'},
+    {id:'settings.booking',  label:'Booking Link',  icon:'externalLink'},   // booking.jsx BookingLinkSettings
+    {id:'settings.notifications', label:'Notifications', icon:'notification'},   // notifications.jsx NotificationSettingsPage
   ]},
   {id:'settings.crm', label:'CRM Settings', group:true, items:[
-    {id:'settings.defaults',      label:'Defaults',      icon:'sliders'},
+    {id:'settings.defaults',      label:'General',       icon:'sliders'},   // General (2026-11-30; it was Defaults)
     {id:'settings.usersTeams',    label:'Users & Teams', icon:'usersThree'},
     {id:'settings.goals',         label:'Goals',         icon:'target'},
     {id:'settings.commission',    label:'Commission',    icon:'coins'},
-    {id:'settings.notifications', label:'Notifications', icon:'notification'},
     {id:'settings.ads',           label:'Ads',           icon:'ads'},   // lead ads: Meta accounts, pages and forms (ads.jsx, 2026-11-24)
     {id:'settings.navigation',    label:'Navigation',    icon:'listBullets'},
     {id:'settings.brand',         label:'Brand',         icon:'brand'},
     {id:'settings.sequenceEnrollments', label:'Sequence Control', icon:'forward'},
+    {id:'settings.history',       label:'Settings History', icon:'clock'},   // every Settings & Administration change (settingsHistory.jsx, 2026-11-26)
   ]},
   {id:'settings.data', label:'Data Management', group:true, items:[
     {id:'settings.objects',         label:'Records',          icon:'cube'},
@@ -87,10 +96,40 @@ const CRM_SETTINGS_NAV = [
    CRM opens on its Dashboard (or, if that's hidden in Edit Nav, the first page shown); Settings
    opens on its first page, Email. */
 const SETTINGS_DEFAULT_PAGE = 'settings.email';
+/* Which Settings pages the person may open (Edit Permissions, 2026-11-26) — a page's View, or any
+   of its ticks where it has no View. Tools' pages (one's own — 2026-11-30) aren't here: always open
+   (Notifications read-only without Edit own notification settings). */
+const anyTemplate = (kinds) => kinds.some(k => ['view', 'use'].some(a => templateCan(k, a)));
+const SETTINGS_PAGE_CAN = {
+  'settings.defaults':() => defaultsCan() || ratesCan(),
+  'settings.usersTeams':() => usersTeamsTabsFor().length > 0,
+  'settings.goals':() => goalsCan('view'), 'settings.commission':() => commissionCan('view'),
+  'settings.ads':() => adsCan('view'), 'settings.navigation':() => navBranchCan() || navOwnCan(), 'settings.brand':() => brandCan('view') || brandCan('signature'),
+  'settings.sequenceEnrollments':() => anyTemplate(['emailSequences']), 'settings.history':() => settingsHistoryCan(),
+  'settings.objects':() => adminRecordsCan('view'),
+  'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
+  'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),
+  'settings.customerProfile':() => anyTemplate(['profileForms']), 'settings.templates':() => anyTemplate(['emailTemplates', 'quoteTemplates']),
+  'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']), 'settings.services':() => anyTemplate(['services']),
+  'settings.importExport':() => typeof hubObjects !== 'function' || hubObjects().some(importExportCan) || importHistoryAllCan(),
+};
+const settingsPageCan = (id) => { const f = SETTINGS_PAGE_CAN[id]; return !f || !!f(); };
+const settingsPagesShown = () => CRM_SETTINGS_NAV.flatMap(g => g.items.map(x => x.id)).filter(settingsPageCan);
+// Settings shows while any of its pages may be opened; it opens on the first.
+const settingsAny = () => settingsPagesShown().length > 0;
+const settingsFirstPage = () => settingsPagesShown()[0] || SETTINGS_DEFAULT_PAGE;
+/* Who may see a navigation item (Edit Permissions, 2026-11-26): Dashboard and My Day — their own
+   switches; Team Call Performance — Spring → Team Call Performance; Workflows — Workflows → View;
+   Forms and Reports — any of theirs. */
+const navCan = (id) => id === 'settings' ? settingsAny() : id === 'dashboard' ? dashNavCan() : id === 'myDay' ? myDayNavCan() : id === 'callPerformance' ? springCan('callPerformance')
+  : id === 'workflows' ? workflowCan('view') : id === 'forms' ? formsAny() : id === 'reports' ? reportsAny()
+  // A record type's page: the type on and its View (2026-12-01); a Tools page: that tool's View on some record type.
+  : ['contacts', 'deals', 'customers'].includes(id) ? recordTypeCan(id) : TOOL_PAGE_TOOL[id] || id === 'emails' ? toolPageCan(id) : true;
+// The first page shown that the person may see — the Dashboard, else My Day (an employee), else the next.
 const crmDefaultPage = (nav) => {
   const shown = (list) => (list || []).filter(x => !x.hidden).flatMap(x => x.group ? shown(x.items) : [x.id]);
-  const ids = shown(nav).filter(id => id !== 'settings');
-  return ids.includes('dashboard') ? 'dashboard' : ids[0] || 'dashboard';
+  const ids = shown(nav).filter(id => id !== 'settings' && navCan(id));
+  return ids.includes('dashboard') ? 'dashboard' : ids[0] || settingsFirstPage();
 };
 const isSettingsPage = (id) => id === 'settings' || (typeof id === 'string' && id.startsWith('settings.'));
 
@@ -105,8 +144,10 @@ const OBJECT_NAV_ICONS = {contacts:'contacts', deals:'deals', customers:'custome
 const isObjectNavItem = (id) => !!OBJECT_NAV_ICONS[id] || String(id).startsWith('obj-');
 // Entries removed from the product (saved navigation may still list them): Lead Scoring.
 const REMOVED_NAV_IDS = ['leadScoring', 'services', 'brand'];   // Services: now Settings → Templates → Services; Brand: now Settings → Brand
-// Entries added to the product since a navigation was saved join their group, after `after`.
-const ADDED_NAV_ITEMS = [{group:'marketing', after:'ads', item:{id:'forms', label:'Forms', icon:'forms', hidden:false}},
+// Entries added to the product since a navigation was saved join their group, after `after` (no group: the top level).
+const ADDED_NAV_ITEMS = [{after:'dashboard', item:{id:'myDay', label:'My Day', icon:'home', hidden:false}},
+  {group:'automation', after:'reports', item:{id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false}},
+  {group:'marketing', after:'ads', item:{id:'forms', label:'Forms', icon:'forms', hidden:false}},
   {group:'tools', after:'quotes', item:{id:'documents', label:'Documents', icon:'files', hidden:false}},
   {group:'tools', after:'quotes', item:{id:'invoices', label:'Invoices', icon:'coins', hidden:false}}];
 // Groups renamed since a navigation was saved: the Automation group (once Workflows) is Administrative.
@@ -125,6 +166,7 @@ function navWithObjects(nav, objects){
       : [...admin.items, {id:'settings', label:'Settings', icon:'settingsGear', hidden:false}];
   } else if(top >= 0) next[top] = {...next[top], hidden:false};
   ADDED_NAV_ITEMS.forEach(({group, after, item}) => {
+    if(!group){ if(next.some(e => e.id === item.id)) return; const i = next.findIndex(e => e.id === after); next.splice(i >= 0 ? i + 1 : 0, 0, {...item}); return; }
     const g = next.find(e => e.id === group);
     if(!g || next.some(e => e.group && e.items.some(x => x.id === item.id))) return;
     const i = g.items.findIndex(x => x.id === after);
@@ -171,17 +213,6 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
 }
 
 /* A group: a small header that expands / collapses its items (always shown in the icon rail). */
-/* The Dashboard is "My Day" to an employee (2026-11-20; it was Home for a few hours): someone whose dashboard is Personal only
-   (dashboard.jsx dashIsHome — their Dashboard permissions give no Team or Company figure). Named
-   where it's shown, not in the saved navigation, which everyone shares. */
-const navIsHome = (e) => e.id === 'dashboard' && typeof dashIsHome === 'function' && dashIsHome();
-const navEntryLabel = (e) => navIsHome(e) ? 'My Day' : e.label;
-const navEntryIcon = (e) => navIsHome(e) ? 'home' : e.icon;
-/* …and the rest of their dashboard is Analytics, an item of its own above Reports (first in its group
-   when Reports is hidden) — theirs only, so shown here and not kept in the saved navigation. */
-const NAV_ANALYTICS = {id:'analytics', label:'Analytics', icon:'dashboard', hidden:false};
-const navWithAnalytics = (entries) => !(typeof dashIsHome === 'function' && dashIsHome()) ? entries : entries.map(e => { if(!e.group || e.id !== 'automation') return e;
-  const i = e.items.findIndex(x => x.id === 'reports'); return {...e, items:[...e.items.slice(0, Math.max(0, i)), NAV_ANALYTICS, ...e.items.slice(Math.max(0, i))]}; });
 function CrmNavGroup({group, active, collapsed, setActive, first}){
   const [open, setOpen] = React.useState(true);
   const items = group.items.filter(i => !i.hidden);
@@ -239,9 +270,9 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
     window.addEventListener('hof-spring', on); return () => window.removeEventListener('hof-spring', on);
   }, []);
   const [managing, setManaging] = React.useState(null);   // draft while Navigation Management is open
-  // Workflows shows only to those with Workflows → View (Edit Permissions).
-  const entries = navWithAnalytics((nav || CRM_NAV_DEFAULT()).filter(e => !e.hidden)
-    .map(e => e.group ? {...e, items:e.items.filter(x => x.id !== 'workflows' || workflowCan('view'))} : e));
+  // Only the items the person may see (navCan, above).
+  const entries = (nav || CRM_NAV_DEFAULT()).filter(e => !e.hidden && (e.group || navCan(e.id)))
+    .map(e => e.group ? {...e, items:e.items.filter(x => navCan(x.id))} : e);
 
   return (
     <div style={sidebarFrame(collapsed)}>
@@ -253,13 +284,14 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
       {entries.map((e, i) => e.group
         ? <CrmNavGroup key={e.id} group={e} active={active} collapsed={collapsed} setActive={setActive}/>
         : <div key={e.id} style={{marginTop: i > 0 && entries[i-1].group ? (collapsed ? 10 : 18) : 0}}>
-            <CrmNavItem icon={navEntryIcon(e)} label={navEntryLabel(e)} active={active===e.id} collapsed={collapsed} onClick={()=>setActive(e.id)}/>
+            <CrmNavItem icon={e.icon} label={e.label} active={active===e.id} collapsed={collapsed} onClick={()=>setActive(e.id)}/>
           </div>)}
       </div>
 
-      <div style={{height:1, background:T.border, margin:'0 0 8px', flexShrink:0}}/>
-      <CrmNavItem icon="edit" label="Edit Nav" active={false} collapsed={collapsed}
-        onClick={()=>setManaging(JSON.parse(JSON.stringify(nav || CRM_NAV_DEFAULT())))}/>
+      {/* Edit Nav: one's own navigation (Manage Own Navigation — 2026-11-26). */}
+      {setNav && <div style={{height:1, background:T.border, margin:'0 0 8px', flexShrink:0}}/>}
+      {setNav && <CrmNavItem icon="edit" label="Edit Nav" active={false} collapsed={collapsed}
+        onClick={()=>setManaging(JSON.parse(JSON.stringify(nav || CRM_NAV_DEFAULT())))}/>}
 
       {managing && (
         <NavManagementModal draft={managing} setDraft={setManaging}
@@ -332,7 +364,11 @@ function settingsSearch(data, query){
   const q = query.trim().toLowerCase();
   if(!q) return [];
   const words = q.split(/\s+/);
-  const scored = settingsSearchIndex(data).map(it => {
+  // Only what the person may open (2026-11-26).
+  const pipelineObject = (id) => ((data.pipelines || []).find(p => p.id === id) || {}).objectId;
+  const itemCan = (it) => settingsPageCan(it.page) && (it.kind === 'property' ? adminPropertyCan(it.objectId, 'view')
+    : it.kind === 'pipeline' || it.kind === 'stage' ? pipelineAdminCan(pipelineObject(it.pipelineId || it.id), 'view') : true);
+  const scored = settingsSearchIndex(data).filter(itemCan).map(it => {
     const n = it.name.toLowerCase(), all = `${n} ${it.meta.toLowerCase()}`;
     const score = n === q ? 0 : n.startsWith(q) ? 1 : n.split(/[^a-z0-9]+/).some(w => w.startsWith(q)) ? 2 : n.includes(q) ? 3 : words.every(w => all.includes(w)) ? 4 : null;
     return score === null ? null : {...it, score};
@@ -389,7 +425,8 @@ function CrmSettingsNav({active, setActive, onClose, data, onOpenEntity}){
       {data && <SettingsQuickSearch query={query} setQuery={setQuery} onKey={onKey}/>}
       <div role={query.trim() ? 'listbox' : undefined} style={{flex:1, minHeight:0, overflowY:'auto', margin:'0 -12px', padding:'0 12px 8px'}}>
         {query.trim() ? <SettingsSearchResults results={results} cursor={cursor} setCursor={setCursor} onOpen={open}/>
-          : CRM_SETTINGS_NAV.map((g, i) => <CrmNavGroup key={g.id} group={{...g, items:g.items.filter(x => !['settings.goals', 'settings.commission'].includes(x.id) || goalsCan('view'))}} active={active} setActive={setActive} first={i === 0}/>)}
+          : CRM_SETTINGS_NAV.map(g => ({...g, items:g.items.filter(x => settingsPageCan(x.id))})).filter(g => g.items.length)
+              .map((g, i) => <CrmNavGroup key={g.id} group={g} active={active} setActive={setActive} first={i === 0}/>)}
       </div>
     </div>
   );
@@ -433,7 +470,7 @@ function NavManagementList({draft, setDraft}){
   const setEntry = (id, next) => setDraft(d => d.map(e => e.id === id ? next : e));
   return draft.map((e, i) => (
     <div key={e.id} style={{marginBottom: e.group ? 6 : 2}}>
-      <NavManageRow label={navEntryLabel(e)} icon={e.group ? null : navEntryIcon(e)} group={e.group} hidden={e.hidden}
+      <NavManageRow label={e.label} icon={e.group ? null : e.icon} group={e.group} hidden={e.hidden}
         drag={drag.props(i)} dragOver={drag.over === i}
         onToggle={NAV_ALWAYS_SHOWN.includes(e.id) ? null : ()=>setEntry(e.id, {...e, hidden:!e.hidden})}/>
       {e.group && <NavGroupItems group={e} onChange={(g)=>setEntry(e.id, g)}/>}
@@ -441,23 +478,29 @@ function NavManagementList({draft, setDraft}){
   ));
 }
 
-/* Settings → Navigation: the same setup as Edit Nav (one navigation, either place changes it),
-   saved with the Settings pages' Cancel / Save. */
-function NavigationSettings({nav, setNav}){
+/* Settings → Navigation (two tabs since 2026-11-30, Mohsin): Company-wide Navigation — the branch's,
+   where everyone's own starts (2026-11-26), with Edit Branch Navigation — and Personal Navigation —
+   the person's own, the one Edit Nav (the sidebar) changes, with Manage Own Navigation. A tab shows
+   with its permission; Cancel / Save sit on the tab row (settings.jsx SettingsTabsRow). */
+function NavigationSettings({branchNav, setBranchNav, nav:ownNav, setNav:setOwnNav}){
+  const tabs = [navBranchCan() && {id:'company', label:'Company-wide Navigation'}, navOwnCan() && {id:'personal', label:'Personal Navigation'}].filter(Boolean);
+  const [picked, setTab] = React.useState(null);
+  const tab = (tabs.find(t => t.id === picked) || tabs[0] || {}).id;
+  const nav = tab === 'personal' ? ownNav : branchNav, setNav = tab === 'personal' ? setOwnNav : setBranchNav;
   const [draft, setDraft] = React.useState(nav);
   const dirty = JSON.stringify(draft) !== JSON.stringify(nav);
-  // Changed elsewhere (Edit Nav) while nothing's being edited here: show it.
+  // Changed elsewhere (Edit Nav) while nothing's being edited here, or the other tab opened: show it.
   const shown = React.useRef(nav);
   React.useEffect(() => {
-    if(JSON.stringify(draft) === JSON.stringify(shown.current)) setDraft(nav);
-    shown.current = nav;
-  }, [nav]);
+    if(JSON.stringify(draft) === JSON.stringify(shown.current) || shown.tab !== tab) setDraft(nav);
+    shown.current = nav; shown.tab = tab;
+  }, [nav, tab]);
   const actions = <>
     {dirty && <StSecondary label="Cancel" onClick={()=>setDraft(nav)}/>}
     <StCta label="Save" disabled={!dirty} onClick={()=>setNav(draft)}/>
   </>;
   return (
-    <SettingsPage actions={actions}>
+    <SettingsPage actions={actions} tabs={tabs.map(t => <UtTab key={t.id} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}>
       {/* The rows run the page's width, each row's eye (show / hide) at its far right. */}
       <NavManagementList draft={draft} setDraft={setDraft}/>
     </SettingsPage>
@@ -490,4 +533,4 @@ function NavManagementModal({draft, setDraft, onApply, onClose}){
   );
 }
 
-Object.assign(window, {SETTINGS_DEFAULT_PAGE, crmDefaultPage, NavigationSettings, NavManagementList, navWithObjects, CrmSettingsNav, CRM_SETTINGS_NAV, isSettingsPage, CrmSidebar, CRM_NAV_LABELS, CRM_NAV_DEFAULT});
+Object.assign(window, {settingsPageCan, settingsAny, settingsFirstPage, navCan, SETTINGS_DEFAULT_PAGE, crmDefaultPage, NavigationSettings, NavManagementList, navWithObjects, CrmSettingsNav, CRM_SETTINGS_NAV, isSettingsPage, CrmSidebar, CRM_NAV_LABELS, CRM_NAV_DEFAULT});

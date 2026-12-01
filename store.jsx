@@ -46,10 +46,12 @@ const DB = (() => {
   const channel = (() => { try { return new BroadcastChannel('hof-erp-saves'); } catch(e){ return null; } })();
   if(channel) channel.onmessage = (e) => { const m = e.data || {}; if(m.tab !== TAB && held.has(m.key)) goStale(); };
   const announce = (k) => { if(channel && own(k)) try { channel.postMessage({key:k, tab:TAB}); } catch(e){} };
-  let cache = null;
+  let cache = null, connections = false;
   try {
     const [x, go] = http('GET', '/api/kv', null, false); go();
     if(x.status === 200 && /json/.test(x.getResponseHeader('Content-Type') || '')) cache = JSON.parse(x.responseText);
+    // A server that connects real mailboxes and calendars says so; any other runs the design copy (mocks).
+    connections = x.status === 200 && x.getResponseHeader('X-Pulse-Connections') === '1';
   } catch(e){}
   if(!cache){
     const waiting = new Map();   // key → the value still to be written (a failed save tries again)
@@ -93,7 +95,7 @@ const DB = (() => {
     if(sync) done();
   };
   return {
-    sqlite:true,
+    sqlite:true, connections,
     getItem:(k) => { hold(k); return Object.prototype.hasOwnProperty.call(cache, k) ? cache[k] : null; },
     setItem:(k, v) => { v = String(v); hold(k); if(frozen(k) || cache[k] === v) return; cache[k] = v; send('PUT', k, v); },
     removeItem:(k) => { if(frozen(k) || !(k in cache)) return; delete cache[k]; send('DELETE', k, null); },
@@ -138,8 +140,15 @@ const DB = (() => {
 const ORG_KEY = 'hof-erp-org-v1';
 const BROWSER_KEY = 'hof-erp-browser-v1';
 // `openCrm`: the page starts in the CRM (a switch from inside it); `timeZones`: each person's pick in the profile menu, by email.
-const BROWSER_FIELDS = ['crmId', 'peopleId', 'openCrm', 'session', 'accounts', 'timeZones'];
+// `lastRoute`: the address this browser was last on (router.jsx) — where a new tab opens.
+const BROWSER_FIELDS = ['crmId', 'peopleId', 'openCrm', 'session', 'accounts', 'timeZones', 'lastRoute'];
 const browserState = (() => { try { return JSON.parse(window.localStorage.getItem(BROWSER_KEY) || 'null'); } catch(e){ return null; } })();
+/* The place to open (router.jsx, 2026-11-30): the address's "#/…" route; with no hash at all, the
+   last one this browser was on; a public link (#f~ #s~ #q~) has none. A CRM or People route names
+   the branch to load — it wins over the branch this browser had open. */
+const ROUTE_HASH_AT_LOAD = (() => { const h = window.location.hash || ''; if(/^#\//.test(h)) return h; if(h && h !== '#') return null;
+  const last = browserState && browserState.lastRoute; return typeof last === 'string' && /^#\//.test(last) ? last : null; })();
+const routeBranchAtLoad = (area) => { const m = new RegExp('^#/' + area + '/([^/?]+)').exec(ROUTE_HASH_AT_LOAD || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch(e){ return null; } };
 const DEFAULT_BRAND = () => ({primary:'#15141B', secondary:'#FF0004'});
 // HOF's brand colours: black primary, blue secondary.
 const HOF_BRAND = () => ({primary:'#000000', secondary:'#1869EC'});
@@ -218,16 +227,35 @@ const ORG_REGISTRY = (() => {
   // The Partners branch is Redberry Consultancy, with its own brand (once: a branch still named Partners, without a brand).
   const renamed = (list) => list.map(c => c.id === CRM_PARTNERS && c.name === 'Partners' && !c.brand ? {...c, name:'Redberry Consultancy', brand:REDBERRY_BRAND()} : c);
   const reg = {org:{...DEFAULT_ORG(), ...((r && r.org) || {})}, crm: r && Array.isArray(r.crm) && r.crm.length ? renamed(r.crm) : DEFAULT_CRM_INSTANCES(),
-    people: r && Array.isArray(r.people) && r.people.length ? r.people : DEFAULT_PEOPLE_INSTANCES(), branches:{...DEFAULT_MODULE_BRANCHES(), ...((r && r.branches) || {})}, users:(r && r.users) || DEFAULT_ORG_USERS(), layout:ORG_LAYOUT};
+    people: r && Array.isArray(r.people) && r.people.length ? r.people : DEFAULT_PEOPLE_INSTANCES(), branches:{...DEFAULT_MODULE_BRANCHES(), ...((r && r.branches) || {})}, users:(r && r.users) || DEFAULT_ORG_USERS(),
+    erpAdmins:(r && r.erpAdmins) || [], layout:ORG_LAYOUT};   // the ERP Admins invited (workspaces.jsx ERP_ADMIN)
   const b = browserState || legacy || {}, crmOf = (id) => reg.crm.some(c => c.id === id) ? id : reg.crm.some(c => c.id === LEGACY_CRM_OF[id]) ? LEGACY_CRM_OF[id] : null;
-  const crmId = crmOf(b.crmId) || crmOf(b.activeId) || reg.crm[0].id;
-  const peopleId = reg.people.some(p => p.id === b.peopleId) ? b.peopleId : reg.people[0].id;   // the open People branch
-  const out = {...reg, crmId, peopleId, openCrm:!!b.openCrm, session:b.session || null, accounts:b.accounts || [], timeZones:b.timeZones || {}};
+  const routeCrm = reg.crm.some(c => c.id === routeBranchAtLoad('crm')) ? routeBranchAtLoad('crm') : null, routePeople = routeBranchAtLoad('people');
+  const crmId = routeCrm || crmOf(b.crmId) || crmOf(b.activeId) || reg.crm[0].id;
+  const peopleId = reg.people.some(p => p.id === routePeople) ? routePeople : reg.people.some(p => p.id === b.peopleId) ? b.peopleId : reg.people[0].id;   // the open People branch
+  const out = {...reg, crmId, peopleId, openCrm:!!b.openCrm, session:b.session || null, accounts:b.accounts || [], timeZones:b.timeZones || {}, lastRoute:b.lastRoute || null};
   // Migrated, renamed (or nothing saved yet): saved now, so every browser and tab reads the same.
   if(!readStore(ORG_KEY) || (r && Array.isArray(r.crm) && JSON.stringify(r.crm) !== JSON.stringify(reg.crm))){ try { DB.setItem(ORG_KEY, JSON.stringify(Object.fromEntries(Object.entries(out).filter(([k]) => !BROWSER_FIELDS.includes(k))))); DB.flush(); } catch(e){ console.warn('HOF ERP: could not save the organization', e); } }
   return out;
 })();
 const ACTIVE_CRM = ORG_REGISTRY.crm.find(c => c.id === ORG_REGISTRY.crmId) || ORG_REGISTRY.crm[0];
+/* Act As (2026-12-01, Mohsin — the Compliance preset's permission, usersTeams.jsx actAsCan): this
+   browser's session is another user's, opened by `actingAs` {id, name, email, preset} — who is acting.
+   A full stand-in: the CRM reads as that user, with their permissions and their own settings. What's
+   recorded shows as theirs with the actor's preset in brackets — "Ali Noor (Compliance)" (actorName;
+   app.jsx stamps activities and replies). Exit (the header's chip) signs the actor back in. */
+const ACTING_AS = (ORG_REGISTRY.session && ORG_REGISTRY.session.actingAs) || null;
+const actorName = () => ACTING_AS ? `${CURRENT_USER.name} (${ACTING_AS.preset || 'Compliance'})` : CURRENT_USER.name;
+const settingsRouteOf = (crmId) => `#/crm/${crmId}/settings/users-teams?tab=users`;
+function startActingAs(user, actor){
+  if(!user || !user.email || !actor || ACTING_AS) return;
+  reloadInto({session:{email:user.email, signedInAt:Date.now(), actingAs:{id:actor.id, name:actor.name, email:actor.email, preset:actor.preset || ''}}, openCrm:true});
+}
+function stopActingAs(){
+  if(!ACTING_AS) return;
+  try { history.replaceState(null, '', settingsRouteOf(ORG_REGISTRY.crmId)); } catch(e){}
+  reloadInto({session:{email:ACTING_AS.email, signedInAt:Date.now()}, openCrm:true});
+}
 // The open CRM branch's template (its CRM setup when it starts), if it was made from one.
 const CRM_TEMPLATE = ACTIVE_CRM.template || null;
 /* This browser's choices (BROWSER_KEY) in its localStorage; false when they couldn't be saved.
@@ -251,7 +279,10 @@ function saveOrgRegistry(patch){
   return saved;
 }
 // Opening another CRM branch (or signing in or out) loads its own store: the page starts over.
-function reloadInto(patch){ if(appStoreTimer) writeAppStore(); saveOrgRegistry(patch); DB.flush(); window.location.reload(); }
+// Another branch: the address names it first (router.jsx routeToBranch — a history entry when the person switched).
+function reloadInto(patch){ if(appStoreTimer) writeAppStore(); saveOrgRegistry(patch);
+  if(patch && patch.crmId && typeof routeToBranch === 'function') routeToBranch(patch.crmId, !!patch.openCrm);
+  DB.flush(); window.location.reload(); }
 // The open CRM branch's brand (CRM → Settings → Brand; without its own, the Organization's), its colours filled in — quotations, documents, emails.
 const crmBrandOf = (crmId) => { const c = ORG_REGISTRY.crm.find(x => x.id === crmId); return (c && c.brand) || ORG_REGISTRY.org.brand || {}; };
 const orgBrand = () => { const b = crmBrandOf(ORG_REGISTRY.crmId); return {...b, name:ORG_REGISTRY.org.name, colors:{...DEFAULT_BRAND(), ...(b.colors || {})}}; };
@@ -340,5 +371,5 @@ const isPeopleValues = (values) => (values || []).some(v => USER_DIRECTORY.some(
 // A user reference as an ID: an ID stays, a name is looked up, anything else is no user.
 const userIdOf = (v, users = USER_DIRECTORY) => { if(!v) return ''; if(users.some(u => u.id === v)) return v; const u = users.find(x => x.name === v); return u ? u.id : ''; };
 
-Object.assign(window, {DB, crmStoreKey, peopleStoreKey, readStore, writeStore, APP_STORE_KEY, freezeAppStore, CRM_TEMPLATE, ORG_REGISTRY, ACTIVE_CRM, ORG_ROLES, CRM_MIGRATION, CRM_PARTNERS, CRM_PACK, PEOPLE_PAKISTAN, PEOPLE_DUBAI, LEGACY_CRM_OF,
+Object.assign(window, {DB, BROWSER_KEY, ROUTE_HASH_AT_LOAD, crmStoreKey, peopleStoreKey, readStore, writeStore, APP_STORE_KEY, freezeAppStore, CRM_TEMPLATE, ORG_REGISTRY, ACTIVE_CRM, ORG_ROLES, CRM_MIGRATION, CRM_PARTNERS, CRM_PACK, PEOPLE_PAKISTAN, PEOPLE_DUBAI, LEGACY_CRM_OF,
   DEFAULT_BRAND, HOF_BRAND, saveOrgRegistry, reloadInto, orgBrand, APP_SAVED, persistSlice, usePersistedState, savedSlice, resetAppStore, newRecordId, peekRecordId, ensureIdFloor, idFloorOf, setUserDirectory, setTeamDirectory, isTeamValue, teamValueMembers, expandTeamValues, teamFilterOptions, isPeopleValues, userLabel, userIdOf, writeAppStore});

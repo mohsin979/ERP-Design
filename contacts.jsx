@@ -8,7 +8,17 @@
    2 to 3 properties into one column kept with the view (`mergedColumns`, see MERGE_PREFIX).
    Create Referral Lead (2026-11-23, a lead's and a customer's ⋯ menu): the Add Lead form under that
    title (ReferralLeadForm); the saved lead keeps the record it was created from (`referredBy`) —
-   shown as Referred By (a link, in the table and the side panel) and on that record's Referrals tab. */
+   shown as Referred By (a link, in the table and the side panel) and on that record's Referrals tab.
+   Leads as Deals (2026-11-27): manual pipelines too — Lead Pipeline / Lead Stage on the forms
+   (leadFormOptions), the table (by name, leadListRow) and the board (a manual pipeline shows the
+   leads in it), beside Type of Lead; a move into a Lost stage asks the Lost Reason (board drag, Edit
+   form); Status shows as a pill.
+   Third pass (2026-11-27): calls go through the one call window (recordHub.jsx hub.startCall, Run
+   Customer Profile there); Create Deal's profile offer is the hub's (offerProfile); the name carries
+   its workflow violations (DealPromptMarker) in the table and on the card, and Workflow Violations
+   reads the pipelines in view as Deals' does; every word naming the record type is its name
+   (typeSingular / typePlural / typeNoun). The grid's schema may give `emptyTitle` — what an empty
+   list cut down before the grid says ("No sent quotes"). */
 
 /* 30 sample rows — enough to actually exercise 25-per-page pagination (page 1 full, page 2
    with the remainder) rather than a single trivial page. */
@@ -133,13 +143,17 @@ const CONTACT_PROPERTIES = [
      property, so it is also selectable as a column and usable as a filter — that is the point
      of a property-based pipeline: the board and the table read the same field. */
   {key:'contactType',   label:'Type of Lead',       width:190},
+  // The lead's manual pipeline and its stage (2026-11-27) — while Leads have a manual pipeline (dataModel.jsx propertyShown).
+  {key:'pipeline',      label:'Lead Pipeline',      width:170},
+  {key:'stage',         label:'Lead Stage',         width:190},
   {key:'jobTitle',      label:'Job Title',          width:190},
-  {key:'company',       label:'Company Name',       width:200},
+  {key:'company',       label:'Company',            width:200},
   {key:'industry',      label:'Industry',           width:170},
   {key:'source',        label:'Lead Source',        width:160},
-  {key:'leadStatus',    label:'Lead Status',        width:150},
+  {key:'leadStatus',    label:'Status',             width:150},
   // Why the lead doesn't qualify (2026-11-20): from a call's outcome Connected, not qualified (dataModel.jsx).
   {key:'notQualifiedReason', label:'Not Qualified Reason', width:200},
+  {key:'lostReason',    label:'Lost Reason',        width:200},
   {key:'owner',         label:'Lead Owner',         width:170},
   {key:'ownerAssigned', label:'Owner Assignment Date', width:230},
   {key:'deals',         label:'Associated Deal',    width:200},
@@ -147,6 +161,7 @@ const CONTACT_PROPERTIES = [
   {key:'created',       label:'Created Date',       width:150},
   {key:'lastActivity',  label:'Last Activity Date', width:170},
   {key:'lastContacted', label:'Last Contacted',     width:170},
+  {key:'nextActivity',  label:'Next Activity Date', width:170},
   // Archived (not one of the defined Contact properties): hidden everywhere, values kept.
   {key:'lifecycle',     label:'Lifecycle Stage',    width:170},
 ];
@@ -161,7 +176,7 @@ const ACTIONS_WIDTH = 120;
 const MAX_FROZEN = 4;        // Contact and Actions are frozen by default and both count
 
 /* BASE_COLUMNS stays the default selected set (kept as the name the rest of the file uses). */
-const BASE_COLUMNS = CONTACT_PROPERTIES.slice(0, 8);
+const BASE_COLUMNS = ['name', 'email', 'phone', 'country', 'city', 'contactType', 'jobTitle', 'company'].map(propByKey);
 
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
@@ -256,7 +271,7 @@ const selectValues = (key, values = SELECT_VALUES) => values[key] || [];
    available width, so they run right up to Actions, which stays fixed at the far right; when they're wider than the
    space they keep their own widths and the table scrolls. */
 const CONTACTS_SCHEMA = {properties:CONTACT_PROPERTIES, filterProps:FILTER_PROPS, selectValues:SELECT_VALUES,
-  noun:'lead', searchKeys:['name', 'email'], boards:true, selectable:true, fillWidth:true, canCreateProperty:true};
+  noun:'lead', searchKeys:RECORD_SEARCH_KEYS, boards:true, selectable:true, fillWidth:true, canCreateProperty:true};
 const RecordSchema = React.createContext(null);
 const resolveRecordSchema = (sc) => {
   const byKey = (k) => sc.properties.find(p => p.key === k) || (sc.extendedObject ? extendedPropOf(k) : undefined);
@@ -537,7 +552,11 @@ const recordScopeFilterProps = (data) => [['profile', EXT_PROFILE_LABEL], ['acco
       : scope === 'form' ? (WF_LIVE.forms || []).find(x => f.key.startsWith(`prop:ans~${x.id}~`)) : null;
     const label = form && f.label.startsWith(`${form.name} · `) ? f.label.slice(form.name.length + 3) : f.label;
     const prop = {...base, key, label, options:(base.options || []).map(o => o && typeof o === 'object' ? o.value : o)};
-    return {...propertyFilterMeta(prop), section, ...(form ? {group:form.name} : {}), read:(row) => f.many ? f.many({deal:row, data}) : f.get({deal:row, data}), all:!!f.all};
+    /* What the person may not see isn't filtered on either (2026-12-01, the audit): an Accounting
+       figure needs View Payment Plans on the row's record, a profile answer its View tick. */
+    const pf = scope === 'profile' && /^prop:form\.([^.]+)\.(.+)$/.exec(f.key);
+    const hidden = (row) => scope === 'accounting' ? !paymentTermsCan('view', recordObjectOf(row.id), row) : pf ? !profilePropViewCan(pf[1], pf[2]) : false;
+    return {...propertyFilterMeta(prop), section, ...(form ? {group:form.name} : {}), read:(row) => hidden(row) ? (f.many ? [] : '') : f.many ? f.many({deal:row, data}) : f.get({deal:row, data}), all:!!f.all};
   }).filter(Boolean));
 /* With the Customer Profile and Accounting Properties: as filters, and as columns a table can show
    (`extendedObject` — extendedProps.jsx; read-only). */
@@ -1002,7 +1021,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                            frozenLeft=0, frozenRight=0, actionsFrozen=true, rowsPerPage=25, resetKey, columnWidths, setColumnWidths, loading,
                            mergedColumns, onRenameMerged}){
   const {propByKey:schemaPropByKey, colWidth:schemaColWidth, renderCell, renderActions, noun, nounPlural, searchKeys, selectable, fillWidth, onRowReorder,
-         pinGutter = true, paginate = true, ordered = false, bulkActions, actionsWidth, recordObject, noActions = false} = useRecordSchema();
+         pinGutter = true, paginate = true, ordered = false, bulkActions, actionsWidth, recordObject, noActions = false, emptyTitle} = useRecordSchema();
   /* `recordObject` (Contacts, Deals, Customers — 2026-11-19): the name starts with the record's
      avatar (its Avatar property: photo, else first letter); the email and phone are blue links — a
      new email to the record, a call to it. */
@@ -1215,10 +1234,14 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
   const cellContent = (key, row) => {
     const content = plainContent(key, row), own = renderCell && renderCell(key, row) !== undefined;
     if(recordObject && key === 'name') return <span style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%', verticalAlign:'middle'}}><RecordAvatar name={row.name} photo={row.photo}/>{content}</span>;
+    // Merge Status with its action — Merge or Split (merge.jsx MergeStatusValue, 2026-11-27).
+    if(recordObject && hub && !own && key === 'mergeStatus' && row.mergeStatus) return <MergeStatusValue object={recordObject} id={row.id} value={row.mergeStatus}/>;
     if(recordObject && hub && !own && (key === 'email' || key === 'phone') && String(formatValue(row[key]) || '').trim())
       return <button type="button" className={REACH_LINK_CLASS} title={key === 'email' ? 'Email' : 'Call'} onMouseDown={e=>e.stopPropagation()}
         onClick={e=>{ e.stopPropagation(); key === 'email' ? hub.composeEmail({object:recordObject, id:row.id}) : hub.startCall({object:recordObject, id:row.id}); }}
         style={{border:'none', background:'transparent', padding:0, font:'inherit', cursor:'pointer', maxWidth:'100%', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', textAlign:'left'}}>{content}</button>;
+    // A URL property's web address: a blue link, as an email is, opening it in a new tab (2026-11-30).
+    if(!own && urlProp(propByKey(key))){ const href = urlHref(row[key]); if(href) return <UrlLink href={href}>{content}</UrlLink>; }
     return content;
   };
   const cellEmpty = (key, row) => { const c = plainContent(key, row); return c === '—' || c == null || c === ''; };
@@ -1358,12 +1381,13 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
             </tr>
           ))}
           {/* Filters can now empty the grid too, so this no longer always blames the search
-              box — quoting an empty search term read as: No contacts match "" */}
+              box — quoting an empty search term read as: No contacts match "" — and a list cut down
+              before the grid (a status tab) says so through the schema's `emptyTitle` ("No sent quotes"). */}
           {sortedRows.length === 0 && (
             /* The illustrated empty state, kept in view while the table scrolls sideways. */
             <tr><td colSpan={displayOrder.length + (gutterOn ? 2 : 1)} style={{padding:0}}>
               <div style={{position:'sticky', left:0, width: boxW || '100%'}}>
-                <EmptyState compact title={rows.length === 0 ? `No ${plural} yet` : search ? `No ${plural} match "${search}"` : `No ${plural} match the current filters`}/>
+                <EmptyState compact title={rows.length === 0 ? (emptyTitle || `No ${plural} yet`) : search ? `No ${plural} match "${search}"` : `No ${plural} match the current filters`}/>
               </div>
             </td></tr>
           )}
@@ -1793,7 +1817,7 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
   useEscapeClose(onClose);
   // A side panel like the others: beneath the app header, the title at the left and × at the right.
   return (
-    <ContentSidePanel width={400} zIndex={90} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_SMALL} zIndex={90} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
         <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{flex:1, fontSize:15, fontWeight:600, color:T.attioText}}>Layout Settings</span>
@@ -1948,7 +1972,7 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
         onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
         style={{padding:'7px 10px 7px 30px', fontSize:13, border:`1px solid ${T.borderStrong}`, borderRadius:8, width:'100%', fontFamily:'inherit', ...(inputStyle || {})}}/>
       {/* Pressing in the dropdown keeps the field focused, so the click lands. */}
-      {focused && (
+      {focused && springCan('search') && (
         <div onMouseDown={e=>e.preventDefault()} style={{position:'absolute', top:'calc(100% + 4px)', left:0, width:'100%', zIndex:60,
           background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:8, boxShadow:'0 8px 24px rgba(16,24,40,.10)', padding:4}}>
           {/* A Spring action: its mark on Spring's slight orange ground (shared.jsx SPRING, 2026-11-23). */}
@@ -1965,7 +1989,11 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
    `oneRow` (Overview → Activity, 2026-11-18): no search row — the search sits beside the
    section's title (ToolbarSearch) and Filters right after the view pills. */
 /* `searchInRow` (with `oneRow` — a record's activity, 2026-11-19): the search first in the row, Filters beside it. */
-function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false}){
+/* `primaryViews` (2026-11-30, Mohsin): the views are the page's FIRST row (a Settings page with no
+   tabs above them — Sequence Control, Settings History, Records, Properties, Pipelines …): they
+   read as the primary, underlined tabs (UtTab) on their line, the row's buttons at its right — the
+   filled pills are for views under a page's tabs. */
+function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false}){
   const [showFilters, setShowFilters] = React.useState(false);
   const pad = TOOLBAR_INSETS[inset] || TOOLBAR_INSETS.page;
   const filterButton = (<>
@@ -1992,7 +2020,7 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
     <div style={{display:'flex', alignItems:'center', gap:8, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       {searchInRow && <ToolbarSearch search={search} onSearch={onSearch} placeholder={searchPlaceholder}/>}
       <div style={{display:'flex', alignItems:'center', gap:8, flex:'0 1 auto', minWidth:0, overflowX:'auto'}}>
-        {views.map(v => <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>)}
+        {views.map(v => <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>)}
       </div>
       {filterButton}
       <div style={{flex:1}}/>
@@ -2005,18 +2033,29 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
     {/* Row 1. No page title — the CRM navigation already provides that context. The view pills
         scroll horizontally on their own; Layout Settings and Save View sit outside that scrolling
         wrapper so their menus are never clipped by it. */}
+    {primaryViews ? (
+      <div style={{padding:'12px 16px 0'}}>
+        <div style={{display:'flex', alignItems:'flex-end', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
+          <div style={{display:'flex', alignItems:'flex-end', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
+            {views.map(v => <UtTab key={v.id} label={v.name} active={activeViewId === v.id} onClick={()=>onSelectView(v.id)}/>)}
+          </div>
+          {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0, paddingBottom:8}}>{viewControls}</div>}
+          {controls && <div style={{display:'flex', alignItems:'center', gap:10, flexShrink:0, paddingBottom:8}}>{controls}</div>}
+        </div>
+      </div>
+    ) :
     <div style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       <div style={{display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
         {views.map(v => {
           const isActive = activeViewId === v.id;
           return (
-            <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>
+            <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>
           );
         })}
       </div>
       {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{viewControls}</div>}
       {controls && <div style={{display:'flex', alignItems:'center', gap:10, flexShrink:0}}>{controls}</div>}
-    </div>
+    </div>}
 
     {/* Row 2: Search + Filters */}
     <div style={{display:'flex', alignItems:'center', gap:10, padding:pad.row2, borderBottom:`1px solid ${T.border}`}}>
@@ -2034,15 +2073,24 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
    user ID). Everything else starts empty; Create Date is today; created by hand → Source Manual. */
 const newContactRecord = (id, vals) => ({
   id, name:'', email:'', phone:'', owner:'', contactType:'', company:'', industry:'', leadStatus:'', lastActivity:'', jobTitle:'', lifecycle:'',
-  city:'', country:'', source:'Manual', lastContacted:'', dealCount:0, ...vals, created:todayLabel(),
+  city:'', country:'', source:'Manual', lastContacted:'', dealCount:0, ...vals, created:storePropertyValue('Date & time', new Date()),   // Created Date: a date and time (2026-11-27)
 });
+/* The Add / Edit Lead form's choices and rule (2026-11-27): owners and Type of Lead as before; Lead
+   Pipeline and Lead Stage as on the Deal form (deals.jsx pipelineFormOptions / pipelineFormAdjust). */
+const leadFormOptions = (data, owners) => (p, v) => p.key === 'owner' ? owners : p.key === 'contactType' ? CONTACT_TYPE_STAGES.map(st => st.value)
+  : data ? pipelineFormOptions(data, 'contacts')(p, v || {}) : undefined;
+const leadFormAdjust = (data) => data ? pipelineFormAdjust(data, 'contacts') : undefined;
+/* A lead as a list, filter and export row: its Lead Pipeline and Lead Stage by name (the lead keeps
+   ids, which the board reads). */
+const leadListRow = (c) => c && c.pipeline ? {...c, pipeline:pipelineValueText('contacts', 'pipeline', c), stage:pipelineValueText('contacts', 'stage', c)} : c;
 
 /* A contact as the screens show it: the owner (a user ID on the record) as the user's name, with
    the ID kept as `ownerId`. Lists, boards, filters and the contact page read these rows; changes
    are written to the record (owner as an ID). */
 const contactView = (c) => c && {...c, owner:userLabel(c.owner), ownerId:c.owner};
 // Activated users as owner options (value: the user ID).
-const ownerUserOptions = (users) => (users || []).filter(u => u.status === 'Activated').map(u => ({value:u.id, label:u.name}));
+// Owners to pick: activated users with a seat (2026-12-01, decision 20 — usersTeams.jsx assignableUsers).
+const ownerUserOptions = (users) => assignableUsers(users).map(u => ({value:u.id, label:u.name}));
 
 /* The Add Lead form's Create through associated record — a Deal: an existing one that can take
    another lead (the link's type), or a new deal created with the lead; a Customer: an existing one
@@ -2087,8 +2135,9 @@ function ReferralLeadForm({source, onClose, onSaved}){
   const hub = useRecordHub();
   const data = hub.data;
   return <ContactFormModal mode="add" initial={null} title={createReferralLabel('contacts')} properties={objectFormProperties(data, 'contacts')}
-    owners={ownerUserOptions(data.users)} stages={CONTACT_TYPE_STAGES.map(st => st.value)} association={leadFormAssociation(data, hub.records)}
-    onCancel={onClose} onSave={(vals, assoc) => { const lead = saveNewLead(vals, assoc, hub.leadCreation, {referredBy:{object:source.object, id:source.id}}); onClose(); onSaved && onSaved(lead); }}/>;
+    optionsFor={leadFormOptions(data, ownerUserOptions(data.users))} adjust={leadFormAdjust(data)} association={recordFormAssociation(data, hubSeen(hub), 'contacts')}
+    onCancel={onClose} onSave={(vals, assoc) => { const extra = {referredBy:{object:source.object, id:source.id}};
+      const lead = hub.recordForms ? hub.recordForms.saveNew('contacts', vals, assoc, extra) : saveNewLead(vals, assoc, hub.leadCreation, extra); onClose(); onSaved && onSaved(lead); }}/>;
 }
 
 /* Shared with Deals (App): `activities` (each contact's history), `profileStore` (Customer
@@ -2106,8 +2155,16 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
      property (a contact matches when any of its deals does). `deals`: the deal records (App). */
   const dealAssoc = React.useMemo(()=>dealData && deals ? assocFilterSchema('Deals', 'Deal', dealFilterSchema(dealData), 'Has associated deals') : null,
     [dealData && dealData.properties, dealData && dealData.pipelines, dealData && dealData.users, !!deals]);
-  const objectSchema = React.useMemo(()=>{ const own = customContactSchema(contactProperties); const withDeals = dealAssoc ? withAssocFilters(own, dealAssoc) : own;
-    return dealData ? withScopeFilters(withDeals, dealData, 'contacts') : withDeals; }, [contactProperties, dealAssoc, dealData]);
+  // …and → Customers (2026-11-27 — every record type filters on the other two, as Customers did).
+  const customerAssoc = React.useMemo(()=>dealData && customers ? assocFilterSchema('Customers', typeSingular('customers', 'Customer'), customerFilterSchema(dealData),
+    `Has associated ${typePlural('customers', 'Customers').toLowerCase()}`, typePlural('customers', 'Customers')) : null,
+    [dealData && dealData.properties, dealData && dealData.pipelines, dealData && dealData.users, dealData && dealData.objects, !!customers]);
+  const objectSchema = React.useMemo(()=>{ const base = customContactSchema(contactProperties);
+    // Lead Pipeline / Lead Stage filter by name, as Deals' (dealSchema).
+    const manual = dealData ? recordPipelines(dealData, 'contacts') : [];
+    const own = {...base, selectValues:{...base.selectValues, pipeline:manual.map(p => p.label), stage:[...new Set(manual.flatMap(p => p.stages.map(st => st.label)))]}};
+    const withDeals0 = dealAssoc ? withAssocFilters(own, dealAssoc) : own, withDeals = customerAssoc ? withAssocFilters(withDeals0, customerAssoc) : withDeals0;
+    return dealData ? withScopeFilters(withDeals, dealData, 'contacts') : withDeals; }, [contactProperties, dealAssoc, customerAssoc, dealData]);
   // The contact panel's and the board card's properties — the Contact properties in Settings.
   const panelKind = React.useMemo(()=>contactPanelKind(contactProperties), [contactProperties]);
   const cardProperties = React.useMemo(()=>[...objectSchema.properties.filter(p => !['name', 'deals'].includes(p.key)),
@@ -2124,8 +2181,9 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   // The first view is the default view, shared with everyone in the team/company.
   /* Saved (store.jsx). The default view saved as "All contacts" / "All Contacts" reads "All Leads"
      (2026-11-19), once — noted on the view (`leadName`), so a name given to it later stays. */
-  const [views, setViews] = usePersistedState('views:contacts', ()=>[makeView('v1', 'All Leads', {isDefault:true, leadName:true})],
-    (vs) => (vs || []).map(v => v.id !== 'v1' || v.leadName ? v : {...v, leadName:true, ...(/^All contacts$/i.test(v.name) ? {name:'All Leads'} : {})}));
+  /* A new default view is named for the record type ("All <Leads>", Settings → Records); a saved name stays as saved. */
+  const [views, setViews] = usePersistedState('views:contacts', ()=>[makeView('v1', `All ${typePlural('contacts', 'Leads')}`, {isDefault:true, leadName:true})],
+    (vs) => (vs || []).map(v => v.id !== 'v1' || v.leadName ? v : {...v, leadName:true, ...(/^All contacts$/i.test(v.name) ? {name:`All ${typePlural('contacts', 'Leads')}`} : {})}));
   const [activeViewId, setActiveViewId] = React.useState('v1');
   const [deletingView, setDeletingView] = React.useState(null);   // a saved view asked to be deleted
   const [allViewsOpen, setAllViewsOpen] = React.useState(false);
@@ -2145,7 +2203,6 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const [activityStub, setActivityStub] = React.useState(null);
   /* Customer Profile Builder (prototype). Facts are shared per contact across templates;
      profiles are per contact per template (a snapshot of the values used and the score). */
-  const [callFor, setCallFor] = React.useState(null);          // contact id with an open call
   const [profileRun, setProfileRun] = React.useState(null);    // {contactId, call}
   const [ownFacts, setOwnFacts] = React.useState({});    // {contactId: {fieldKey: fact}}
   const [ownProfiles, setOwnProfiles] = React.useState({});    // {contactId: {templateId: profile}}
@@ -2155,14 +2212,15 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const [referralFor, setReferralFor] = React.useState(null);     // the lead a referral lead is being created from (Create Referral Lead)
   // Activity views on the contact's activity tabs (activityViews.jsx) — one set for every contact.
   const [activityViewState, setActivityViewState] = React.useState({});
-  const [profilePrompt, setProfilePrompt] = React.useState(null); // after Create Deal: the contact without a profile
   /* Contact Detail: which contact is open and how. Stored by id so edits made elsewhere show
      immediately, and a deleted contact closes its detail. */
   /* A record opens straight on its detail page (2026-11-17), not in the side panel first — from
      the list, the board, or anywhere else it's opened from. The page can still be collapsed into
      the side panel (Back to side panel) and expanded again; while it's the side panel, another
      record clicked in the list takes its place there. */
-  const [detail, setDetail] = React.useState(null);   // {id, mode:'panel'|'full'}
+  // The address keeps the open lead, its mode and tab (router.jsx): a reload opens it again, Back / Forward move between them.
+  const [detail, setDetail] = React.useState(() => routeRecordAtLoad('contacts', routeFindIn(contacts)));   // {id, mode:'panel'|'full'}
+  useRouteRecord('contacts', detail, setDetail, routeFindIn(contacts));
   const openContact = (c) => setDetail(d => ({id:c.id, mode: d && d.mode === 'panel' ? 'panel' : 'full'}));
   // Opened from elsewhere (the contact on a deal).
   React.useEffect(() => {
@@ -2232,15 +2290,18 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     contact:contactIdsOf(d).map(id => (contacts.find(c => sameId(c.id, id)) || {}).name).filter(Boolean).join(', '),
     customers:(customers || []).filter(x => (x.dealIds || []).includes(d.id)).map(x => x.name).join(', '),
     lastActivity:latestActivityDate(acts)});
-  const filterRows = React.useMemo(()=> !dealAssoc ? contacts
+  // Rows filter on Lead Pipeline / Lead Stage by name (leadListRow); the board keeps the leads as they are.
+  const listsLead = (c) => (r) => contactIdsOf(r).some(id => sameId(id, c.id));
+  const withCustomers = (row, c) => customerAssoc ? withAssocRecords(row, 'Customers', customers.filter(listsLead(c)).map(x => customerRowOf(dealData, x, contacts, deals || []))) : row;
+  const filterRows = React.useMemo(()=> !dealAssoc ? contacts.map(c => withCustomers(leadListRow(c), c))
     : contacts.map(c => { const acts = new Map((dealActivitiesFor ? dealActivitiesFor(c.id) : []).map(x => [x.deal.id, x.acts]));
-      return withAssocRecords(c, 'Deals', deals.filter(d => contactIdsOf(d).some(id => sameId(id, c.id))).map(d => dealFilterRow(d, acts.get(d.id) || []))); }),
-    [contacts, dealAssoc, deals, dealData, customers]);
+      return withCustomers(withAssocRecords(leadListRow(c), 'Deals', deals.filter(listsLead(c)).map(d => dealFilterRow(d, acts.get(d.id) || []))), c); }),
+    [contacts, dealAssoc, customerAssoc, deals, dealData, customers]);
   const filteredContacts = React.useMemo(()=>{
-    if(!dealAssoc) return applyFilters(contacts, filters, objectSchema.filterProps);
     const ok = new Set(applyFilters(filterRows, filters, objectSchema.filterProps).map(r => r.id));
     return contacts.filter(c => ok.has(c.id));
   }, [contacts, filterRows, filters, objectSchema]);
+  const tableRows = React.useMemo(()=>filteredContacts.map(leadListRow), [filteredContacts, dealData && dealData.pipelines]);
 
   /* Owners are Users (Settings → Users & Teams): activated users, stored by ID. `ownerOptions`
      are their names, for the activity forms' people lists (resolved back to IDs when saved). */
@@ -2249,8 +2310,9 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
 
   /* One set of callbacks for both the table row menu and the board card menu. */
   const contactActions = {
-    onEdit:    (c) => setContactForm({mode:'edit', id:c.id, initial:recordOf(c.id)}),   // the record: owner as its ID
-    onDelete:  (c) => setPendingDelete(c),
+    // Edit and Delete only for someone whose Records → Edit / Delete covers this lead (the menu hides them too — contactActions.jsx).
+    onEdit:    (c) => recordCan('contacts', recordOf(c.id) || c, 'edit') ? setContactForm({mode:'edit', id:c.id, initial:recordOf(c.id)}) : showToast(`You can't edit this ${typeNoun('contacts', 'lead')}`),   // the record: owner as its ID
+    onDelete:  (c) => recordCan('contacts', recordOf(c.id) || c, 'delete') ? setPendingDelete(c) : showToast(`You can't delete this ${typeNoun('contacts', 'lead')}`),
     onEnrich:  (c) => setEnrichFor(c),
     onCopied:  showToast,
     onCall:    (c) => startCallFor(c.id),
@@ -2258,7 +2320,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     onOwner:   (c) => setChangingOwner(recordOf(c.id)),
     /* Create Deal opens Create Deal for the contact; Create Customer, a new customer linked to the
        contact (Contacts ↔ Customers). */
-    onCreateRecord: (label, c) => /^create deal$/i.test(label) && onCreateDeal && c ? setCreatingDeal(c)
+    onCreateRecord: (label, c) => c && /^create (deal|customer)$/i.test(label) && !associatedCreateCan('contacts', recordOf(c.id) || c) ? showToast(`You can't create records from this ${typeNoun('contacts', 'lead')}`)
+      : /^create deal$/i.test(label) && onCreateDeal && c ? setCreatingDeal(c)
       : /^create customer$/i.test(label) && onCreateCustomer && c ? onCreateCustomer({contact:recordOf(c.id)})
       : setActivityStub(label),   // menu: Create Deal; quick action: Create Deal
     // Create Referral Lead (the ⋯ menu): the Add Lead form; the new lead keeps this one as its referrer.
@@ -2283,10 +2346,10 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     },
     // The contact's Deals tab: its deals; each opens on the Deals page.
     renderTab: (tab, openTab, q) => tab.id === 'deals' && dealsFor && detail ? (
-      <AssociatedRecords columns={ASSOCIATED_DEAL_COLUMNS} rows={dealsFor(detail.id)} q={q} empty="No deals for this lead yet"
+      <AssociatedRecords columns={ASSOCIATED_DEAL_COLUMNS} rows={dealsFor(detail.id)} q={q} empty={`No ${typePlural('deals', 'Deals').toLowerCase()} for this ${typeNoun('contacts', 'lead')} yet`}
         onOpen={(d)=>onOpenDeal && onOpenDeal(d.id, detail.mode)}/>
     ) : tab.id === 'customers' && customersFor && detail ? (
-      <AssociatedRecords columns={ASSOCIATED_CUSTOMER_COLUMNS} rows={customersFor(detail.id)} q={q} empty="No customers for this lead yet"
+      <AssociatedRecords columns={ASSOCIATED_CUSTOMER_COLUMNS} rows={customersFor(detail.id)} q={q} empty={`No ${typePlural('customers', 'Customers').toLowerCase()} for this ${typeNoun('contacts', 'lead')} yet`}
         onOpen={(x)=>onOpenCustomer && onOpenCustomer(x.id, detail.mode)}/>
     ) : undefined,
     /* Create a profile from the Customer Profile tab: same flow, template pre-chosen. Uses the
@@ -2312,26 +2375,9 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     if(tab) setDetail({id:c.id, mode:'full', tab:{...tab, nonce:Date.now()}});
   };
 
-  /* A finished call becomes a Call activity carrying its transcript, and counts as the
-     contact's latest touchpoint. Sales Notes taken during the call are saved as a Note on the
-     contact at the same moment, linked to the call. */
-  // One call at a time: another contact's call can't start while a call's panel is open (it would be saved on the wrong contact).
-  const startCallFor = (id) => { const c = contacts.find(x => x.id === id);
-    if(!c || !String(c.phone || '').trim()) return showToast('No phone number to call');
-    setCallFor(cur => { if(cur != null && cur !== id){ showToast('Finish the current call first'); return cur; } return id; }); };
-  const endCall = (contactId, {startedAt, durationMs, segments, lang, notes = ''}) => {
-    const id = `call-${contactId}-${Date.now()}`;
-    const activity = {id, contactId, type:'call', at:startedAt, source:'you', by:CURRENT_USER.name, direction:'outbound',
-      outcome:'Connected', logged:false,   // a live call from the app: read-only
-      durationMin: Math.max(1, Math.round(durationMs / 60000)),
-      body: segments.length ? `Live transcript · ${segments.length} lines` : 'No transcript captured',
-      transcript: segments, notes, lang};
-    const note = notes ? {id:`note-${id}`, contactId, type:'note', at:new Date(startedAt.getTime() + durationMs), source:'you', by:CURRENT_USER.name, body:notes, callId:id} : null;
-    setActivities(m => ({...m, [contactId]: [...(note ? [note] : []), activity, ...(m[contactId] || [])]}));
-    const today = todayLabel();
-    setContacts(cs => cs.map(c => c.id === contactId ? {...c, lastActivity:today} : c));   // Last Contacted follows the activity (App)
-    return {id, contactId, startedAt, durationMs, segments, notes};
-  };
+  /* Calls go through the one call window every record type uses (recordHub.jsx hub.startCall —
+     one call at a time, a phone number needed, Run Customer Profile from the call; 2026-11-27). */
+  const startCallFor = (id) => hub && hub.startCall({object:'contacts', id});
 
   /* Activity tabs write here — the one activity store the Overview, cards and side panel read.
      New items are this session's ("You"); a logged call also counts as the latest contact. */
@@ -2374,23 +2420,34 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     setContacts(cs => cs.map(c => c.id === id ? {...c, ...patch} : c));
   };
 
-  const saveContact = (vals, assoc) => {
+  const saveContact = (vals, assoc, links) => {
     if(contactForm.mode === 'edit'){
-      updateContact(contactForm.id, vals);
+      /* Into a Lost stage (its Lead Stage, or a Lost Type of Lead): its Lost Reason first (board.jsx
+         withLostReason), the reason picked on the form to start with; Cancel leaves the form open.
+         Its links to Deals and Customers, as picked on the form (App's recordForms, 2026-11-27). */
+      const before = recordOf(contactForm.id) || contactForm.initial || {}, id = contactForm.id;
+      const typed = vals.lostReason && vals.lostReason !== before.lostReason ? vals.lostReason : undefined;
+      return withLostReason(dealData || {}, before, vals, (extra) => { updateContact(id, {...vals, ...extra});
+        if(links && hub && hub.recordForms) hub.recordForms.setLinks('contacts', id, linkFieldIds(editLinks, links));
+        showToast(`${typeSingular('contacts', 'Lead')} saved`); setContactForm(null); }, typed, 'contacts');
     } else {
-      /* What the form collects (the properties available during creation), plus Create Date.
-         Everything else starts empty — in particular there is no deal temperature, because
-         nothing computes one yet. Then its associated records (saveNewLead, above). */
-      saveNewLead(vals, assoc, {add:(record) => setContacts(cs => [...cs, record]), linkDeal:onLinkDeal, createDeal:onCreateDeal, linkCustomer:onLinkCustomer});
+      /* What the form collects (the properties available during creation), plus Create Date, and
+         its associated records — existing or new — saved as every Add form's are (App's
+         recordForms.saveNew, 2026-11-27; saveNewLead without the app). */
+      if(hub && hub.recordForms) hub.recordForms.saveNew('contacts', vals, assoc);
+      else saveNewLead(vals, assoc, {add:(record) => setContacts(cs => [...cs, record]), linkDeal:onLinkDeal, createDeal:onCreateDeal, linkCustomer:onLinkCustomer});
     }
-    showToast(contactForm.mode === 'edit' ? 'Lead saved' : 'Lead added');
+    showToast(`${typeSingular('contacts', 'Lead')} ${contactForm.mode === 'edit' ? 'saved' : 'added'}`);
     setContactForm(null);
   };
   const appliedFilterCount = React.useMemo(()=>countAppliedFilters(filters, objectSchema.filterProps), [filters, objectSchema]);
   /* Add contact: Create through associated record → Deal — an existing deal that can take another
      contact (the link's type), or a new deal created with the contact; → Customer — an existing
      customer that can take another contact. */
-  const association = leadFormAssociation(dealData, {contacts:records, deals, customers});
+  const association = recordFormAssociation(dealData, {contacts:records, deals, customers}, 'contacts');
+  // Edit Lead: its Associated Deals and Customers, as many as the links allow (2026-11-27).
+  const linkRecs = {contacts:records, deals:deals || [], customers:customers || []};
+  const editLinks = React.useMemo(() => contactForm && contactForm.mode === 'edit' && contactForm.initial && dealData ? recordFormLinkFields(linkRecs, 'contacts', recordOf(contactForm.id) || contactForm.initial) : [], [contactForm]);
 
   const persist = (id, patch) => setViews(vs => vs.map(v => v.id===id ? {...v, ...patch} : v));
 
@@ -2405,9 +2462,16 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   // Each view with how many contacts it lists (as saved).
   const visibleViews = React.useMemo(()=>views.filter(v=>!v.hidden).map(v => ({...v, count:viewRowCount(filterRows, v.filters, v.search, objectSchema)})),
     [views, filterRows, objectSchema]);
-  /* Violations: the same button and list as Deals and Customers. Workflows don't run on Contacts
-     yet, so no workflow applies and the button stays hidden. */
+  /* Violations: the same button, list and name markers as Deals and Customers — workflows run on
+     Leads. The pipelines in view as theirs: the Board's, else those the listed leads are in, as the
+     engine sees them (a manual pipeline, else Type of Lead). */
   const engineCtx = useWorkflowEngineCtx();
+  const engineRecords = engineCtx && engineCtx.deals;
+  const leadViewPipelines = React.useMemo(() => {
+    if(viewMode === 'board') return [pipelineId];
+    const pl = new Map((engineRecords || []).map(d => [String(d.id), d.pipeline]));
+    return [...new Set(filteredContacts.map(c => pl.get(String(c.id))).filter(Boolean))];
+  }, [viewMode, pipelineId, filteredContacts, engineRecords]);
   /* Bulk Actions (bulkActions.jsx): edit as updateContact does (owner history too); delete as the
      contact's Delete does (its activity goes; its deals and customers stay, unlinked); the Board's
      stage moves in one change, as a card dragged between stages is written. */
@@ -2424,11 +2488,14 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const setContactViolationMode = (on) => engineCtx && engineCtx.setViolationMode(on ? 'contacts' : false);
 
   return (
-    <RecordSchema.Provider value={{...objectSchema, bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts',
-      // Referred By: the referrer's name, opening that record.
-      renderCell:(key, r) => key === 'referrer' && r.referrer && r.referredBy ? <HubRecordLink object={r.referredBy.object} id={r.referredBy.id} name={r.referrer}/> : undefined}}>
+    <RecordSchema.Provider value={{...objectSchema, noun:typeNoun('contacts', 'lead'), bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts',
+      // Referred By: the referrer's name, opening that record. Status: the pill Deals and Customers show.
+      renderCell:(key, r) => key === 'name' ? <span data-contact-id={r.id} style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%'}}>
+          <ContactName name={r.name} onOpen={()=>openContact(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
+        : key === 'referrer' && r.referrer && r.referredBy ? <HubRecordLink object={r.referredBy.object} id={r.referredBy.id} name={r.referrer}/>
+        : key === 'leadStatus' && r.leadStatus ? <StatusPill status={r.leadStatus} map={STATUS_PILLS}/> : undefined}}>
     <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, overflow:'hidden', position:'relative'}}>
-      <RecordToolbar inset="page" views={visibleViews} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel({noun:'lead'})}
+      <RecordToolbar inset="page" views={visibleViews} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel({noun:typeNoun('contacts', 'lead')})}
         viewControls={<>
           <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
           <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}/>
@@ -2437,17 +2504,18 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           {/* The pipeline a Board is grouped by: only in Board mode, beside the switcher. */}
           {viewMode === 'board' && <PipelineSelector pipelineId={pipelineId} onChange={setPipelineId}/>}
           <TableBoardSwitch mode={viewMode} onChange={setViewMode}/>
-          <button onClick={()=>{ const n = exportViewCsv({schema:objectSchema, rows:filteredContacts, columnOrder, search, sort, fileName:activeView.name, mergedColumns}); logExport('contacts', n, `${typePlural('contacts', 'Leads')} → ${activeView.name}`); }} style={toolbarButton}><Icon name="export" size={13} color={T.gray600}/> Export</button>
-          <NewButton label={`New ${typeSingular('contacts', 'Lead')}`} onClick={()=>setContactForm({mode:'add', initial:null})}/>
+          {/* Export: a menu — Export and Import (importExport.jsx RecordExportMenu, 2026-11-26). */}
+          <RecordExportMenu object="contacts" style={toolbarButton} onExport={()=>{ const n = exportViewCsv({schema:objectSchema, rows:tableRows, columnOrder, search, sort, fileName:activeView.name, mergedColumns}); logExport('contacts', n, `${typePlural('contacts', 'Leads')} → ${activeView.name}`); }}/>
+          {recordCreateCan('contacts') && <NewButton label={`New ${typeSingular('contacts', 'Lead')}`} onClick={()=>setContactForm({mode:'add', initial:null})}/>}
         </>}
         search={search} onSearch={setSearch} filters={filters} setFilters={setFilters} appliedFilterCount={appliedFilterCount}
-        filterControls={<><MergeCasesButton object="contacts"/><ViolationsButton object="contacts" pipelines={[pipelineId]} active={contactViolationMode} onClick={()=>setContactViolationMode(!contactViolationMode)}/></>}/>
+        filterControls={<><MergeCasesButton object="contacts"/><ViolationsButton object="contacts" pipelines={leadViewPipelines} active={contactViolationMode} onClick={()=>setContactViolationMode(!contactViolationMode)}/></>}/>
 
       {/* The records, with the Violations list over them (as on Deals and Customers). */}
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      {contactViolationMode && <ViolationPanel object="contacts" pipelines={[pipelineId]} onClose={()=>setContactViolationMode(false)}/>}
+      {contactViolationMode && <ViolationPanel object="contacts" pipelines={leadViewPipelines} onClose={()=>setContactViolationMode(false)}/>}
       {viewMode === 'table' ? (
-        <ContactsDataGrid rows={filteredContacts} resetKey={`${activeViewId}:${JSON.stringify(filters)}`} columnOrder={columnOrder} setColumnOrder={setColumnOrder} columnWidths={columnWidths} setColumnWidths={setColumnWidths}
+        <ContactsDataGrid rows={tableRows} resetKey={`${activeViewId}:${JSON.stringify(filters)}`} columnOrder={columnOrder} setColumnOrder={setColumnOrder} columnWidths={columnWidths} setColumnWidths={setColumnWidths}
           mergedColumns={mergedColumns} onRenameMerged={(id, name)=>setMergedColumns(ms => ms.map(m => m.id === id ? {...m, name} : m))}
           frozenLeft={frozenLeft} frozenRight={frozenRight} actionsFrozen={actionsFrozen} rowsPerPage={rowsPerPage}
           sort={sort} setSort={setSort} search={search}
@@ -2456,18 +2524,19 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
         /* Board gets the same filtered rows and the same search box as the table; only the
            grouping and the presentation differ. Dragging a card writes the stage back through
            the pipeline model, which for a property-based pipeline means updating the property. */
-        <ContactBoard rows={filteredContacts} search={search} pipelineId={pipelineId} bulk={contactBoardBulk(pipelineById(pipelineId))}
+        <ContactBoard rows={filteredContacts.filter(c => recordInPipeline(pipelineById(pipelineId), c))} search={search} pipelineId={pipelineId} noun={typeNoun('contacts', 'lead')} bulk={contactBoardBulk(pipelineById(pipelineId))}
           onChangeStage={(contactId, stageId)=>{
-            // Records → Edit → Move between pipeline stages.
-            const c0 = contacts.find(c => c.id === contactId);
-            if(c0 && !stageMoveCan('contacts', c0)) return hub && hub.toast("You can't move this lead between stages");
-            setContacts(cs => cs.map(c => c.id===contactId ? withStage(pipelineById(pipelineId), c, stageId) : c));
+            // Records → Edit → Move between pipeline stages. A manual pipeline's board shows the leads in it (as Deals').
+            const c0 = contacts.find(c => c.id === contactId), pl = pipelineById(pipelineId);
+            if(c0 && !stageMoveCan('contacts', c0, pipelineId)) return hub && hub.toast(`You can't move this ${typeNoun('contacts', 'lead')} between stages`);
+            // Into a Lost stage: its Lost Reason first (board.jsx withLostReason).
+            withLostReason(dealData || {}, c0, withStage(pl, {}, stageId), (extra) => setContacts(cs => cs.map(c => c.id===contactId ? {...withStage(pl, c, stageId), ...extra} : c)), undefined, 'contacts');
           }}
           actions={tableRowActions} activities={shownActivities} onOpenContact={openContact}
           cardSettings={cardSettings} cardProperties={cardProperties}
           /* A column's + seeds the form with that stage via the pipeline model, so a manual
              pipeline would seed its own stage field the same way. */
-          onAddToStage={(pipeline, stageId)=>setContactForm({mode:'add', initial:withStage(pipeline, {}, stageId)})}/>
+          onAddToStage={recordCreateCan('contacts') ? (pipeline, stageId)=>setContactForm({mode:'add', initial:withStage(pipeline, {}, stageId)}) : undefined}/>
       )}
       </div>
 
@@ -2494,7 +2563,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       {/* Deleting a saved view: asked first. With none left, the default view comes back. */}
       {deletingView && (() => { const v = views.find(x => x.id === deletingView);
         return v ? <StModal title="Delete View" primary="Delete View" danger onCancel={()=>setDeletingView(null)}
-          onSubmit={()=>{ const next = views.filter(x => x.id !== v.id), finalViews = next.length ? next : [makeView('v1', 'All Leads', {isDefault:true, leadName:true})];
+          onSubmit={()=>{ const next = views.filter(x => x.id !== v.id), finalViews = next.length ? next : [makeView('v1', `All ${typePlural('contacts', 'Leads')}`, {isDefault:true, leadName:true})];
             setViews(finalViews); if(activeViewId === v.id) setActiveViewId(finalViews[0].id); setDeletingView(null); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>"{v.name}" will be deleted. This can't be undone.</div>
         </StModal> : null; })()}
@@ -2523,8 +2592,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
         <CardSettingsModal draft={cardSettingsDraft} setDraft={setCardSettingsDraft}
           properties={cardProperties}
           sample={(() => {
-            /* A board contact that exercises most of the card (temperature, deals, owner). */
-            const c = filteredContacts.find(x => x.temperature === 'Hot' && x.dealCount > 0 && x.owner) || filteredContacts[0] || contacts[0];
+            /* A board contact that exercises most of the card (deals, owner). */
+            const c = filteredContacts.find(x => x.dealCount > 0 && x.owner) || filteredContacts[0] || contacts[0];
             return c ? {contact:c, acts:visibleActivities('contacts', c, activities[c.id])} : null;
           })()}
           onClose={()=>setCardSettingsDraft(null)}
@@ -2532,16 +2601,18 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       )}
 
       {contactForm && (
-        <ContactFormModal mode={contactForm.mode} initial={contactForm.initial} properties={contactProperties}
+        <ContactFormModal mode={contactForm.mode} initial={contactForm.initial} properties={contactProperties} noun={typeNoun('contacts', 'lead')}
           canEditField={contactForm.mode === 'edit' ? (p)=>fieldEditCan('contacts', contactForm.initial, p) : undefined}
-          owners={ownerChoices} stages={CONTACT_TYPE_STAGES.map(st=>st.value)} association={association}
+          optionsFor={leadFormOptions(dealData, ownerChoices)} adjust={leadFormAdjust(dealData)} association={association}
+          links={editLinks} initialLinks={contactForm.mode === 'edit' ? linkFieldValues(editLinks, recordFormLinkIds(linkRecs, 'contacts', recordOf(contactForm.id) || contactForm.initial)) : undefined}
           onCancel={()=>setContactForm(null)} onSave={saveContact}/>
       )}
-      {referralFor && <ReferralLeadForm source={{object:'contacts', id:referralFor.id}} onClose={()=>setReferralFor(null)} onSaved={()=>showToast('Lead added')}/>}
+      {referralFor && <ReferralLeadForm source={{object:'contacts', id:referralFor.id}} onClose={()=>setReferralFor(null)} onSaved={()=>showToast(`${typeSingular('contacts', 'Lead')} added`)}/>}
       {contactBulkModal}
       {pendingDelete && (
         <DeleteConfirmModal contactName={pendingDelete.name} paid={recordHasPayments('contacts', pendingDelete.id)}
-          note={associatedNote([['deal', 'deals', dealsFor ? dealsFor(pendingDelete.id).length : 0], ['customer', 'customers', customersFor ? customersFor(pendingDelete.id).length : 0]], 'lead')}
+          noun={typeSingular('contacts', 'Lead')}
+          note={associatedNote([[typeNoun('deals', 'deal'), typePlural('deals', 'Deals').toLowerCase(), dealsFor ? dealsFor(pendingDelete.id).length : 0], [typeNoun('customers', 'customer'), typePlural('customers', 'Customers').toLowerCase(), customersFor ? customersFor(pendingDelete.id).length : 0]], typeNoun('contacts', 'lead'))}
           onCancel={()=>setPendingDelete(null)}
           onConfirm={()=>{
             const id = pendingDelete.id;
@@ -2551,13 +2622,13 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
             onRecordDeleted && onRecordDeleted('contacts', id);
             if(detail && detail.id === id) setDetail(null);
             setPendingDelete(null);
-            showToast('Lead deleted');
+            showToast(`${typeSingular('contacts', 'Lead')} deleted`);
           }}/>
       )}
-      {changingOwner && <ChangeOwnerModal record={changingOwner} noun="Lead" users={users.filter(u => u.status === 'Activated')} ownerName={userLabel}
+      {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('contacts', 'Lead')} users={assignableUsers(users)} ownerName={userLabel}
         onClose={()=>setChangingOwner(null)} onSave={(owner)=>{ updateContact(changingOwner.id, {owner}); setChangingOwner(null); }}/>}
       {/* Enrich contact is listed as an action, but what it does is not defined yet. */}
-      {enrichFor && <StubPanel title="Enrich lead" onClose={()=>setEnrichFor(null)}/>}
+      {enrichFor && <StubPanel title={`Enrich ${typeNoun('contacts', 'lead')}`} onClose={()=>setEnrichFor(null)}/>}
 {(() => {
         const dc = detail && contacts.find(x => x.id === detail.id);
         if(!dc) return null;
@@ -2582,12 +2653,6 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       {activityStub && <StubPanel title={activityStub} onClose={()=>setActivityStub(null)}/>}
 
       {(() => {
-        const cc = callFor != null && contacts.find(x => x.id === callFor);
-        if(!cc) return null;
-        return <CallPanel contact={cc} onEnded={(rec)=>endCall(cc.id, rec)} onClose={()=>setCallFor(null)}
-          onRunProfile={(call)=>{ setCallFor(null); setProfileRun({contactId:cc.id, call}); }}/>;
-      })()}
-      {(() => {
         const rc = profileRun && contacts.find(x => x.id === profileRun.contactId);
         if(!rc) return null;
         return <ProfileFormFill contact={rc} call={profileRun.call} formId={(profileRun.templateIds || [])[0]}
@@ -2600,17 +2665,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
             const mode = detail && detail.mode === 'full' ? 'full' : 'panel';
             setCreatingDeal(null);
             showToast(`Deal created · ${deal.name}`, {label:'Open deal', onClick:()=>{ setToast(null); onOpenDeal && onOpenDeal(deal.id, mode); }});
-            // One Customer Profile per person: offered now if the contact has none.
-            if(!Object.keys(profiles[c.id] || {}).length) setProfilePrompt(c);
-          }}/>
-      )}
-      {profilePrompt && (
-        <ProfilePromptModal contact={profilePrompt} onCancel={()=>setProfilePrompt(null)}
-          onCreate={()=>{
-            const c = profilePrompt;
-            const lastCall = (activities[c.id] || []).find(a => a.type === 'call' && ((a.transcript && a.transcript.length) || a.notes));
-            setProfilePrompt(null);
-            setProfileRun({contactId:c.id, call: lastCall ? {id:lastCall.id, segments:lastCall.transcript || [], notes:lastCall.notes || '', startedAt:lastCall.at} : null});
+            // One Customer Profile per person: offered now if the deal's person has none (recordHub.jsx offerProfile).
+            hub && hub.offerProfile('contacts', c.id, profileHolderId('deals', deal) ?? profileHolderId('contacts', c));
           }}/>
       )}
       <CopyToast message={toast && toast.message} action={toast && toast.action}/>
@@ -2622,5 +2678,5 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   );
 }
 
-Object.assign(window, {leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
+Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
   TableSettingsModal, MergeColumnsModal, isMergedKey, mergedOf, ViewSettingsDrawer, ConfirmOverwriteModal, SaveAsCopyModal, applyFilters, countAppliedFilters, EMPTY_FILTERS});

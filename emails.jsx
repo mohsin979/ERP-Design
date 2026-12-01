@@ -45,8 +45,11 @@
    and nothing where the record has no value. A template's own preview shows the chip.
 
    Tools → Emails is every email in the workspace: Threads (every sent and received email, one row per conversation), Sent, Received and Scheduled, with
-   the record each belongs to (tools.jsx). Nothing is really sent: there is no mailbox behind
-   the prototype. */
+   the record each belongs to (tools.jsx). Nothing is really sent — unless a Gmail account is
+   connected with Send Real Emails on (2026-11-30, gmail.jsx): then every sent email goes out
+   through it, keeps how that went (`delivery`, said under its content — EmailBody) and mail that
+   comes in is added as received emails (`gmailId`, `threadId`; a reply joins its email by
+   `replyToId`). */
 
 const emailFirstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 // {{first_name}} filled in for the person an email goes to.
@@ -189,7 +192,8 @@ function signatureEmailHtml(sig, brand){
   const otherCss = rtl ? `text-align:right;font-family:${SIGNATURE_RTL_FONT}` : '', otherDir = rtl ? ' dir="rtl"' : '';
   const other = (value, style = '') => `<div${otherDir} style="${otherCss};${style}">${emailLines(String(value).trim())}</div>`;
   const link = (kind, value) => { const href = signatureHref(kind, value), text = emailLines(String(value).trim());
-    return href ? `<a href="${emailEsc(href)}" target="_blank" rel="noopener" style="color:#1D1D1F;text-decoration:none">${text}</a>` : text; };
+    // Underlined, so a mail app's reader sees they're links (2026-11-30; plain black read as text).
+    return href ? `<a href="${emailEsc(href)}" target="_blank" rel="noopener" style="color:#1D1D1F;text-decoration:underline;text-decoration-color:#1D1D1F">${text}</a>` : text; };
   const line = (kind, value, ar) => !has(value) && !has(ar) ? '' : `<tr><td style="padding:2px 8px 2px 0;vertical-align:top"><div style="padding-top:3px">${signatureIcon(kind)}</div></td>`
     + `<td style="padding:2px 0;${font};word-break:break-word">${has(value) ? link(kind, value) : ''}${has(ar) ? other(ar) : ''}</td></tr>`;
   const lines = line('email', sig.email) + line('phone', sig.phone) + line('website', sig.website) + line('address', sig.address, second && sig.address2);
@@ -290,14 +294,14 @@ const templateContentOf = (t) => t.format
 
 /* A file opened where an email is edited (the email template editor, a sequence's Edit Email —
    2026-11-17): the built-in viewer (files.jsx FileViewer) in the Preview pane, in place of the
-   email's subject and body until it's closed, the panel a little wider for it. `useFileView()` → {file, open(a) — again
-   closes it —, close, extra: the width the panel gains}; EmailSplit takes it as `fileView`, and
-   the attachment chips inside it open and show the chosen file. */
-const FILE_VIEW_W = 240;
+   email's subject and body until it's closed; the panel keeps its size and the fields' column
+   gives the Preview pane more of it (2026-11-27). `useFileView()` → {file, open(a) — again
+   closes it —, close}; EmailSplit takes it as `fileView`, and the attachment chips inside it open
+   and show the chosen file. */
 const FileViewCtx = React.createContext(null);
 function useFileView(){
   const [file, setFile] = React.useState(null);
-  return {file, open:(a) => setFile(f => f && f.id === a.id ? null : a), close:() => setFile(null), extra: file ? FILE_VIEW_W : 0};
+  return {file, open:(a) => setFile(f => f && f.id === a.id ? null : a), close:() => setFile(null)};
 }
 // Attachments as chips; `onRemove` adds ×. Where a file can be viewed (FileViewCtx) a chip opens it and shows as chosen; elsewhere its name downloads it.
 function EmailAttachmentList({list, onRemove}){
@@ -338,7 +342,7 @@ function EmailAttachmentsField({list, update, reports}){
       <input ref={input} type="file" multiple onChange={add} style={{display:'none'}}/>
       <span style={{display:'inline-flex', gap:8, flexWrap:'wrap'}}>
         <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="paperclip" size={13} color={T.gray800}/>Attach files</span>} onClick={()=>input.current.click()}/>
-        {reports && <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="analytical" size={13} color={T.gray800}/>Attach Report</span>} onClick={()=>setPickReport(true)}/>}
+        {reports && REPORTS.some(r => reportCan(r.id) && reportActionCan('send', r.id)) && <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="analytical" size={13} color={T.gray800}/>Attach Report</span>} onClick={()=>setPickReport(true)}/>}
       </span>
       {error && <div style={{fontSize:12, color:T.red}}>{error}</div>}
       {pickReport && <ReportAttachModal onAttach={(files)=>update(l => [...l, ...files])} onClose={()=>setPickReport(false)}/>}
@@ -424,8 +428,9 @@ function EmailPreview({content, subject, unsubscribe}){
 }
 /* An email's creation panel body: the fields on the left, the preview on the right (Brand's
    Email Signature split). `fileView` (useFileView, above): a file opened from its attachments
-   shows in the Preview pane in the email's place — its name, Download, Close, then the file. */
-const EMAIL_PANEL_W = 1080;
+   shows in the Preview pane in the email's place — its name, Download, Close, then the file.
+   The panel is the large side panel (PANEL_LARGE); the two columns share it. */
+const EMAIL_PANEL_W = PANEL_LARGE;
 function EmailSplit({form, preview, fileView}){
   const file = fileView && fileView.file;
   const iconBtn = (icon, title, onClick) => <button type="button" title={title} aria-label={title} onClick={onClick}
@@ -433,7 +438,7 @@ function EmailSplit({form, preview, fileView}){
   return (
     <FileViewCtx.Provider value={fileView || null}>
     <div style={{flex:1, minWidth:0, display:'flex'}}>
-      <div style={{flex:'0 0 580px', maxWidth:'58%', minWidth:0, overflowY:'auto', padding:20}}>{stack(form)}</div>
+      <div style={{flex: file ? '0 0 44%' : '0 0 580px', maxWidth:'58%', minWidth:0, overflowY:'auto', padding:20}}>{stack(form)}</div>
       <div style={{flex:1, minWidth:0, overflowY:'auto', borderLeft:`1px solid ${T.border}`, background:T.headerBg, padding:20, display:'flex', flexDirection:'column', gap:12}}>
         <span style={{fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4}}>Preview</span>
         {/* An opened file takes the email's place in the pane (its subject and body); Close brings the email back. */}
@@ -497,7 +502,10 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
   const hub = useRecordHub();
   // Several records: who each one reaches; those without an email address are skipped.
   const many = recipients && recipients.length ? recipients.map(r => ({...r, person:hubRecordPerson(hub, r.object, r.id)})) : null;
-  const reach = many ? many.filter(r => r.person && EMAIL_ADDRESS.test(String(r.person.email || '').trim())) : [];
+  /* Emails (2026-12-01, decision 3): Tools → Emails → Create on the record sends to it; Edit changes a
+     scheduled one. Records it may not send to are left out (counted as skipped). */
+  const mayEmail = (o, rec, action = 'create') => !rec || toolCan(o, rec, 'emails', action);
+  const reach = many ? many.filter(r => r.person && EMAIL_ADDRESS.test(String(r.person.email || '').trim()) && mayEmail(r.object, (hub.records[r.object] || []).find(x => String(x.id) === String(r.id)))) : [];
   const manyNoun = many ? (HUB_NOUN[many[0].object] || 'Record').toLowerCase() : '';
   const [target, setTarget] = React.useState(() => object && id != null ? {object, id} : {object:object || hubObjects()[0], id:null});
   const fixed = !!(object && id != null);
@@ -546,12 +554,14 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
     setContent(forward ? {...c, body:(c.body || '') + forwarded, attachments:[...(c.attachments || []), ...(forward.attachments || [])]} : c);
   };
   // `v` as it reads for a record: its person's first name, its fetched properties.
-  const filledFor = (v, t, p) => typeof v !== 'string' ? v : fillEmailTokens(p ? fillFirstName(v, p) : v, {object:t.object, record:hubRecord(hub, t.object, t.id), records:hub.records, data:hub.data});
+  const filledFor = (v, t, p) => typeof v !== 'string' ? v : fillEmailTokens(p ? fillFirstName(v, p) : v, {object:t.object, record:hubRecord(hub, t.object, t.id), records:hubSeen(hub), data:hub.data});
   const named = (v) => target.id != null ? filledFor(v, target, person) : v;
   const validTo = EMAIL_ADDRESS.test(to.trim());
   const ready = (many ? reach.length > 0 : target.id != null && validTo) && emailListValid(cc) && emailListValid(bcc) && !!subject.trim() && emailContentReady(content);
   const send = (later) => {
     if(!ready) return;
+    if(!many){ const rec = target.id != null ? (hub.records[target.object] || []).find(x => String(x.id) === String(target.id)) : null;
+      if(!mayEmail(target.object, rec, edit ? 'edit' : 'create')){ setError(edit ? "You can't edit this email." : "You can't send emails on this record."); return; } }
     let when = null;
     if(later){
       when = taskDueValue(date, time).due;
@@ -563,7 +573,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
     const emailOf = (newId, address, p, t) => {
       const named = (v) => filledFor(v, t, p);
       const c = {...content, body:named(content.body), html:named(content.html)};
-      return {id:newId, type:'email', direction:'sent', title:fillSubjectTokens(named(subject), {object:t.object, record:hubRecord(hub, t.object, t.id), records:hub.records, data:hub.data}).trim(), body:emailTextOf(c), html:emailHtmlOf(c), format:content.format, content:c,
+      return {id:newId, type:'email', direction:'sent', title:fillSubjectTokens(named(subject), {object:t.object, record:hubRecord(hub, t.object, t.id), records:hubSeen(hub), data:hub.data}).trim(), body:emailTextOf(c), html:emailHtmlOf(c), format:content.format, content:c,
         ...(attachments.length ? {attachments} : {}), to:[address], ...emailCopiesOf(cc, bcc), source:'you', by:CURRENT_USER.name,
         status: later ? 'scheduled' : 'sent', ...(later ? {at:when, scheduledFor:when} : {}), ...(templateId ? {templateId} : {}),
         ...(replyTo ? {replyToId:replyTo.id} : {}), ...(forward ? {forwardOfId:forward.id} : {})};
@@ -672,6 +682,8 @@ function EmailBody({a}){
   return <>
     {a.html ? <EmailHtmlFrame html={a.html}/> : <ReadValue>{a.body}</ReadValue>}
     {(a.attachments || []).length > 0 && <div style={{marginTop:8}}><EmailAttachmentList list={a.attachments}/></div>}
+    {/* Through Gmail (gmail.jsx): "Delivered through <account>", or "Not delivered: <reason>" with Retry. */}
+    {a.delivery && <GmailDeliveryLine a={a}/>}
   </>;
 }
 /* A thread: every message, oldest first — each opens to its content; the latest (and the one

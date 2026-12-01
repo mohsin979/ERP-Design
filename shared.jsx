@@ -895,3 +895,22 @@ function SpringButton({label = 'Ask Spring', onClick, disabled}){
 const HubSpotMark = ({size = 13}) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{display:'block', flexShrink:0}}>
   <path fill="#FF7A59" d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"/></svg>;
 Object.assign(window, {HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, StubPanel});
+/* Status marks (2026-11-27 — Tools → Quotes, Invoices, Documents): one small mark before a status's
+   name, the same on its filled tab and on its Status tag. A status map's entry may carry `mark`:
+   'check' (green, as Signed / Paid — Signed, Paid), 'grey' (a grey dot — Draft, Archived), 'red'
+   (a red dot — Expired), 'orange' (an orange dot — Outstanding); none, plain (Sent). `onDark`: on
+   a filled (black) tab. `StatusTag`: StatusPill (workflowEngine.jsx) with the mark — its tones. */
+const STATUS_MARK_COLORS = {check:['#027A48', '#32D583'], grey:[T.gray400, '#B3B3B3'], red:[T.red, '#F97066'], orange:['#F79009', '#FDB022']};
+function StatusMark({mark, onDark}){
+  const c = STATUS_MARK_COLORS[mark]; if(!c) return null;
+  const color = c[onDark ? 1 : 0];
+  return mark === 'check'
+    ? <span aria-hidden="true" style={{display:'inline-flex', flexShrink:0}}><Icon name="check" size={11} color={color}/></span>
+    : <span aria-hidden="true" style={{display:'inline-block', width:6, height:6, borderRadius:9999, background:color, flexShrink:0}}/>;
+}
+function StatusTag({status, map}){
+  const s = map[status] || {label:status, tone:'neutral'}, t = WF_TONES[s.tone] || WF_TONES.neutral;
+  return <span style={{display:'inline-flex', alignItems:'center', gap:5, height:20, padding:'0 8px', borderRadius:9999, fontSize:11.5, fontWeight:500, whiteSpace:'nowrap', color:t.color, background:t.bg}}>
+    <StatusMark mark={s.mark}/>{s.label}</span>;
+}
+Object.assign(window, {STATUS_MARK_COLORS, StatusMark, StatusTag});

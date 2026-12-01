@@ -22,6 +22,13 @@
    Edit Permissions follows the seat model (SEAT_TYPES): seat first (with remaining seats), then
    the seat's access options, then — for manual access — the preset and the permission editor
    (PERMISSION_CATEGORIES).
+   Seats (2026-11-26): ERP Admins (workspaces.jsx ERP_ADMIN — the vendor's admins, in no branch's
+   Users and on no seat) control each branch's seats on the Seats tab: Change Seats (Full and View
+   totals; View Seats are counted, no longer unlimited; below the seats in use, the users who lose
+   theirs are ticked), Remove Seat (the row ⋯) and Bulk Actions → Remove Seats — a seat someone is
+   on goes with the Deactivate User hand-over, or Remove Without Reassignment — and Seat History
+   (`seatHistory`). The client's administrators keep Assign / Reassign and Contact Sales. Details
+   at SeatsModule.
    Decided 2026-11-17: the Sales Professional preset sees every record and works their own (no
    Delete; Payment Plans and Invoices their own records' only); the Team Lead sees every record,
    works Their Team's and gives their team its permissions; Dashboard permissions (which KPIs and
@@ -61,14 +68,16 @@ const USER_DEFAULT_VIEWS = [
    all; within a seat, what the user can actually do comes from their Permission Preset (and any
    changes to its matrix). Availability is what's left — the total minus the seats held by
    activated users (deactivated users hold none). Full Seats are the former Core and Sales
-   Professional seats (4 + 60). */
+   Professional seats (4 + 60). Since 2026-11-26 both types are counted: the ERP Admin
+   (workspaces.jsx) sets each branch's totals (Seats → Change Seats); `total` is only how many a
+   new branch starts with — View Seats none (the sample CRM: one per holder). */
 const SUPER_ADMIN = 'Super Admin';
 const SEAT_TYPES = [
   {key:'Full Seat', total:64, description:'Full access, shaped by the Permission Preset.',
    manualTitle:'Manually assign permission', manualDescription:'Customise access based on current permissions',
    allTitle:'Make super Admin', allDescription:'Super admin has all permissions', allPreset:SUPER_ADMIN,
    contactStandard:['create', 'view', 'edit', 'delete', 'merge'], contactAdmin:['assign', 'createAssociated'], extended:'all'},   // what the seat can grant, on every Object
-  {key:'View Seat', total:Infinity, description:'Restricted, view-only access.',
+  {key:'View Seat', total:null, description:'Restricted, view-only access.',
    manualTitle:'Manually assign view permissions', manualDescription:'Choose view access on records and tools below',
    allTitle:'Grant all view permissions', allDescription:'View access to every record and tool', allPreset:'Viewer',
    contactStandard:['view'], contactAdmin:[], extended:'view'},
@@ -79,29 +88,42 @@ const SEAT_HOLDING_STATUSES = ['Activated'];
 const SEAT_PREFIX = {'Full Seat':'F', 'View Seat':'V'};
 
 /* Seats are records (seat ID, type, assignee) — the one source of truth for who holds which
-   seat; a user's seat type in Users is read from here. Full Seats have a fixed count, so their
-   unassigned seats always exist; View Seats are unlimited, so a View Seat is created when
-   someone is given one. Availability = unassigned seats of the type (plus the user's own, when
-   asking for the user being edited). */
+   seat; a user's seat type in Users is read from here. A type's total is its seat records — Full
+   and View Seats alike (2026-11-26: View Seats are no longer unlimited); the ERP Admin adds and
+   removes them (Seats → Change Seats, Remove Seats). Availability = unassigned seats of the type
+   (plus the user's own, when asking for the user being edited). */
 const seatOfUser = (seats, uid) => seats.find(st => st.assigneeId === uid) || null;
-const seatsAvailable = (seats, type, exceptId) => {
-  if(seatDef(type).total === Infinity) return Infinity;
-  return seats.filter(st => st.type === type && (!st.assigneeId || st.assigneeId === exceptId)).length;
-};
-/* Put a user on a seat: a given seat, or the first free one of the type (a new one for View Seats).
-   Their previous seat becomes unassigned; the seat's previous holder is left without a seat. */
+const seatsAvailable = (seats, type, exceptId) => seats.filter(st => st.type === type && (!st.assigneeId || st.assigneeId === exceptId)).length;
+/* Put a user on a seat: a given seat, or the first free one of the type. Their previous seat
+   becomes unassigned; the seat's previous holder is left without a seat. */
 const assignSeat = (seats, uid, type, seatId) => {
-  let next = seats.map(st => st.assigneeId === uid ? {...st, assigneeId:null} : st);
-  let target = seatId ? next.find(st => st.id === seatId) : next.find(st => st.type === type && !st.assigneeId);
-  if(!target && seatDef(type).total === Infinity){
-    const n = next.filter(st => st.type === type).length + 1;
-    target = {id:`${SEAT_PREFIX[type]}${n}`, type, assigneeId:null};
-    next = [...next, target];
-  }
+  const next = seats.map(st => st.assigneeId === uid ? {...st, assigneeId:null} : st);
+  const target = seatId ? next.find(st => st.id === seatId) : next.find(st => st.type === type && !st.assigneeId);
   if(!target) return seats;
   return next.map(st => st.id === target.id ? {...st, assigneeId:uid} : st);
 };
-const availableLabel = (n) => n === Infinity ? 'Unlimited' : `${Math.max(0, n)} available`;
+const availableLabel = (n) => `${Math.max(0, n)} available`;
+/* ── Seat control (2026-11-26, the ERP Admin's only) ── a branch's totals and the seats removed.
+   A new seat's ID is one more than any of its type has had (`seatCounters`, by prefix): IDs only
+   increase, so a removed seat's ID is never given again. Every change is kept in `seatHistory`. */
+const seatNo = (id) => Number(String(id).replace(/^\D+/, '')) || 0;
+const seatCount = (seats, type) => seats.filter(st => st.type === type).length;
+const seatsInUse = (seats, type) => seats.filter(st => st.type === type && st.assigneeId).length;
+const seatTotals = (seats) => Object.fromEntries(SEAT_TYPES.map(st => [st.key, seatCount(seats, st.key)]));
+// `type`'s total to `total`: seats added, or unassigned ones removed (the highest IDs first) — never below the seats in use.
+function withSeatTotal(d, type, total){
+  const pre = SEAT_PREFIX[type], seats = d.seats || [], mine = seats.filter(st => st.type === type), n = mine.length;
+  const target = Math.max(total, seatsInUse(seats, type));
+  if(target > n){
+    let c = Math.max(((d.seatCounters || {})[pre]) || 0, ...mine.map(st => seatNo(st.id)), 0);
+    const added = Array.from({length:target - n}, () => ({id:`${pre}${++c}`, type, assigneeId:null}));
+    return {...d, seats:[...seats, ...added], seatCounters:{...(d.seatCounters || {}), [pre]:c}};
+  }
+  const drop = new Set(mine.filter(st => !st.assigneeId).sort((a, b) => seatNo(b.id) - seatNo(a.id)).slice(0, n - target).map(st => st.id));
+  return {...d, seats:seats.filter(st => !drop.has(st.id)), seatCounters:{...(d.seatCounters || {}), [pre]:Math.max(((d.seatCounters || {})[pre]) || 0, ...mine.map(st => seatNo(st.id)), 0)}};
+}
+const seatHistoryEntry = (action, before, after, extra = {}) => ({id:`sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+  at:new Date().toISOString(), by:CURRENT_USER.name, action, before, after, ...extra});
 const PERMISSION_PRESETS = [SUPER_ADMIN, 'Admin', 'Team Lead', 'Sales Professional', 'Case Manager', 'Petition Writer', 'Compliance', 'Viewer'];
 
 /* Permission categories (left list), each with its horizontal tabs:
@@ -118,7 +140,11 @@ const PERMISSION_PRESETS = [SUPER_ADMIN, 'Admin', 'Team Lead', 'Sales Profession
      Settings & Administration   — Settings → Records, Properties and Pipelines (by creator),
                                    Tools Settings, Company Defaults, Users & Teams and Permission
                                    Management (Their Team / All users). */
-const PERMISSION_CATEGORIES = ['Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Dashboard', 'Settings & Administration'];
+const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Forms', 'Reports', 'Dashboard', 'My Day', 'Settings & Administration'];   // Forms, Reports, Spring, My Day: 2026-11-26
+/* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
+   Spring anywhere for the person) and a toggle for each place Spring appears. */
+const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
+  {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
 /* ── Dashboard ── which KPIs and widgets a person may have on their dashboard, at each level
    (2026-11-17): Personal (the records they own), Team (their team's) and Company (every record).
    Per level {default, items:{<KPI or widget id>: on}} — an id not listed follows `default`, so a
@@ -135,6 +161,16 @@ function normalizeDashboardPermissions(d, records, level){
     return [l.key, cur ? {default:!!cur.default, items:Object.fromEntries(Object.entries(cur.items || {}).map(([k, v]) => [k, !!v]))} : base[l.key]]; }));
 }
 const dashboardOn = (dash, level, id) => { const l = (dash || {})[level]; return !!l && (id in (l.items || {}) ? !!l.items[id] : !!l.default); };
+/* Dashboard and My Day are two nav items (2026-11-26, Mohsin), each a permission: a master switch
+   (`dashboardNav.on`, `myDay.on`) and, for My Day, what it may show — `kpis` (the Personal KPI cards,
+   by slot) and `widgets` (Work Trail, My Day's own, the Personal dashboard widgets), each
+   {default, items} as Reports'. None saved: a Personal-only dashboard (no Team or Company figure)
+   has My Day and not the Dashboard — the employee —; anyone else the Dashboard and not My Day. */
+const dashLevelAny = (dash, level) => { const l = (dash || {})[level]; return !!l && (!!l.default || Object.values(l.items || {}).some(Boolean)); };
+const dashNavDefaults = (dash) => { const home = !dashLevelAny(dash, 'team') && !dashLevelAny(dash, 'company');
+  return {dashboardNav:{on:!home}, myDay:{on:home, kpis:{default:true, items:{}}, widgets:{default:true, items:{}}}}; };
+const withDashNav = (saved, dash) => { const base = dashNavDefaults(dash);
+  return {dashboardNav:fillFrom(base.dashboardNav, saved.dashboardNav), myDay:fillFrom(base.myDay, saved.myDay)}; };
 const PERMISSION_TEMPLATES = [
   {key:'emailTemplates', tab:'Email Templates', noun:'Email Template', plural:'Email Templates'},
   {key:'emailSequences', tab:'Email Sequences', noun:'Email Sequence', plural:'Email Sequences'},
@@ -144,7 +180,119 @@ const PERMISSION_TEMPLATES = [
   // Customer Profile templates (Settings → Customer Profile forms): Create, Edit form fields, Delete.
   {key:'profileForms',   tab:'Customer Profile', noun:'Customer Profile Template', plural:'Customer Profile Templates', rows:['create', 'edit', 'delete']},
 ];
-const ADMIN_TABS = ['Records', 'Properties', 'Pipelines', 'Tools Settings', 'Company Defaults', 'Users & Teams', 'Goals', 'Permission Management', 'Notifications'];
+// The grid of the first build (2026-11-26, replaced the same day by sections): kept only to read permissions saved with it, or before it.
+const TEMPLATE_ROWS = [{key:'own', label:'Their Templates'}, {key:'team', label:'Their Team Templates'}, {key:'company', label:'Company-wide Templates'}, {key:'others', label:"Other Users' Templates"}];
+const TEMPLATE_COLS = [{key:'create', label:'Create'}, {key:'view', label:'View'}, {key:'use', label:'Use'}, {key:'edit', label:'Edit'}, {key:'delete', label:'Delete'}];
+const TEMPLATE_CASCADE = ['company', 'team', 'own'];   // the widest first
+const templateGridRules = (g) => {
+  const out = Object.fromEntries(TEMPLATE_ROWS.map(r => [r.key, {...Object.fromEntries(TEMPLATE_COLS.map(c => [c.key, false])), ...((g || {})[r.key] || {})}]));
+  const fill = () => TEMPLATE_ROWS.forEach(r => { const x = out[r.key]; if(x.create) TEMPLATE_COLS.forEach(c => { x[c.key] = true; }); if(x.use || x.edit || x.delete) x.view = true; });
+  fill();
+  for(let i = 0; i < TEMPLATE_CASCADE.length - 1; i++){ const w = out[TEMPLATE_CASCADE[i]], n = out[TEMPLATE_CASCADE[i + 1]]; TEMPLATE_COLS.forEach(c => { if(w[c.key]) n[c.key] = true; }); }
+  fill();
+  return out;
+};
+function templateGridFrom(old, level, kind){
+  if(old && old.levels) return templateGridRules(old.levels);
+  if(!old){ const all = level === 'all', view = all || level === 'view';
+    return templateGridRules({company:{create:all, view, use:view}, others: all ? {view:true, use:true, edit:true, delete:true, create:true} : {}}); }
+  const on = (k) => !!(old[k] && old[k].on), sc = (k) => (old[k] || {}).scope;
+  const viewOn = kind === 'profileForms' ? true : on('view');   // Customer Profile templates had no View: everyone saw them
+  const wide = (k, to) => (k === 'view' ? viewOn : on(k)) && (to === 'team' ? ['team', 'all'].includes(sc(k)) || (k === 'view' && kind === 'profileForms') : sc(k) === 'all' || (k === 'view' && kind === 'profileForms'));
+  return templateGridRules({
+    own:{create:on('create'), view:viewOn, use:viewOn, edit:on('edit'), delete:on('delete')},
+    team:{create:on('create') && wide('edit', 'team'), view:wide('view', 'team'), use:wide('view', 'team'), edit:wide('edit', 'team'), delete:wide('delete', 'team')},
+    company:{create:on('create') && wide('edit', 'all'), view:viewOn, use:viewOn, edit:wide('edit', 'all'), delete:wide('delete', 'all')},
+    others:{create:on('create') && wide('edit', 'all'), view:wide('view', 'all'), use:wide('view', 'all'), edit:wide('edit', 'all'), delete:wide('delete', 'all')}});
+}
+/* Template permissions (2026-11-26, Mohsin — his mock, after a grid and linked ticks the same day):
+   per template type four sections, every tick its own permission (nothing ticks anything else):
+     company — Company-wide Templates: Create · Edit · View · Delete (`manage`), Use & View (`use`);
+     team    — Their Team Templates: the same two;
+     own     — Personal Templates: Create · Edit · Delete · Use · View (`all`), one tick;
+     others  — Someone's Personal Templates: Create · Edit · View · Delete and Use for the ones they
+               created for someone else (`createdManage`, `createdUse` — creating one is publishing
+               for another user), and Edit · View · Delete and Use for anyone's personal templates
+               (`manage`, `use`; another team's team templates count here too).
+   The editor draws the first three as a tree, the fourth apart. Saved before (the grid `levels`,
+   the linked sections, or Create / View / Edit / Delete by creator) is read in once
+   (templateSectionsClean). */
+const TEMPLATE_SECTIONS = [
+  {key:'company', label:'Company-wide Templates', ticks:[[{key:'manage', label:'Create · Edit · View · Delete'}, {key:'use', label:'Use & View'}]]},
+  {key:'team',    label:'Their Team Templates',   ticks:[[{key:'manage', label:'Create · Edit · View · Delete'}, {key:'use', label:'Use & View'}]]},
+  {key:'own',     label:'Personal Templates',     ticks:[[{key:'all', label:'Create · Edit · Delete · Use · View'}]]},
+  {key:'others',  label:"Someone's Personal Templates", ticks:[
+    [{key:'createdManage', label:'Create · Edit · View · Delete (Only Those They Created)'}, {key:'createdUse', label:'Use (Only Those They Created)'}],
+    [{key:'manage', label:'Edit · View · Delete (Someone’s personal)'}, {key:'use', label:'Use (Someone’s personal)'}]]},
+];
+// The grid (or older) read into sections.
+const templateSectionsFromGrid = (g) => ({
+  company:{manage:g.company.create || g.company.edit || g.company.delete, use:g.company.use},
+  team:{manage:g.team.create || g.team.edit || g.team.delete, use:g.team.use},
+  own:{all:g.own.create},
+  others:{createdManage:g.others.create, createdUse:false, manage:g.others.edit || g.others.delete, use:g.others.use}});
+/* Sections in today's keys, from any of the day's layouts: View alone is gone (Use & View carries it);
+   Create · Edit · Delete was `manage` already; Their Templates' toggle (`on`) or Create → `all`; Other
+   Users' Create → Create · Edit · View · Delete (Only Those They Created). */
+function templateSectionsClean(x){
+  const r = x || {}, b = (sec, k) => !!((r[sec] || {})[k]), own = r.own || {};
+  const two = (sec) => ({manage:b(sec, 'manage'), use:b(sec, 'use')});
+  return {company:two('company'), team:two('team'), own:{all:!!(own.all || own.on || own.create)},
+    others:{createdManage:b('others', 'createdManage') || b('others', 'create'), createdUse:b('others', 'createdUse'), manage:b('others', 'manage'), use:b('others', 'use')}};
+}
+function templateSectionsFrom(saved, level, kind){
+  if(saved && saved.sections) return templateSectionsClean(saved.sections);
+  return templateSectionsClean(templateSectionsFromGrid(templateGridFrom(saved, level, kind)));
+}
+/* What an action needs, for a template in a section (`mine`: someone else's personal template that the
+   person created for them). Create · Edit · View · Delete views too; Use & View uses and views. */
+const templateSectionAllows = (sec, row, action, mine) => {
+  if(row === 'own') return !!sec.all;
+  const m = row === 'others' && mine ? 'createdManage' : 'manage', u = row === 'others' && mine ? 'createdUse' : 'use';
+  if(row === 'others' && action === 'create') return !!sec.createdManage;   // publishing for someone else
+  return action === 'use' ? !!sec[u] : action === 'view' ? !!(sec[m] || sec[u]) : !!sec[m];
+};
+/* Workflow permissions (2026-11-26, Mohsin — as templates', "Use" renamed Revert): four sections —
+     company — Company-wide Workflows: Create · Edit · View · Delete · Revert (`manage`), Revert (`revert`);
+     team    — Their Team Workflows: the same two;
+     own     — Personal Workflows: Create · Edit · Delete · Revert · View (`all`);
+     others  — Someone's Personal Workflows: the ones they made for someone else (`createdManage`,
+               `createdRevert`) and anyone's (`manage`, `revert`).
+   Every tick its own. A workflow's section comes from its Applies To (workflowRowFor) — everyone or
+   several teams / people: Company-wide; one team: that team's; one person: theirs (Personal), or
+   someone's personal. Revert: restoring an earlier version and undoing what the workflow did on a
+   record; it also lets the person see the workflow. Turn On / Off goes with Create · Edit · View ·
+   Delete · Revert. Saved before (View / Create / Edit / Delete / Revert on every workflow) is read in
+   once: Create, Edit or Delete → the combined ticks everywhere; Revert → the Revert ticks. */
+const WORKFLOW_SECTIONS = [
+  {key:'company', label:'Company-wide Workflows', ticks:[[{key:'manage', label:'Create · Edit · View · Delete · Revert'}, {key:'revert', label:'Revert'}]]},
+  {key:'team',    label:'Their Team Workflows',   ticks:[[{key:'manage', label:'Create · Edit · View · Delete · Revert'}, {key:'revert', label:'Revert'}]]},
+  {key:'own',     label:'Personal Workflows',     ticks:[[{key:'all', label:'Create · Edit · Delete · Revert · View'}]]},
+  {key:'others',  label:"Someone's Personal Workflows", ticks:[
+    [{key:'createdManage', label:'Create · Edit · View · Delete · Revert (Only Those They Created)'}, {key:'createdRevert', label:'Revert (Only Those They Created)'}],
+    [{key:'manage', label:'Edit · View · Delete · Revert (Someone’s personal)'}, {key:'revert', label:'Revert (Someone’s personal)'}]]},
+];
+function workflowSectionsClean(x){
+  const r = x || {}, b = (sec, k) => !!((r[sec] || {})[k]);
+  return {company:{manage:b('company', 'manage'), revert:b('company', 'revert')}, team:{manage:b('team', 'manage'), revert:b('team', 'revert')},
+    own:{all:b('own', 'all')}, others:{createdManage:b('others', 'createdManage'), createdRevert:b('others', 'createdRevert'), manage:b('others', 'manage'), revert:b('others', 'revert')}};
+}
+function workflowSectionsFrom(saved, level){
+  if(saved && saved.sections) return workflowSectionsClean(saved.sections);
+  const on = (k) => saved ? !!(saved[k] && saved[k].on) : level === 'all';
+  const m = on('create') || on('edit') || on('delete'), rv = on('revert');
+  return {company:{manage:m, revert:rv}, team:{manage:m, revert:rv}, own:{all:m}, others:{createdManage:m, createdRevert:rv, manage:m, revert:rv}};
+}
+// What an action needs in a section (`mine`: someone else's personal workflow the person made for them).
+const workflowSectionAllows = (sec, row, action, mine) => {
+  if(row === 'own') return !!sec.all;
+  const m = row === 'others' && mine ? 'createdManage' : 'manage', rv = row === 'others' && mine ? 'createdRevert' : 'revert';
+  if(row === 'others' && action === 'create') return !!sec.createdManage;
+  return action === 'revert' || action === 'view' ? !!(sec[m] || sec[rv]) : !!sec[m];
+};
+// Settings & Administration's tabs (2026-11-26), in the Settings menu's order.
+// No Tools tab since 2026-11-30: Settings → Tools is everyone's own (no company connections).
+const ADMIN_TABS = ['Records', 'Properties', 'Pipelines', 'Import & Export', 'General', 'Users', 'Seats', 'Teams', 'Permission Presets', 'Notifications', 'Goals', 'Commission', 'Ads', 'Navigation', 'Brand', 'Settings History'];
 const PERMISSION_TABS = {
   // The workspace's record types, by their names (HOF Partners: Leads, Customers).
   get Records(){ return PERMISSION_OBJECTS.filter(o => workspaceHasType(o.key)).map(o => o.tab); },
@@ -152,18 +300,23 @@ const PERMISSION_TABS = {
   Dashboard: DASHBOARD_LEVELS.map(l => l.tab),
   'Settings & Administration': ADMIN_TABS,
 };
-// Tools Settings (Settings → Tools): connecting each tool.
-const ADMIN_TOOL_SETTINGS = [{key:'email', label:'Email'}, {key:'calls', label:'Calls'}, {key:'meetings', label:'Meetings'}, {key:'calendar', label:'Calendar'}, {key:'tasks', label:'Tasks'}];
 const ADMIN_RECORD_OBJECTS = ['contacts', 'deals', 'customers'];
 /* ── Object permissions ── per Object (Contacts, Deals; Customers later), one shape:
      {enabled, create:{on}, view|edit|delete|merge|assign|createAssociated:{on, scope, life}}
-   Standard permissions: Create (on / off), then View, Edit, Delete and Merge (a merge case shows,
-   and can be merged or kept separate, when it covers every record in it — merge.jsx). Administrative
+   Standard permissions: Create (on / off), then View, Delete and Merge (a merge case shows, and
+   can be merged or kept separate, when it covers any one record in it — merge.jsx). Edit is a card of
+   its own (2026-11-26): its Type and Permission Life, and once ticked which property values may be
+   edited. Pipelines (2026-12-01) is the card after it: Move Between Pipelines, and Move Between
+   Pipeline Stages — a row per pipeline (a property's pipeline, Type of Lead, too), each a scoped
+   permission of its own (`movePipelines`, `moveStages[<pipeline id>]`). Administrative
    (Full Seats only): Assign <Object> Owner and Create Associated Object. A scoped permission has a
    Type — Their <records>, Their Team <records>, All <records> — and, for Their / Their Team, a
    Permission Life: until the record is reassigned (the permission goes with the owner), or until
    the record is removed (it stays after the record is reassigned to someone else). All <records>
-   needs no Permission Life (`life` null). */
+   needs no Permission Life (`life` null). Beside Their / Their Team, "+ Unassigned <records>"
+   (2026-11-26, `unassigned`) also covers records with no owner — on Records, Tools and Payment
+   Plans, whose Create has a Type too (scopedCreate). Merge (2026-11-26): a merge case is
+   theirs to act on when the permission covers any one of its records (merge.jsx mergeCasesFor). */
 const permissionObject = (key, one, many) => ({key, get tab(){ return typePlural(key, many); }, get noun(){ return typeSingular(key, one); }, get plural(){ return typePlural(key, many); }});
 const PERMISSION_OBJECTS = [permissionObject('contacts', 'Lead', 'Leads'), permissionObject('deals', 'Deal', 'Deals'), permissionObject('customers', 'Customer', 'Customers')];
 /* Tools, per Object: the activity a record carries. Each its own table — Create, View, Edit,
@@ -174,6 +327,7 @@ const PERMISSION_TOOLS = [
   {key:'calls',    label:'Calls', createOnly:true},
   {key:'callLogs', label:'Call Logs'},
   {key:'meetings', label:'Meetings'},
+  {key:'emails',   label:'Emails'},   // 2026-12-01 (Mohsin): Create — send, bulk Email, Enroll in Email Sequence; Edit — a scheduled email or an email log; Delete
   {key:'notes',    label:'Notes'},
   {key:'tasks',    label:'Tasks'},
   {key:'files',    label:'Files'},
@@ -182,12 +336,12 @@ const PERMISSION_TOOLS = [
   {key:'documents', label:'Documents'},
 ];
 const TOOL_ACTIONS = [
-  {key:'create', label:() => 'Create', unscoped:true},
+  {key:'create', label:() => 'Create'},   // with a Type (2026-11-26 — scopedCreate)
   {key:'view',   label:() => 'View'},
   {key:'edit',   label:() => 'Edit'},
   {key:'delete', label:() => 'Delete'},
 ];
-const toolActionsOf = (tool) => tool.createOnly ? TOOL_ACTIONS.filter(a => a.unscoped) : TOOL_ACTIONS;
+const toolActionsOf = (tool) => tool.createOnly ? TOOL_ACTIONS.filter(a => a.key === 'create') : TOOL_ACTIONS;
 const permissionObjectOf = (tab) => PERMISSION_OBJECTS.find(o => o.tab === tab) || null;
 const PERMISSION_SCOPES = ['own', 'team', 'all'];
 const scopeLabel = (obj, sc) => sc === 'own' ? `Their ${obj.plural}` : sc === 'team' ? `Their Team ${obj.plural}` : `All ${obj.plural}`;
@@ -206,7 +360,15 @@ const ADMIN_PERMISSIONS = [
 ];
 const SCOPED_PERMISSION_KEYS = [...STANDARD_PERMISSIONS.filter(a => !a.unscoped), ...ADMIN_PERMISSIONS].map(a => a.key);
 // A scoped permission, always complete: on, a Type, and a Permission Life only where it applies.
-const scopedPermission = (on, scope = 'own', life = 'reassigned') => ({on:!!on, scope, life: scope === 'all' ? null : (life || 'reassigned')});
+/* `unassigned` (Records only, 2026-11-26): "+ Unassigned <records>" — the Type also covers records with
+   no owner. All <records> covers them already, so it's kept only beside Their / Their Team. */
+/* `extra` (2026-12-01, the Case Manager): `linked` — a lead or deal is also covered when it's linked
+   to a customer the person may view; `sameDeal` — a customer is also covered when it shares a deal
+   with a customer the person may view. Neither matters with All. */
+const scopedPermission = (on, scope = 'own', life = 'reassigned', unassigned = false, extra = {}) => ({on:!!on, scope, life: scope === 'all' ? null : (life || 'reassigned'),
+  ...(unassigned && scope !== 'all' ? {unassigned:true} : {}),
+  ...(extra && extra.linked && scope !== 'all' ? {linked:true} : {}), ...(extra && extra.sameDeal && scope !== 'all' ? {sameDeal:true} : {})});
+const keptExtra = (v) => ({linked:!!(v && v.linked), sameDeal:!!(v && v.sameDeal)});
 const objectPermissions = ({create = false, view = null, edit = null, del = null, merge = null, assign = null, createAssociated = null, life = 'reassigned'} = {}) => ({
   enabled:true, create:{on:!!create},
   view:scopedPermission(!!view, view || 'own', life), edit:scopedPermission(!!edit, edit || 'own', life),
@@ -226,28 +388,45 @@ function normalizeObjectPermissions(o){
   if(!o) return null;
   const fromOld = (v) => typeof v === 'boolean' ? scopedPermission(v, 'all') : v && 'future' in v
     ? scopedPermission(OLD_SCOPES[v.scope] !== undefined, OLD_SCOPES[v.scope] || 'own', v.future ? 'removed' : 'reassigned')
-    : v ? scopedPermission(v.on, v.scope || 'own', v.life) : scopedPermission(false);
+    : v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(false);
   const std = {enabled:o.enabled !== false, create:{on: typeof o.create === 'boolean' ? o.create : !!(o.create && o.create.on)},
+    // Import & Export (2026-11-26): one toggle per record type — on to start with (what everyone could do before).
+    importExport:{on: o.importExport ? !!o.importExport.on : true, import: !o.importExport || o.importExport.import !== false, export: !o.importExport || o.importExport.export !== false},
     ...Object.fromEntries(SCOPED_PERMISSION_KEYS.map(k => [k, fromOld(o[k])]))};
-  return {...std, tools:normalizeToolPermissions(o.tools, std), accounting:normalizeAccountingPermissions(o.accounting, std)};
+  /* Edit's options and Pipelines (2026-12-01): kept as saved (they were dropped here before, so a
+     Specific properties list never survived a reload) — which property values may be edited, moving
+     between pipelines and between each pipeline's stages (a scoped permission each; none saved
+     follows Edit — moveFallback). */
+  const kept = {};
+  if(o.editStages === false) kept.editStages = false;
+  if(Array.isArray(o.editProps)) kept.editProps = o.editProps;
+  if(o.movePipelines) kept.movePipelines = fromOld(o.movePipelines);
+  if(o.moveStages && typeof o.moveStages === 'object') kept.moveStages = Object.fromEntries(Object.entries(o.moveStages).map(([id, x]) => [id, fromOld(x)]));
+  return {...std, ...kept, tools:normalizeToolPermissions(o.tools, std), accounting:normalizeAccountingPermissions(o.accounting, std)};
 }
 /* Payment Plans (the record's Accounting tab), per Object: Create, View, Edit, Delete — by the
    record's owner, as the Object's own. None saved yet → mirroring the Object's (as Payment Plans
    followed the record's Edit before). Without View the record's payment plans and every
    accounting figure from them (Accounting properties, cash KPIs and statistics) don't show. */
 function normalizeAccountingPermissions(a, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life) : scopedPermission(fallback.on, fallback.scope, fallback.life);
+  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(fallback.on, fallback.scope, fallback.life, false, keptExtra(fallback));
   const cur = a || {};
-  return {create:{on: cur.create ? !!cur.create.on : std.edit.on}, view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
+  return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
 }
+/* Create on Tools and Payment Plans has a Type too (2026-11-26): Their / Their Team / All records
+   (+ Unassigned) and a Permission Life, by the record it's created on. One saved before as on / off
+   is All records — as it worked. */
+const scopedCreate = (v, fallbackOn) => v && v.scope ? scopedPermission(v.on, v.scope, v.life, v.unassigned, keptExtra(v)) : scopedPermission(v ? !!v.on : !!fallbackOn, 'all');
 /* An Object's Tools: saved ones as they are; none yet → mirroring the Object's own Create / View /
    Edit / Delete (Tools on). Calls: Create only. */
 function normalizeToolPermissions(t, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life) : scopedPermission(fallback.on, fallback.scope, fallback.life);
+  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(fallback.on, fallback.scope, fallback.life, false, keptExtra(fallback));
   return {enabled: t ? t.enabled !== false : true,
     ...Object.fromEntries(PERMISSION_TOOLS.map(tool => {
       const cur = (t || {})[tool.key] || {};
-      const create = {on: cur.create ? !!cur.create.on : std.create.on};
+      /* Emails (a tool since 2026-12-01): none saved yet — sending follows the record's View, as anyone
+         who saw a record could email it before; the rest mirror the record's own. */
+      const create = tool.key === 'emails' && !cur.create ? scopedPermission(std.view.on, std.view.scope, std.view.life, std.view.unassigned) : scopedCreate(cur.create, std.create.on);
       return [tool.key, tool.createOnly ? {create} : {create, view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.delete)}];
     }))};
 }
@@ -265,22 +444,50 @@ function extendedPermissions(level){
   const perObject = (f) => Object.fromEntries(ADMIN_RECORD_OBJECTS.map(o => [o, f(o)]));
   return {
     // Customer Profile Properties: which answers may be edited, on every record — 'all' or ['<form>:<field>'].
-    profileProps: 'all',
-    templates: Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, crud(all, view)])),
+    profileProps: 'all', profileView: 'all',
+    templates: Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, {sections:templateSectionsFrom(null, level, t.key)}])),
     // Workflows: on / off for every workflow (not by who created it); Revert restores an earlier version.
-    workflows: {view:flag(view), create:flag(all), edit:flag(all), delete:flag(all), revert:flag(all)},
-    admin: {
-      records: crud(all),
-      properties: perObject(() => ({add:flag(all), edit:scopedPermission(all, 'all'), delete:scopedPermission(all, 'all')})),
-      pipelines: perObject(() => crud(all)),
-      tools: Object.fromEntries(ADMIN_TOOL_SETTINGS.map(t => [t.key, flag(all)])),
-      defaults: {edit:flag(all)},
-      users: {add:flag(all), edit:scopedPermission(all, 'all'), deactivate:scopedPermission(all, 'all'), delete:scopedPermission(all, 'all')},
-      goals: {view:flag(all), edit:flag(all)},
-      permissions: {edit:scopedPermission(all, 'all'), assign:scopedPermission(all, 'all')},
-      // Notifications (notifications.jsx): managing the presets, giving one to users (Their Team / All), and one's own settings.
-      notifications: {manage:flag(all), assign:scopedPermission(all, 'all'), own:flag(true)},
-    },
+    workflows: {sections:workflowSectionsFrom(null, level)},   // the four sections (2026-11-26)
+    /* Forms (Marketing → Forms) and Reports (2026-11-26): every tick on to start with — what everyone
+       could do before these existed. Reports: Spring Access, Download & Export, Send, Share, and a
+       view toggle per report ({default, items} — a report added later follows `default`). */
+    forms: {create:flag(true), view:flag(true), edit:flag(true), delete:flag(true)},
+    // Reports: per report — View (`items`), Download & Export, Send, Share (`actions`), each {default, items}.
+    reports: {items:{default:true, items:{}}, actions:{export:{default:true, items:{}}, send:{default:true, items:{}}, share:{default:true, items:{}}}},
+    // Spring: the master switch (`access`) and each place — all on to start with.
+    spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, flag(true)]))},
+    /* Settings & Administration (2026-11-26, Mohsin) — every Settings page's own permissions. Records,
+       Properties and Pipelines (these two per record type): a switch, then Create · View · Edit ·
+       Delete (Edit or Delete ticks View). Users: Their Team Users / All Users. Goals: Their Team Goals
+       / All Goals. Everything else on / off. `v` 2: this shape (migrateAdmin reads the earlier ones). */
+    admin: adminDefaults(all),
+  };
+}
+const ADMIN_CRUD = ['create', 'view', 'edit', 'delete'];
+const flagsOf = (keys, on) => Object.fromEntries(keys.map(k => [k, flag(on)]));
+const adminCrud = (on) => ({enabled:!!on, ...flagsOf(ADMIN_CRUD, on)});
+function adminDefaults(all){
+  const perObject = (f) => Object.fromEntries(ADMIN_RECORD_OBJECTS.map(o => [o, f(o)]));
+  return {v:2,
+    records: adminCrud(all),
+    properties: perObject(() => adminCrud(all)),
+    pipelines: perObject(() => adminCrud(all)),
+    importExport: {history:flag(all)},                                     // View All History
+    defaults: {edit:flag(all), rates:flag(all)},                           // Edit Defaults (with Tasks and Office Meetings), Edit Exchange Rates
+    users: {add:flag(all), edit:scopedPermission(all, 'all'), deactivate:scopedPermission(all, 'all'), reactivate:scopedPermission(all, 'all'), delete:scopedPermission(all, 'all'),   // Reactivate User: its own tick (2026-12-01, decision 19)
+      actAs:flag(false)},   // Act As (2026-12-01): no one's to start with — the Compliance preset's (a Super Admin may give it)
+    permissions: {edit:scopedPermission(all, 'all')},                      // Edit Permissions (applying a preset with it)
+    seats: {view:flag(all), assign:scopedPermission(all, 'all')},
+    teams: flagsOf(ADMIN_CRUD, all),
+    presets: flagsOf(['create', 'edit', 'delete'], all),
+    notifications: {create:flag(all), edit:flag(all), delete:flag(all), assign:scopedPermission(all, 'all'), own:flag(true)},
+    goals: {view:flag(all), edit:scopedPermission(all, 'all')},
+    commission: {view:flag(all), edit:flag(all)},
+    ads: flagsOf(['add', 'view', 'edit', 'delete'], all),
+    navigation: {own:flag(true), branch:flag(all)},                        // one's own navigation; the branch's
+    // Brand per section (2026-11-27): one's own email signature is everyone's to start with.
+    brand: {view:flag(all), logo:flag(all), signature:flag(true), letterhead:flag(all), bank:flag(all)},
+    history: {view:flag(all)},                                             // Settings History
   };
 }
 const ADMIN_LEVEL_PRESETS = [SUPER_ADMIN, 'Admin'];
@@ -297,8 +504,33 @@ const withEditOptions = (o) => o && ({...o, editStages: o.editStages !== false, 
 /* Settings & Administration saved in the earlier shape — Records per record type, a property list,
    Pipelines on / off — take the Type shape: on wherever it was on anywhere, for All. */
 const scopedFromOld = (v) => v && typeof v === 'object' && 'scope' in v ? v : scopedPermission(v === 'all' || (Array.isArray(v) && v.length > 0) || !!(v && v.on), 'all');
+// Settings & Administration saved before 2026-11-26 (v 1) take the v 2 shape; what can't be read from it follows the level's defaults.
 function migrateAdmin(a){
-  if(!a) return a;
+  // Brand saved as View / Edit Brand / Bank (2026-11-26) takes its sections (2026-11-27): Edit Brand → Logo and Digital Letterhead.
+  if(a && a.v === 2 && a.brand && 'edit' in a.brand && !('logo' in a.brand)){ const {edit, ...b} = a.brand; return {...a, brand:{...b, logo:edit, letterhead:edit, signature:flag(true)}}; }
+  if(!a || a.v === 2) return a;
+  const v1 = migrateAdminV1(a), on = (x) => !!(x && x.on);
+  const crudFrom = (src, createKey = 'create') => { const x = src || {}, any = ADMIN_CRUD.some(k => on(x[k === 'create' ? createKey : k]));
+    return {enabled:any, create:flag(on(x[createKey])), view:flag(on(x.view) || any), edit:flag(on(x.edit)), delete:flag(on(x.delete))}; };
+  const perObj = (m, createKey) => m ? Object.fromEntries(Object.entries(m).map(([o, v]) => [o, crudFrom(v, createKey)])) : undefined;
+  const u = v1.users || {}, pm = v1.permissions || {}, n = v1.notifications || {}, g = v1.goals || {};
+  const wider = (x, y) => !on(y) ? x : !on(x) ? y : (x.scope === 'all' ? x : y);
+  const usersAll = on(u.edit) && u.edit.scope === 'all', permsAll = on(pm.edit) && pm.edit.scope === 'all';
+  const out = {v:2,
+    records: v1.records ? crudFrom(v1.records) : undefined,
+    properties: perObj(v1.properties, 'add'), pipelines: perObj(v1.pipelines),
+    defaults: v1.defaults ? {edit:flag(on(v1.defaults.edit)), rates:flag(on(v1.defaults.edit))} : undefined,
+    users: v1.users ? {add:u.add, edit:u.edit, deactivate:u.deactivate, delete:u.delete} : undefined,
+    permissions: v1.permissions ? {edit:wider(pm.edit, pm.assign) || scopedPermission(false)} : undefined,
+    seats: v1.users ? {view:flag(on(u.add) || on(u.edit)), assign:on(u.edit) ? scopedPermission(true, u.edit.scope === 'all' ? 'all' : 'team') : scopedPermission(false)} : undefined,
+    teams: v1.users ? flagsOf(ADMIN_CRUD, usersAll && on(u.add)) : undefined,
+    presets: v1.permissions ? flagsOf(['create', 'edit', 'delete'], permsAll) : undefined,
+    notifications: v1.notifications ? {create:flag(on(n.manage)), edit:flag(on(n.manage)), delete:flag(on(n.manage)), assign:n.assign, own:n.own} : undefined,
+    goals: v1.goals ? {view:flag(on(g.view)), edit:scopedPermission(on(g.edit), 'all')} : undefined,
+    commission: v1.goals ? {view:flag(on(g.view)), edit:flag(on(g.edit))} : undefined};
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+}
+function migrateAdminV1(a){
   const out = {...a};
   if(a.records && !a.records.view){
     const objs = ADMIN_RECORD_OBJECTS.map(o => a.records[o] || {});
@@ -311,16 +543,26 @@ function migrateAdmin(a){
 }
 function normalizePermissions(p, level = 'view'){
   const base = extendedPermissions(level);
-  if(!p){ const records = DEFAULT_CONTACT_PERMISSIONS(); return {...records, ...base, dashboard:normalizeDashboardPermissions(null, records, level)}; }
+  if(!p){ const records = DEFAULT_CONTACT_PERMISSIONS(), dashboard = normalizeDashboardPermissions(null, records, level); return {...records, ...base, dashboard, ...withDashNav({}, dashboard)}; }
   const contacts = withEditOptions(normalizeObjectPermissions(p.contacts || p));
   // Deals and Customers mirror Contacts until they're set.
   const copy = () => JSON.parse(JSON.stringify(contacts));
   const deals = p.deals ? withEditOptions(normalizeObjectPermissions(p.deals)) : copy(), customers = p.customers ? withEditOptions(normalizeObjectPermissions(p.customers)) : copy();
-  return {contacts, deals, customers, dashboard:normalizeDashboardPermissions(p.dashboard, {contacts, deals, customers}, level),
+  const dashboard = normalizeDashboardPermissions(p.dashboard, {contacts, deals, customers}, level);
+  return {contacts, deals, customers, dashboard, ...withDashNav(p, dashboard),
     profileProps: Array.isArray(p.profileProps) ? p.profileProps : 'all',
+    profileView: Array.isArray(p.profileView) ? p.profileView : 'all',   // View (2026-11-26); Edit implies it
     // Customer Profile forms moved from Settings & Administration to Templates.
-    templates:fillFrom(base.templates, {...(p.admin && p.admin.profileForms && !(p.templates || {}).profileForms ? {profileForms:p.admin.profileForms} : {}), ...(p.templates || {})}),
-    workflows:fillFrom(base.workflows, p.workflows && !('revert' in p.workflows) ? {...p.workflows, revert:{on:!!(p.workflows.edit || {}).on}} : p.workflows),
+    templates:(() => { const saved = {...(p.admin && p.admin.profileForms && !(p.templates || {}).profileForms ? {profileForms:p.admin.profileForms} : {}), ...(p.templates || {})};
+      return Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, {sections:templateSectionsFrom(saved[t.key], level, t.key)}])); })(),
+    workflows:{sections:workflowSectionsFrom(p.workflows && !p.workflows.sections && !('revert' in p.workflows) ? {...p.workflows, revert:{on:!!(p.workflows.edit || {}).on}} : p.workflows, level)},
+    forms:fillFrom(base.forms, p.forms),
+    // Reports: the actions were one tick each for every report (the first build, the same day) — now per report, starting from it.
+    reports:(() => { const r = p.reports || {}, old = (k) => r[k] && typeof r[k].on === 'boolean' ? {default:r[k].on, items:{}} : null;
+      const actions = Object.fromEntries(['export', 'send', 'share'].map(k => [k, fillFrom(base.reports.actions[k], (r.actions || {})[k] || old(k))]));
+      return {items:fillFrom(base.reports.items, r.items), actions}; })(),
+    // Reports' Spring Access (the first build, the same day) became Spring → Reports.
+    spring:fillFrom(base.spring, p.spring || (p.reports && p.reports.spring && !p.reports.spring.on ? {reports:{on:false}} : null)),
     admin:(({profileForms, ...rest}) => rest)(fillFrom(base.admin, migrateAdmin(p.admin)))};
 }
 
@@ -342,11 +584,25 @@ let ACCESS = {user:null, perms:null, users:[], history:() => []};
 function capBySeat(perms, seat){
   if(seat === 'Full Seat') return perms;
   const cap = (v, path) => Array.isArray(v) || !v || typeof v !== 'object' ? v : Object.fromEntries(Object.entries(v).map(([k, x]) =>
-    k === 'on' && typeof x === 'boolean' ? [k, x && seat === 'View Seat' && ((path[path.length - 1] === 'view' && path[0] !== 'admin') || path.join('.') === 'admin.notifications.own')]   // one's own notification settings: a View Seat's too
+    k === 'on' && typeof x === 'boolean' ? [k, x && seat === 'View Seat' && ((path[path.length - 1] === 'view' && path[0] !== 'admin') || ['admin.notifications.own', 'admin.navigation.own'].includes(path.join('.')))]   // one's own notification settings and navigation: a View Seat's too
     : k === 'enabled' && typeof x === 'boolean' ? [k, x && seat === 'View Seat']
     : [k, cap(x, [...path, k])]));
   // The dashboard is viewing: a View Seat keeps it; no seat — nothing.
-  return {...cap(perms, []), ...(seat === 'View Seat' ? {} : {dashboard:dashboardLevels(false, false, false)})};
+  // Templates: a View Seat views and uses them; no seat — nothing.
+  const templates = Object.fromEntries(Object.entries(perms.templates || {}).map(([k, t]) => { const v = seat === 'View Seat', sx = templateSectionsClean((t || {}).sections);
+    return [k, {sections:{company:{manage:false, use:v && sx.company.use}, team:{manage:false, use:v && sx.team.use}, own:{all:false},
+      others:{createdManage:false, createdUse:v && sx.others.createdUse, manage:false, use:v && sx.others.use}}}]; }));
+  // Reports: a View Seat keeps viewing them — not Download & Export, Send or Share; no seat — none.
+  const none = () => ({default:false, items:{}}), rp = perms.reports || {};
+  const reports = {items: seat === 'View Seat' ? rp.items : none(), actions:{export:none(), send:none(), share:none()}};
+  // Workflows: a Full Seat's only.
+  const workflows = {sections:workflowSectionsClean(null)};
+  // Dashboard and My Day are viewing: a View Seat keeps them; no seat — neither.
+  const views = seat === 'View Seat' ? {dashboardNav:perms.dashboardNav, myDay:perms.myDay}
+    : {dashboard:dashboardLevels(false, false, false), dashboardNav:{on:false}, myDay:{...(perms.myDay || {}), on:false}};
+  // Customer Profile answers: a View Seat views them (its ticks), never edits; no seat — neither (2026-12-01, decision 6).
+  const profiles = {profileProps:[], profileView: seat === 'View Seat' ? perms.profileView : []};
+  return {...cap(perms, []), templates, reports, workflows, ...views, ...profiles};
 }
 const seatTypeOf = (data, user) => !user || user.status === 'Deactivated' ? null : ((seatOfUser((data && data.seats) || [], user.id) || {}).type || null);
 const setAccessContext = ({user, users, history, data}) => { ACCESS = {user, data, users:users || [], history:history || (() => []),
@@ -367,11 +623,47 @@ function recordOwners(object, record, withHistory){
 }
 /* `action`: a record's collaborators (an approved office meeting's colleague — activityCards.jsx)
    may view and edit it, and its tools, like its owner — not delete or reassign it (2026-11-18). */
+/* ── Linked to their customers (2026-12-01, the Case Manager) ── every customer's leads and deals, by
+   link (a customer's own leads and deals, and each such deal's leads), from the engine's one list of
+   every record — rebuilt when that list changes. */
+let LINK_INDEX = {src:null, byDeal:new Map(), byLead:new Map(), dealsOf:new Map()};
+const linkIndex = () => {
+  const src = (typeof WF_LIVE !== 'undefined' && WF_LIVE && WF_LIVE.records) || [];
+  if(LINK_INDEX.src === src) return LINK_INDEX;
+  const push = (m, k, v) => { const key = String(k); m.set(key, [...(m.get(key) || []), v]); };
+  const byDeal = new Map(), byLead = new Map(), dealsOf = new Map();
+  const customers = src.filter(r => recordObjectOf(r.id) === 'customers'), deals = src.filter(r => recordObjectOf(r.id) === 'deals');
+  customers.forEach(c => { (c.dealIds || []).forEach(d => { push(byDeal, d, c); push(dealsOf, c.id, d); }); (typeof contactIdsOf === 'function' ? contactIdsOf(c) : c.contactIds || []).forEach(l => push(byLead, l, c)); });
+  deals.forEach(d => { const cs = byDeal.get(String(d.id)) || []; if(cs.length) (typeof contactIdsOf === 'function' ? contactIdsOf(d) : d.contactIds || []).forEach(l => cs.forEach(c => push(byLead, l, c))); });
+  LINK_INDEX = {src, byDeal, byLead, dealsOf};
+  return LINK_INDEX;
+};
+// May the person view this customer by their Customers → View itself (its Type — not the links)?
+const customerSeenByType = (c) => { const o = ACCESS.perms && ACCESS.perms.customers;
+  return !!(o && o.enabled && o.view && permissionCoversBase({...o.view, linked:false, sameDeal:false}, 'customers', c, 'view')); };
 function permissionCovers(p, object, record, action){
+  if(permissionCoversBase(p, object, record, action)) return true;
+  if(!p || !p.on || !record || !ACCESS.user) return false;
+  // + Linked to their customers: a lead or deal linked to a customer they may view.
+  if(p.linked && (object === 'contacts' || object === 'deals')){
+    const ix = linkIndex(), list = (object === 'deals' ? ix.byDeal : ix.byLead).get(String(record.id)) || [];
+    if(list.some(customerSeenByType)) return true;
+  }
+  // + Sharing a deal: a customer on the same deal as a customer they may view.
+  if(p.sameDeal && object === 'customers'){
+    const ix = linkIndex();
+    if((ix.dealsOf.get(String(record.id)) || []).some(d => (ix.byDeal.get(String(d)) || []).some(c => String(c.id) !== String(record.id) && customerSeenByType(c)))) return true;
+  }
+  return false;
+}
+function permissionCoversBase(p, object, record, action){
   const u = ACCESS.user;
   if(!p || !p.on) return false;
   if(p.scope === 'all') return true;
-  if((action === 'view' || action === 'edit') && record && (record.collaborators || []).includes(u.id)) return true;
+  // + Unassigned: a record with no owner.
+  if(p.unassigned && record && !userIdOf(record.ownerId || record.owner, ACCESS.users)) return true;
+  // A collaborator views, edits and adds activity like the owner (2026-12-01, decision 11) — never deletes or reassigns.
+  if((action === 'view' || action === 'edit' || action === 'create') && record && (record.collaborators || []).includes(u.id)) return true;
   const owners = recordOwners(object, record, p.life === 'removed');
   if(p.scope === 'own') return owners.includes(u.id);
   const team = (id) => (ACCESS.users.find(x => x.id === id) || {}).teamId;
@@ -383,7 +675,8 @@ function toolCan(object, record, tool, action){
   if(!o || !o.enabled || !o.tools || !o.tools.enabled) return false;
   const p = (o.tools[tool] || {})[action];
   if(!p) return false;
-  return action === 'create' ? !!p.on : permissionCovers(p, object, record, action);
+  // Create: by the record it's created on, where it has a Type (one without — on / off).
+  return action === 'create' && !p.scope ? !!p.on : permissionCovers(p, object, record, action);
 }
 /* ── Access beyond tools ── each check: no acting user (nothing registered) → allowed. Create needs
    only to be on; a check without the item ("may they view any?") needs only the permission on;
@@ -403,30 +696,71 @@ const ownedCan = (p, object, owner, action, life) => {
   if(action === 'create' || owner === undefined) return !!p.on;
   return permissionCovers(life ? p : {...p, life:'reassigned'}, object, {owner:owner || ''});
 };
-// Records → Edit: moving between stages, and editing a property's value.
-const stageMoveCan = (object, record) => !ACCESS_ON() || (recordEditable(object, record) && (ACCESS.perms[object] || {}).editStages !== false);
+/* Records → Pipelines (2026-12-01): `movePipelines` (Move Between Pipelines) and `moveStages`
+   (Move Between Pipeline Stages, per pipeline id) are scoped permissions of their own — a Type, +
+   Unassigned, a Permission Life — apart from Edit: someone may move a record they can't edit, and
+   the other way round. One with nothing saved follows Edit, as moving did before the card existed
+   (off where Edit's old "Move Between Pipeline Stages" tick was off) — so a pipeline added later
+   needs nothing saved. */
+const moveFallback = (o) => o.editStages === false ? scopedPermission(false) : (o.edit || scopedPermission(false));
+const movePipelinesOf = (o) => (o && o.movePipelines) || moveFallback(o || {});
+const moveStagesOf = (o, plId) => ((o && o.moveStages) || {})[plId] || moveFallback(o || {});
+/* ── What a person may see (2026-12-01, the permissions audit) ── Records → View decides which
+   records exist for someone: App filters the records once (app.jsx `visible`) and every screen that
+   lists, counts, picks, names or opens records reads that set. A record type's pages show while the
+   type is on and its View is; a Tools page while some record type gives that tool's View (Calls:
+   Call Logs; Emails follow the record's own View). */
+const recordTypeCan = (object) => { if(!ACCESS_ON()) return true; const p = ACCESS.perms[object]; return !!(p && p.enabled && p.view && p.view.on); };
+const TOOL_PAGE_TOOL = {calls:'callLogs', tasks:'tasks', meetings:'meetings', notes:'notes', quotes:'quotes', invoices:'invoices', documents:'documents', emails:'emails'};
+const toolPageCan = (page) => { if(!ACCESS_ON()) return true; const t = TOOL_PAGE_TOOL[page];
+  return PERMISSION_OBJECTS.some(({key}) => { if(typeof workspaceHasType === 'function' && !workspaceHasType(key)) return false; if(!recordTypeCan(key)) return false;
+    const tools = ACCESS.perms[key].tools; return !!(tools && tools.enabled && tools[t] && tools[t].view && tools[t].view.on); }); };
+// Every record of the type is theirs to see (nothing to filter).
+const recordViewAll = (object) => { if(!ACCESS_ON()) return true; const p = ACCESS.perms[object]; return !!(p && p.enabled && p.view && p.view.on && p.view.scope === 'all'); };
+// Records → Pipelines: moving between a pipeline's stages (the record's own pipeline when none is named), and between pipelines.
+const stageMoveCan = (object, record, pipelineId) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object];
+  return !!(o && o.enabled && permissionCovers(moveStagesOf(o, pipelineId || (record && record.pipeline)), object, record, 'edit')); };
+const pipelineMoveCan = (object, record) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object];
+  return !!(o && o.enabled && permissionCovers(movePipelinesOf(o), object, record, 'edit')); };
+/* Records → Administrative → Assign <Record> Owner: changing an existing record's owner. The one
+   permission that does (2026-12-01, Mohsin — it was Edit, with the owner among Edit's properties):
+   the owner row's edit icon, Edit <Record> Owner in the ⋯ menu and the quick action, the owner
+   field on an Edit form, Bulk Actions → Edit Properties, an Owner changed activity's Reassign, a
+   notification's Reassign and Undo. Apart from Edit — someone may reassign a record they can't
+   edit. A collaborator doesn't reassign (no `action`, so permissionCovers leaves them out). */
+const ownerChangeCan = (object, record) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object];
+  return !!(o && o.enabled && permissionCovers(o.assign, object, record)); };
+// May they change any record's owner (Bulk Actions offers Owner)?
+const ownerChangeAny = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object]; return !!(o && o.enabled && o.assign && o.assign.on); };
 const propValueCan = (object, record, key) => {
   if(!ACCESS_ON()) return true;
+  if(key === 'owner') return ownerChangeCan(object, record);
   if(!recordEditable(object, record)) return false;
-  // A collaborator edits the record but doesn't reassign it: its owner only with their own Edit.
-  if(key === 'owner'){ const p = ACCESS.perms[object]; if(!(p && p.enabled && permissionCovers(p.edit, object, record))) return false; }
   const list = (ACCESS.perms[object] || {}).editProps;
   return !Array.isArray(list) || list.includes(key);
 };
 // A property's value as a stage: a pipeline / stage property, or the property a pipeline follows (a contact's Types of Contact).
 const isStageProperty = (object, p) => !!p && (['Pipeline', 'Pipeline stage'].includes(propertyTypeId(p.type))
   || objectPipelines((ACCESS.data || {}), object).some(pl => pl.source === 'property' && pl.propertyKey === p.key));
-// The field may be edited on this record (its edit form, its side panel): a stage, or a property's value.
-const fieldEditCan = (object, record, p) => !ACCESS_ON() || !record ? true : isStageProperty(object, p) ? stageMoveCan(object, record) : propValueCan(object, record, p.key);
+// The field may be edited on this record (its edit form, its side panel): its pipeline (Move Between Pipelines), a stage
+// (Move Between Pipeline Stages — of the pipeline the property is, or follows), or a property's value.
+const fieldEditCan = (object, record, p) => {
+  if(!ACCESS_ON() || !record) return true;
+  if(!isStageProperty(object, p)) return propValueCan(object, record, p.key);
+  if(propertyTypeId(p.type) === 'Pipeline') return pipelineMoveCan(object, record);
+  const followed = objectPipelines((ACCESS.data || {}), object).find(pl => pl.source === 'property' && pl.propertyKey === p.key);
+  return stageMoveCan(object, record, followed ? followed.id : record.pipeline);
+};
 // The property is among those whose values may be edited (bulk edit: whatever the record).
-const propKeyCan = (object, key) => { if(!ACCESS_ON()) return true; const list = (ACCESS.perms[object] || {}).editProps; return !Array.isArray(list) || list.includes(key); };
+const propKeyCan = (object, key) => { if(!ACCESS_ON()) return true; if(key === 'owner') return ownerChangeAny(object);
+  const list = (ACCESS.perms[object] || {}).editProps; return !Array.isArray(list) || list.includes(key); };
 // Payment Terms on a record (Records → <Object> → Payment Terms), by the record's owner.
 const paymentTermsCan = (action, object, record) => {
   if(!ACCESS_ON()) return true;
   const o = ACCESS.perms[object];
   const p = o && o.enabled && o.accounting && o.accounting[action];
   if(!p) return false;
-  return action === 'create' || !record ? !!p.on : permissionCovers(p, object, record, action);
+  return !record || (action === 'create' && !p.scope) ? !!p.on : permissionCovers(p, object, record, action);
 };
 // May see accounting figures at all (any record): cash KPIs and statistics show only then.
 const accountingViewAny = () => !ACCESS_ON() || ADMIN_RECORD_OBJECTS.filter(workspaceHasType).some(o => paymentTermsCan('view', o));
@@ -434,22 +768,143 @@ const accountingViewAny = () => !ACCESS_ON() || ADMIN_RECORD_OBJECTS.filter(work
    changed or cleared) when its property is allowed ('all', or '<form>:<field>' in the list). */
 const profilePropCan = (formId, fieldId) => { if(!ACCESS_ON()) return true; const l = ACCESS.perms.profileProps; return !Array.isArray(l) || l.includes(`${formId}:${fieldId}`); };
 const profilePropsAll = () => !ACCESS_ON() || !Array.isArray(ACCESS.perms.profileProps);
+/* View (2026-11-26): an answer shows only where the property may be viewed — ticked under View, or
+   under Edit (Edit implies View). Not viewable: left out of the Customer Profile tab, blank in
+   Highlights and table columns. */
+const profilePropViewCan = (formId, fieldId) => { if(!ACCESS_ON()) return true; const l = ACCESS.perms.profileView;
+  return !Array.isArray(l) || l.includes(`${formId}:${fieldId}`) || profilePropCan(formId, fieldId); };
 const profileEditAny = () => { if(!ACCESS_ON()) return true; const l = ACCESS.perms.profileProps; return !Array.isArray(l) || l.length > 0; };
 // Templates (`kind`: emailTemplates, emailSequences, quoteTemplates, playbooks, services) and Workflows, by creator.
-const templateCan = (kind, action, item) => !ACCESS_ON() || ownedCan(((ACCESS.perms.templates || {})[kind] || {})[action], kind, item ? creatorOf(item) : undefined, action);
-const workflowCan = (action) => !ACCESS_ON() || !!((ACCESS.perms.workflows || {})[action] || {}).on;
+/* ── Template access (2026-11-26) ── a template keeps `level` ('personal' | 'team' | 'company'),
+   `ownerId` and, for a team one, `teamId` (templates.jsx Publish For); to a person it's in one of the
+   four sections (templateRowFor): their own, their team's, company-wide, or another user's (another
+   team's team templates too). What they may do there: TEMPLATE_SECTIONS above. */
+// A template's level, owner and team — one saved before levels is Everyone's (an email template assigned to exactly one team: that team's).
+const templateLevelOf = (item) => {
+  if(!item) return 'company';
+  if(['personal', 'team', 'company'].includes(item.level)) return item.level;
+  const a = item.assignedTo;
+  return a && (a.teams || []).length === 1 && !(a.users || []).length ? 'team' : 'company';
+};
+const templateTeamOf = (item) => item && (item.teamId || (item.assignedTo && !item.level && (item.assignedTo.teams || []).length === 1 ? item.assignedTo.teams[0].id : null));
+const templateOwnerOf = (item, users = ACCESS.users) => item ? (item.ownerId || userIdOf(creatorOf(item), users && users.length ? users : USER_DIRECTORY) || '') : '';
+// Which row of the grid a template is to `user`.
+function templateRowFor(item, user){
+  const lv = templateLevelOf(item);
+  if(lv === 'company') return 'company';
+  if(lv === 'team') return user && user.teamId && templateTeamOf(item) === user.teamId ? 'team' : 'others';
+  return user && templateOwnerOf(item) === user.id ? 'own' : 'others';
+}
+/* The Templates pages' tabs (2026-11-27, Mohsin): All, My (published for me), Team (for my team),
+   Company-wide (for Everyone) — by Publish For (templateRowFor); a tab shows only while the
+   person's permissions let them view or use that kind; others' personal templates only under All. */
+const TEMPLATE_SCOPES = [{id:'all', label:'All'}, {id:'own', label:'My'}, {id:'team', label:'Team'}, {id:'company', label:'Company-wide'}];
+const templateScopeTabs = (kind, noun) => TEMPLATE_SCOPES.filter(s => s.id === 'all' || templateCan(kind, 'view', null, s.id) || templateCan(kind, 'use', null, s.id))
+  .map(s => ({id:s.id, name:`${s.label} ${noun}`}));
+const inTemplateScope = (scope, item) => !scope || scope === 'all' || templateRowFor(item, ACCESS.user || null) === scope;
+// What applies: the sections as ticked (every tick its own).
+const templateSectionsOf = (perms, kind) => templateSectionsClean((((perms || {}).templates || {})[kind] || {}).sections);
+/* `action`: create, view, use, edit, delete. Without an item: may they on any template of the kind
+   (a tab shows; New shows). Create with `row`: may they publish for that row. */
+const templateCan = (kind, action, item, row) => {
+  if(!ACCESS_ON()) return true;
+  const g = templateSectionsOf(ACCESS.perms, kind);
+  if(row) return templateSectionAllows(g[row], row, action);
+  if(!item) return TEMPLATE_SECTIONS.some(x => templateSectionAllows(g[x.key], x.key, action) || (x.key === 'others' && templateSectionAllows(g.others, 'others', action, true)));
+  const at = templateRowFor(item, ACCESS.user);
+  // Someone's personal template that this person made for them (Publish For → Another User).
+  const mine = at === 'others' && templateLevelOf(item) === 'personal' && creatorOf(item) === ACCESS.user.name;
+  return templateSectionAllows(g[at], at, action, mine);
+};
+// Everyone who may use it (activated users).
+const templateUsersOf = (kind, item, data) => (data.users || []).filter(u => u.status === 'Activated').filter(u => accessAs(u, () => templateCan(kind, 'use', item)));
+/* Which section a workflow is to `user`, by its Applies To. */
+function workflowRowFor(w, user){
+  const list = (w && w.appliesTo) || [];
+  if(list.length !== 1) return 'company';
+  const [kind, id] = list[0].split(':');
+  if(kind === 'team') return user && user.teamId === id ? 'team' : 'others';
+  /* Personal = applies to them AND they made it (2026-12-01, decision 12): one an admin aimed at them
+     is that admin's "Someone's personal" — they can't switch it off with their own Personal tick. */
+  return user && user.id === id && creatorOf(w) === user.name ? 'own' : 'others';
+}
+const workflowSectionsOf = (perms) => workflowSectionsClean(((perms || {}).workflows || {}).sections);
+/* `action`: view, create, edit, delete, revert (`stop` — Turn On / Off — is edit). Without a workflow:
+   may they in any section (the Workflows page shows; New shows). */
+const workflowCan = (action, w) => {
+  if(!ACCESS_ON()) return true;
+  const a = action === 'stop' ? 'edit' : action, g = workflowSectionsOf(ACCESS.perms);
+  if(!w) return WORKFLOW_SECTIONS.some(x => workflowSectionAllows(g[x.key], x.key, a) || (x.key === 'others' && workflowSectionAllows(g.others, 'others', a, true)));
+  const at = workflowRowFor(w, ACCESS.user), mine = at === 'others' && creatorOf(w) === ACCESS.user.name;
+  return workflowSectionAllows(g[at], at, a, mine);
+};
+const workflowById = (id) => (((ACCESS.data || {}).workflows) || []).find(w => w.id === id) || null;
+/* Applies To, as the person's permissions allow (2026-11-26): everyone and any team or person with
+   Company-wide; else one of — their team (Team), themselves (Personal), another person (Someone's,
+   Only Those They Created). `all`: "All people and teams" (nobody chosen) allowed. */
+function workflowAppliesOptions(data){
+  const users = ((data || {}).users || []).filter(u => u.status === 'Activated'), teams = (data || {}).teams || [];
+  if(!ACCESS_ON()) return {all:true, teams:teams.map(t => t.id), users:users.map(u => u.id), many:true};
+  const g = workflowSectionsOf(ACCESS.perms), me = ACCESS.user;
+  if(g.company.manage) return {all:true, teams:teams.map(t => t.id), users:users.map(u => u.id), many:true};
+  return {all:false, many:false, teams: g.team.manage && me.teamId ? [me.teamId] : [],
+    users:[...(g.own.all ? [me.id] : []), ...(g.others.createdManage ? users.filter(u => u.id !== me.id).map(u => u.id) : [])]};
+}
+/* `kept`: the Applies To the workflow already has — an edit that leaves it as it is keeps it, whoever
+   it's for (2026-12-01, decision 14). */
+const appliesToAllowed = (list, data, kept) => { const o = workflowAppliesOptions(data), l = list || [];
+  if(kept && l.slice().sort().join('|') === (kept || []).slice().sort().join('|')) return true;
+  if(!l.length) return o.all;
+  if(l.length > 1 && !o.many) return false;
+  return l.every(v => { const [k, id] = v.split(':'); return k === 'team' ? o.teams.includes(id) : o.users.includes(id); }); };
+/* Forms (2026-11-26): Create, View, Edit, Delete — every form alike. Nothing ticked: no Forms page
+   (nav.jsx). */
+// Import & Export of a record type (its list's Export menu, Settings → Import & Export), 2026-11-26.
+const importExportCan = (object) => importCan(object) || exportCan(object);
+const formCan = (action) => !ACCESS_ON() || !!((ACCESS.perms.forms || {})[action] || {}).on;
+const formsAny = () => ['create', 'view', 'edit', 'delete'].some(formCan);
+/* Reports (2026-11-26): per report — View, Download & Export (`export`), Send, Share (Ask Spring for
+   reports is Spring → Reports). A report shared with the person shows for them whatever its toggle
+   (reports.jsx sharedWithMe). Nothing ticked and nothing shared: no Reports page (nav.jsx). */
+// {default, items} → on for this report.
+const reportOn = (it, id) => { const x = it || {default:true, items:{}}; return id in (x.items || {}) ? !!x.items[id] : !!x.default; };
+const reportCan = (id) => !ACCESS_ON() || reportOn((ACCESS.perms.reports || {}).items, id);
+// Download & Export, Send, Share — per report (2026-11-26).
+const reportActionCan = (key, id) => !ACCESS_ON() || reportOn(((ACCESS.perms.reports || {}).actions || {})[key], id);
+/* Spring: the master switch and the place (none: the master only). No acting user — allowed. */
+const springCan = (place) => { if(!ACCESS_ON()) return true; const sp = ACCESS.perms.spring || {};
+  return !!(sp.access || {}).on && (!place || !!(sp[place] || {}).on); };
+const reportsAny = () => !ACCESS_ON() || springCan('reports') || (typeof REPORTS !== 'undefined' && REPORTS.some(r => reportCan(r.id)))
+  || (typeof sharedWithMe === 'function' && sharedWithMe(ACCESS.data || {}).length > 0);
 // Settings & Administration.
 const adminOf = () => ACCESS.perms.admin || {};
 // Settings → Records (`obj`: a record type), Properties and Pipelines (per record type), by who created each item.
-const adminRecordsCan = (action, obj) => !ACCESS_ON() || ownedCan((adminOf().records || {})[action], 'recordTypes', obj ? creatorOf(obj) : undefined, action);
-const adminPropertyCan = (object, action, prop) => !ACCESS_ON() || ownedCan(((adminOf().properties || {})[object] || {})[action === 'add' ? 'add' : action], 'properties', prop ? creatorOf(prop) : undefined, action === 'add' ? 'create' : action);
-const pipelineAdminCan = (object, action, pipeline) => !ACCESS_ON() || ownedCan(((adminOf().pipelines || {})[object] || {})[action], 'pipelines', pipeline ? creatorOf(pipeline) : undefined, action);
-// Customer Profile templates (Templates → Customer Profile): Create, Edit form fields, Delete — by creator; anyone may view them.
-const profileFormCan = (action, form) => action === 'view' || templateCan('profileForms', action, form);
-const toolSettingCan = (tool) => !ACCESS_ON() || !!((adminOf().tools || {})[tool] || {}).on;
-const defaultsCan = () => !ACCESS_ON() || !!((adminOf().defaults || {}).edit || {}).on;
+// Settings & Administration (2026-11-26): a page's switch and its ticks; Records, Properties and Pipelines (per record type) — no Type.
+const adminFlag = (section, key) => !ACCESS_ON() || !!((adminOf()[section] || {})[key] || {}).on;
+const adminCrudCan = (p, action) => !!p && !!p.enabled && !!(p[action === 'add' ? 'create' : action] || {}).on;
+const adminRecordsCan = (action) => !ACCESS_ON() || adminCrudCan(adminOf().records, action);
+const adminPropertyCan = (object, action) => !ACCESS_ON() || adminCrudCan((adminOf().properties || {})[object], action);
+const pipelineAdminCan = (object, action) => !ACCESS_ON() || adminCrudCan((adminOf().pipelines || {})[object], action);
+const profileFormCan = (action, form) => templateCan('profileForms', action, form);
+const defaultsCan = () => adminFlag('defaults', 'edit');           // Defaults, task defaults, Office Meetings
+const ratesCan = () => adminFlag('defaults', 'rates');             // Exchange Rates
+const commissionCan = (action) => adminFlag('commission', action);
+const adsCan = (action) => adminFlag('ads', action);
+const navOwnCan = () => adminFlag('navigation', 'own');
+const navBranchCan = () => adminFlag('navigation', 'branch');
+const brandCan = (action) => adminFlag('brand', action);
+const settingsHistoryCan = () => adminFlag('history', 'view');
+const importHistoryAllCan = () => adminFlag('importExport', 'history');
+const teamsCan = (action) => adminFlag('teams', action);
+const presetsCan = (action) => adminFlag('presets', action);
+const notifPresetCan = (action) => adminFlag('notifications', action);   // create, edit, delete
 // Dashboard: a KPI or widget at a level — 'personal', 'team', 'company' (dashboard.jsx).
 const dashboardCan = (level, id) => !ACCESS_ON() || dashboardOn(ACCESS.perms.dashboard, level, id);
+// The Dashboard and My Day nav items, and what My Day may show (a KPI slot "personal/<id>", a widget id) — 2026-11-26.
+const dashNavCan = () => !ACCESS_ON() || !!(ACCESS.perms.dashboardNav || {}).on;
+const myDayNavCan = () => !ACCESS_ON() || !!(ACCESS.perms.myDay || {}).on;
+const myDayKpiCan = (id) => !ACCESS_ON() || (myDayNavCan() && reportOn(ACCESS.perms.myDay.kpis, id));
+const myDayWidgetCan = (id) => !ACCESS_ON() || (myDayNavCan() && reportOn(ACCESS.perms.myDay.widgets, id));
 /* Giving permissions (2026-11-17): no one edits their own (a Super Admin may — they hold
    everything already), and no one gives more than they hold: every permission on in `target` is
    on for the giver (`own`), with a Type no wider than theirs. */
@@ -457,7 +912,22 @@ const permissionsEditableBy = (target) => !ACCESS_ON() || ACCESS.user.preset ===
 function permissionsWithin(t, own){
   if(t == null || typeof t !== 'object') return true;
   if(Array.isArray(t)) return Array.isArray(own) ? t.every(x => own.includes(x)) : own === 'all';
-  if(typeof t.on === 'boolean') return !t.on || (!!own && !!own.on && (!t.scope || !own.scope || PERMISSION_SCOPES.indexOf(t.scope) <= PERMISSION_SCOPES.indexOf(own.scope)));
+  if(typeof t.on === 'boolean'){
+    if(!t.on) return true;
+    if(!own || !own.on) return false;
+    if(t.scope && own.scope && PERMISSION_SCOPES.indexOf(t.scope) > PERMISSION_SCOPES.indexOf(own.scope)) return false;
+    /* No wider by its Permission Life or + Unassigned either (2026-12-01, the audit): Until Removed
+       reaches records they once had; + Unassigned, records with no owner — All covers both. */
+    if(own.scope !== 'all' && t.scope !== 'all'){
+      if(t.life === 'removed' && own.life !== 'removed') return false;
+      if(t.unassigned && !own.unassigned) return false;
+      if(t.linked && !own.linked) return false;
+      if(t.sameDeal && !own.sameDeal) return false;
+    }
+    // …and the ticks inside it (a record type's Import & Export, My Day's KPIs and widgets).
+    return Object.entries(t).filter(([k]) => !['on', 'scope', 'life', 'unassigned', 'linked', 'sameDeal'].includes(k))
+      .every(([k, v]) => v === 'all' ? own[k] === 'all' : typeof v === 'boolean' ? !v || own[k] !== false : permissionsWithin(v, own[k]));
+  }
   if('default' in t && 'items' in t){
     const ids = [...new Set([...Object.keys(t.items || {}), ...Object.keys((own && own.items) || {})])], on = (n, id) => !!n && (id in (n.items || {}) ? !!n.items[id] : !!n.default);
     return (!t.default || !!(own && own.default)) && ids.every(id => !on(t, id) || on(own, id));
@@ -465,28 +935,104 @@ function permissionsWithin(t, own){
   if(t.enabled === false) return true;   // switched off: it gives nothing
   return Object.entries(t).every(([k, v]) => v === 'all' ? (own || {})[k] === 'all' : typeof v === 'boolean' ? !v || (own || {})[k] !== false : permissionsWithin(v, (own || {})[k]));
 }
-const grantCapped = () => ACCESS_ON() && ACCESS.user.preset !== SUPER_ADMIN;
-const canGrant = (perms) => !grantCapped() || permissionsWithin(perms, ACCESS.perms);
+/* Someone is a Super Admin when they're on that preset AND hold what it holds (2026-12-01, the audit:
+   a user left on "Super Admin" with narrower permissions saved is capped like anyone). */
+const superAdminHolds = () => { if(!ACCESS_ON() || ACCESS.user.preset !== SUPER_ADMIN) return false;
+  const p = ((ACCESS.data && ACCESS.data.presets) || []).find(x => x.name === SUPER_ADMIN);
+  return !p || permissionsWithin(normalizePermissions(p.permissions, 'all'), ACCESS.perms); };
+const grantCapped = () => ACCESS_ON() && !superAdminHolds();
+/* My Day shows Personal figures only, so someone with the Dashboard at the Personal level holds what
+   My Day can show and may give it (a Team Lead to their team — 2026-11-26). */
+const grantBasis = (own) => (own.myDay || {}).on || !(own.dashboardNav || {}).on || !dashLevelAny(own.dashboard, 'personal') ? own
+  : {...own, myDay:{on:true, kpis:{default:true, items:{}}, widgets:{default:true, items:{}}}};
+/* Pipelines (2026-12-01): a pipeline permission with nothing saved follows Edit, so giving compares
+   what applies — both sides get Move Between Pipelines and every pipeline either has saved filled in. */
+const withMovesFilled = (perms, other) => { if(!perms) return perms; const out = {...perms};
+  PERMISSION_OBJECTS.forEach(({key}) => { const o = perms[key]; if(!o) return;
+    const ids = [...new Set([...Object.keys(o.moveStages || {}), ...Object.keys(((other || {})[key] || {}).moveStages || {})])];
+    out[key] = {...o, movePipelines:movePipelinesOf(o), moveStages:Object.fromEntries(ids.map(id => [id, moveStagesOf(o, id)]))}; });
+  return out; };
+const givenWithin = (perms) => { const own = grantBasis(ACCESS.perms); return permissionsWithin(withMovesFilled(perms, own), withMovesFilled(own, perms)); };
+const canGrant = (perms) => !grantCapped() || givenWithin(perms);
 // Settings → Goals (goals.jsx): View (the page shows) and Edit (targets can be set).
 const goalsCan = (action) => !ACCESS_ON() || !!((adminOf().goals || {})[action] || {}).on;
-// Users & Teams, Permission Management: Their Team Users (the user is in the actor's team) or All Users.
+/* A goal row (2026-11-26): Their Team Goals — their team's target and its members'; All Goals — every
+   target, the Company's only with All. */
+const goalEditCan = (level, teamId) => { if(!ACCESS_ON()) return true; const p = (adminOf().goals || {}).edit;
+  if(!p || !p.on) return false; if(p.scope === 'all') return true;
+  return level !== 'company' && !!ACCESS.user.teamId && teamId === ACCESS.user.teamId; };
+/* No one edits, deactivates or deletes a user — or changes their permissions or seat — who holds
+   more than they do (2026-11-26; as giving permissions — permissionsWithin). Themselves aside. */
+const actsOnUser = (u) => !grantCapped() || !u || u.id === ACCESS.user.id || givenWithin(permsOfUser(ACCESS.data, u));
+const USER_TARGET_SECTIONS = ['users', 'permissions', 'seats'];
+/* Users & Teams: Their Team Users (the user is in the actor's team — a user in no team is reached
+   with All Users only) or All Users. */
 const userAdminCan = (section, action, target) => {
   if(!ACCESS_ON()) return true;
   const p = ((adminOf()[section] || {})[action]);
   if(!p || !p.on) return false;
-  if(!target || action === 'add' || p.scope === 'all') return true;
+  if(target && USER_TARGET_SECTIONS.includes(section) && action !== 'add' && !actsOnUser(target)) return false;
+  if(!target || action === 'add' || p.scope === 'all' || !('scope' in p)) return true;
   return !!ACCESS.user.teamId && target.teamId === ACCESS.user.teamId;
 };
+// Changing a user's team: Edit User with All Users (2026-11-26).
+const userTeamChangeCan = (u) => userAdminCan('users', 'edit', u) && (!ACCESS_ON() || (((adminOf().users || {}).edit) || {}).scope === 'all');
+/* What a user would hold with a seat, their saved permissions uncapped (2026-12-01, the audit): a
+   deactivated or seatless user holds nothing now, but reactivating them or giving them a seat brings
+   it all back — so that is what's compared. */
+const actsOnUserSaved = (u) => !grantCapped() || !u || u.id === ACCESS.user.id || givenWithin(normalizePermissions(u.permissions, levelOfPreset(u.preset)));
+// A user's seat (given, changed, taken): Assign Seats and Edit Permissions, both for that user — and they may give what the user would then hold.
+const seatChangeCan = (u) => userAdminCan('seats', 'assign', u) && userAdminCan('permissions', 'edit', u) && actsOnUserSaved(u);
+// Reactivate User: its own tick (Their Team / All Users), and only someone who could give what the user holds (2026-12-01, decision 19).
+const reactivateCan = (u) => userAdminCan('users', 'reactivate', u) && actsOnUserSaved(u);
+/* Who may be picked as a record's owner, an Office Host, a task's assignee or a hand-over target: an
+   activated user who holds a seat (2026-12-01, decision 20); someone without one keeps what they own. */
+const assignableUsers = (users, data) => { const seats = ((data || ACCESS.data || {}).seats) || [];
+  return (users || []).filter(u => u.status === 'Activated' && (!seats.length || !!seatOfUser(seats, u.id))); };
+/* The Users tab lists everyone only for someone with All Users on one of its ticks; with Their Team
+   Users on all of them, their team and themselves (2026-12-01, decision 18). */
+const usersListAll = () => { if(!ACCESS_ON()) return true; const a = adminOf();
+  return [['users', 'edit'], ['users', 'deactivate'], ['users', 'reactivate'], ['users', 'delete'], ['permissions', 'edit'], ['seats', 'assign'], ['notifications', 'assign']]
+    .some(([s, k]) => { const p = (a[s] || {})[k]; return p && p.on && (p.scope === 'all' || !('scope' in p)); }) || !!(((a.users || {}).add || {}).on && !ACCESS.user.teamId)
+    || !!((a.users || {}).actAs || {}).on; };   // Act As: anyone they may act as (2026-12-01)
+/* Handing over a leaver's work (Deactivate / Delete User) moves their records' owners: Assign Owner on
+   every record type, without an acceptance (2026-12-01, decision 17). */
+const handOverCan = () => !ACCESS_ON() || PERMISSION_OBJECTS.every(({key}) => ownerChangeAny(key));
+// A pending invite: resent or cancelled by whoever sent it, or with Delete User for All Users.
+const inviteCan = (u) => !ACCESS_ON() || (userAdminCan('users', 'add') && !!u && u.invitedBy === ACCESS.user.id)
+  || (userAdminCan('users', 'delete', u) && (((adminOf().users || {}).delete) || {}).scope === 'all');
+// Import & Export of a record type: Import and Export, each its own tick under the switch.
+// Import creates records: its own tick AND Records → Create on that type (2026-12-01, decision 22).
+const importCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object]; return !!(o && o.enabled && o.create && o.create.on && o.importExport && o.importExport.on && o.importExport.import !== false); };
+const exportCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object]; return !!(o && o.enabled && o.importExport && o.importExport.on && o.importExport.export !== false); };
 
-// Which tool an activity belongs to (emails, owner changes and workflow entries aren't tools).
-const ACTIVITY_TOOL = {call:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents'};
-const activityVisible = (object, record, a) => { const t = ACTIVITY_TOOL[a.type]; return !t || toolCan(object, record, t, 'view'); };
+// Which tool an activity belongs to (owner changes and workflow entries aren't tools; emails are, since 2026-12-01).
+const ACTIVITY_TOOL = {call:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents', email:'emails', invoice:'invoices'};
+/* A payment's row ("Payment received · AED 4,500") is money: it shows with Accounting → View Payment
+   Plans on the record (2026-12-01, the audit); an invoice's, with Tools → Invoices → View. */
+const activityVisible = (object, record, a) => { if(a.type === 'payment') return paymentTermsCan('view', object, record);
+  const t = ACTIVITY_TOOL[a.type]; return !t || toolCan(object, record, t, 'view'); };
 const visibleActivities = (object, record, acts) => ACCESS.user ? (acts || []).filter(a => activityVisible(object, record, a)) : (acts || []);
 const activityCan = (object, record, a, action) => { const t = ACTIVITY_TOOL[a.type]; return !t || toolCan(object, record, t, action); };
 // Adding from an activity tab / quick action: the tool each creates.
 const ADD_TOOL = {'Note':'notes', 'Call':'calls', 'Log Call':'callLogs', 'Start Meeting':'meetings', 'Schedule Meeting':'meetings', 'Log Meeting':'meetings', 'Request Office Meeting':'meetings', 'Support Note':'notes', 'Task':'tasks',
-  call:'calls', task:'tasks', note:'notes', meeting:'meetings', 'Meeting':'meetings', 'Create task':'tasks', 'Add note':'notes', file:'files', quote:'quotes', document:'documents'};
+  call:'calls', task:'tasks', note:'notes', meeting:'meetings', 'Meeting':'meetings', 'Create task':'tasks', 'Add note':'notes', file:'files', quote:'quotes', document:'documents',
+  // Emails (2026-12-01, decision 3): sending, logging and bulk Email / Enroll in Email Sequence.
+  email:'emails', 'Email':'emails', 'Log Email':'emails', 'Send Email':'emails', 'Enroll':'emails'};
+/* A task's assignee works their own task — Start, Put on Hold, Resume, Complete, drag on the board —
+   whatever Tasks → Edit says (2026-12-01, decision 9). Editing its details still follows Tasks → Edit. */
+const taskAssignedToMe = (a) => !!a && a.type === 'task' && !!ACCESS.user && [ACCESS.user.name, ACCESS.user.id].includes(a.assignee);
+const taskStatusCan = (object, record, a) => taskAssignedToMe(a) || activityCan(object, record, a, 'edit');
+/* Records → Administrative → Create Associated Record (2026-12-01, decision 1 — Mohsin: "the ability to
+   create a deal from a lead, by their one-to-many relation"): creating an associated record FROM a
+   record — Create Deal on a lead, Create Customer on a deal … — within the association's limits. That
+   tick covering the record is enough; the new record type's own Create governs "+ New" only. */
+const associatedCreateCan = (object, record) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object];
+  return !!(o && o.enabled && o.createAssociated && (record ? permissionCovers(o.createAssociated, object, record) : o.createAssociated.on)); };
 const canAdd = (object, record, what) => { const t = ADD_TOOL[what]; return !t || toolCan(object, record, t, 'create'); };
+// …on some record type at all (a Tools page's "+ New …", before a record is picked — 2026-12-01).
+const canAddAny = (what) => { const t = ADD_TOOL[what]; if(!t || !ACCESS_ON()) return true;
+  return PERMISSION_OBJECTS.some(({key}) => { const p = ACCESS.perms[key]; return !!(p && p.enabled && p.tools && p.tools.enabled && p.tools[t] && p.tools[t].create && p.tools[t].create.on); }); };
 
 /* Sample users — the CRM's team (the contact owners) from the Figma rows, the signed-in user,
    and a few more. The former Core and Sales Professional holders are all on Full Seats now;
@@ -603,7 +1149,7 @@ const SAMPLE_PEOPLE_DATA = () => {
   const seats = [];
   SEAT_TYPES.forEach(st => {
     const holders = raw.filter(u => u.seat === st.key && SEAT_HOLDING_STATUSES.includes(u.status));
-    const count = st.total === Infinity ? holders.length : st.total;
+    const count = st.total == null ? holders.length : st.total;
     for(let i = 0; i < count; i++) seats.push({id:`${SEAT_PREFIX[st.key]}${i + 1}`, type:st.key, assigneeId: holders[i] ? holders[i].id : null});
   });
   const people = [
@@ -635,12 +1181,14 @@ function memberFromSession(session, presets, preset = SUPER_ADMIN){
    sets them up. */
 function withSessionMember(people, session, preset = SUPER_ADMIN){
   if(!session || !session.email) return people;
+  // An ERP Admin is never one of a branch's Users (workspaces.jsx ERP_ADMIN).
+  if(typeof isErpAdminEmail === 'function' && isErpAdminEmail(session.email)) return people;
   const email = session.email.toLowerCase();
   const everyone = typeof EVERYONE_SUPER_ADMIN !== 'undefined' && EVERYONE_SUPER_ADMIN;
   // A Full Seat for `uid`: a free one, else (`extra`) one more than the count.
   const fullSeat = (seats, uid, extra) => { const free = seats.findIndex(st => st.type === 'Full Seat' && !st.assigneeId);
     return free >= 0 ? seats.map((st, i) => i === free ? {...st, assigneeId:uid} : st)
-      : extra ? [...seats, {id:`${SEAT_PREFIX['Full Seat']}${seats.filter(st => st.type === 'Full Seat').length + 1}`, type:'Full Seat', assigneeId:uid}] : seats; };
+      : extra ? [...seats, {id:`${SEAT_PREFIX['Full Seat']}${Math.max(0, ...seats.filter(st => st.type === 'Full Seat').map(st => seatNo(st.id))) + 1}`, type:'Full Seat', assigneeId:uid}] : seats; };
   let me = people.users.find(u => String(u.email || '').toLowerCase() === email);
   // An invited user signing in for the first time accepts the invite: Activated.
   if(me && me.status === 'Pending'){ const joined = {...me, status:'Activated', acceptedAt:new Date().toISOString()};
@@ -670,17 +1218,31 @@ function withSessionMember(people, session, preset = SUPER_ADMIN){
    the Team Lead or Sales Professional preset take its matrix as it is now. */
 const PERSONAS = [{id:'waleed-bin-zaman', role:'Manager', name:'Waleed'}, {id:'ali-noor', role:'Team Lead', name:'Ali'}, {id:'mustafa', role:'Employee', name:'Mustafa'}];
 const MOCK_PERSONAS_VERSION = 2;
+/* The Migration branch's eight presets (2026-12-01; migrationPresets.js — docs/permissions-prd.md):
+   once, the sample CRM (Migration) takes them in place of the starting ones, and each user moves to
+   the preset that replaces theirs — Admin → Super Admin, Team Lead → Team Lead SP, Petition Writer →
+   Case Manager, Viewer → Visitor — with its matrix (app.jsx, flag `migrationPresets`). A CRM that has
+   them already (Head SP among its presets) keeps everything as it is. */
+const MIGRATION_PRESET_OF = {'Admin':'Super Admin', 'Team Lead':'Team Lead SP', 'Petition Writer':'Case Manager', 'Viewer':'Visitor'};
+function withMigrationPresets(people){
+  if(typeof MIGRATION_PRESETS === 'undefined' || (people.presets || []).some(p => p.id === 'pp-head-sp')) return people;
+  const presets = JSON.parse(JSON.stringify(MIGRATION_PRESETS)), byName = Object.fromEntries(presets.map(p => [p.name, p]));
+  return {...people, presets, users:(people.users || []).map(u => { const name = MIGRATION_PRESET_OF[u.preset] || u.preset, p = byName[name];
+    return p ? {...u, preset:name, access:'manual', permissions:JSON.parse(JSON.stringify(p.permissions))} : u; })};
+}
 function withMockPersonas(people){
   const matrixOf = (name) => { const p = (people.presets || []).find(x => x.name === name); return p ? JSON.parse(JSON.stringify(p.permissions)) : DEFAULT_CONTACT_PERMISSIONS(); };
   const lead = people.users.find(u => u.id === 'ali-noor'), team = (people.teams || []).find(t => t.leadId === 'ali-noor');
-  let users = people.users.map(u => { const preset = u === lead ? 'Team Lead' : u.preset;
-    return ['Team Lead', 'Sales Professional'].includes(preset) ? {...u, preset, access:'manual', permissions:matrixOf(preset)} : u; }), seats = people.seats || [], employees = people.people || [];
+  // The Team Lead preset by its id — Migration calls it Team Lead SP (2026-12-01).
+  const leadPreset = ((people.presets || []).find(x => x.id === 'pp-team-lead') || {}).name || 'Team Lead';
+  let users = people.users.map(u => { const preset = u === lead ? leadPreset : u.preset;
+    return [leadPreset, 'Sales Professional'].includes(preset) ? {...u, preset, access:'manual', permissions:matrixOf(preset)} : u; }), seats = people.seats || [], employees = people.people || [];
   if(!users.some(u => u.id === 'mustafa')){
     users = [...users, {id:'mustafa', name:'Mustafa', email:'mustafa@hof-global.com', preset:'Sales Professional', access:'manual', status:'Activated', lastActive:null, created:'Nov 17, 2026',
       teamId:(team && team.id) || (lead && lead.teamId) || null, permissions:matrixOf('Sales Professional')}];
     const free = seats.findIndex(st => st.type === 'Full Seat' && !st.assigneeId);
     seats = free >= 0 ? seats.map((st, i) => i === free ? {...st, assigneeId:'mustafa'} : st)
-      : [...seats, {id:`${SEAT_PREFIX['Full Seat']}${seats.filter(st => st.type === 'Full Seat').length + 1}`, type:'Full Seat', assigneeId:'mustafa'}];
+      : [...seats, {id:`${SEAT_PREFIX['Full Seat']}${Math.max(0, ...seats.filter(st => st.type === 'Full Seat').map(st => seatNo(st.id))) + 1}`, type:'Full Seat', assigneeId:'mustafa'}];
     if(!employees.some(p => p.id === 'p-mustafa')) employees = [...employees, {id:'p-mustafa', name:'Mustafa', email:'mustafa@hof-global.com'}];
   }
   return {...people, users, seats, people:employees};
@@ -698,7 +1260,7 @@ function personaRecords({contacts, deals, customers}){
    predefined presets (the signed-in person joins through withSessionMember). */
 const EMPTY_PEOPLE_DATA = () => {
   const seats = [];
-  SEAT_TYPES.forEach(st => { const count = st.total === Infinity ? 0 : st.total; for(let i = 0; i < count; i++) seats.push({id:`${SEAT_PREFIX[st.key]}${i + 1}`, type:st.key, assigneeId:null}); });
+  SEAT_TYPES.forEach(st => { const count = st.total || 0; for(let i = 0; i < count; i++) seats.push({id:`${SEAT_PREFIX[st.key]}${i + 1}`, type:st.key, assigneeId:null}); });
   return {users:[], seats, teams:[], presets:DEFAULT_PRESETS(), people:[]};
 };
 
@@ -766,14 +1328,29 @@ const makeRecordView = (id, name, columns, opts = {}) => ({
 const iconBtn = {width:32, height:32, display:'flex', alignItems:'center', justifyContent:'center',
   border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, cursor:'pointer', flexShrink:0};
 
+/* The tabs the person may open (Edit Permissions → Settings & Administration, 2026-11-26): Users with any
+   user or permission tick; Seats with View Seats; Teams with View Teams; Permission Presets with any
+   preset tick or Edit Permissions (presets are applied there); Notification Presets with any of theirs. */
+const USERS_TEAMS_TABS = [
+  {id:'users', label:'Users', icon:'user', can:() => ['add', 'edit', 'deactivate', 'delete'].some(a => userAdminCan('users', a)) || userAdminCan('permissions', 'edit') || userAdminCan('notifications', 'assign') || actAsCan()},
+  {id:'seats', label:'Seats', icon:'seat', can:() => adminFlag('seats', 'view')},
+  {id:'teams', label:'Teams', icon:'usersThree', can:() => teamsCan('view')},
+  {id:'presets', label:'Permission Presets', icon:'lock', can:() => ['create', 'edit', 'delete'].some(presetsCan) || userAdminCan('permissions', 'edit')},
+  {id:'notifPresets', label:'Notification Presets', icon:'notification', can:() => ['create', 'edit', 'delete'].some(notifPresetCan) || userAdminCan('notifications', 'assign')},
+];
+const usersTeamsTabsFor = () => USERS_TEAMS_TABS.filter(t => t.can());
+/* Act As (2026-12-01, Mohsin): Users & Teams → a user → Act As opens the CRM as them (store.jsx
+   startActingAs) — Settings & Administration → Users → Act As, the Compliance preset's. Not oneself,
+   not while already acting as someone, only an activated user, never a Super Admin (whose stand-in
+   would hold everything). Without a user: may they act as anyone (the Users tab shows). */
+const actAsCan = (u) => { if(!ACCESS_ON() || ACTING_AS || !((adminOf().users || {}).actAs || {}).on) return false;
+  return !u || (u.status === 'Activated' && u.id !== ACCESS.user.id && u.preset !== SUPER_ADMIN && !!u.email); };
+const actAs = (u) => actAsCan(u) && startActingAs(u, ACCESS.user);
 function UsersTeamsSettings({data, setData}){
-  const [tab, setTab] = React.useState('users');
+  const TABS = usersTeamsTabsFor();
+  // The open tab is in the address (router.jsx): ?tab=seats …
+  const [tab, setTab] = useRoutedState('tab', (TABS[0] || {}).id, (id) => TABS.some(t => t.id === id));
   const [stub, setStub] = React.useState(null);
-  const TABS = [
-    {id:'users', label:'Users', icon:'user'}, {id:'seats', label:'Seats', icon:'seat'},
-    {id:'teams', label:'Teams', icon:'usersThree'}, {id:'presets', label:'Permission Presets', icon:'lock'},
-    {id:'notifPresets', label:'Notification Presets', icon:'notification'},
-  ];
   /* All the tabs stay mounted (only the active one shows), so views made on a tab are still there
      when you come back. `usersFocus` opens Users filtered by a team's or a preset's user count. */
   const [usersFocus, setUsersFocus] = React.useState(null);
@@ -819,7 +1396,10 @@ function UsersTeamsSettings({data, setData}){
 /* `flushTop`: the page's top padding is cancelled too (a table that opens the page, with nothing
    above it), so the views row has the same space above and below. */
 // `searchOnly`: one toolbar row, search and Filters — no view pills (Settings → Ads, 2026-11-24).
-function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, children}){
+/* `scopeTabs` ({items:[{id, name}], active, onSelect}, 2026-11-27 — the Templates pages' All / My /
+   Team / Company-wide): pills in the view pills' place, choosing which rows the page lists; the view
+   itself stays the page's (its columns, filters, sort, Layout Settings and Save View). */
+function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, children}){
   const makeDefault = (v, i) => makeRecordView(v.id, v.name, columns, {filters:v.filters || {nodes:[]}, sort:v.sort || null, isDefault:i === 0,
     ...(board ? {pipelineId:v.pipelineId || board.defaultPipelineId, ...(board.cardSettings ? {cardSettings:board.cardSettings.defaults()} : {})} : {})});
   /* A default view added later (`addOnce`, e.g. Quotes → Signed): views saved before it get it once
@@ -884,7 +1464,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
           padding is cancelled so the toolbar and grid run flush to the Settings navigation. */}
       <div style={{display:'flex', flexDirection:'column', position:'relative', flex:1, minHeight:0, ...(inset === 'settings' ? {margin:`${flushTop ? -12 : 0}px -16px -16px`} : {minWidth:0, overflow:'hidden'})}}>
         {/* The one record toolbar (contacts.jsx), as on Contacts. */}
-        <RecordToolbar inset={inset} views={searchOnly ? [] : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel(schema)}
+        <RecordToolbar inset={inset} primaryViews={inset === 'settings' && !!flushTop && !searchOnly} views={searchOnly ? [] : scopeTabs ? scopeTabs.items : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={scopeTabs ? scopeTabs.active : activeViewId} onSelectView={scopeTabs ? scopeTabs.onSelect : setActiveViewId} searchPlaceholder={recordSearchLabel(schema)}
           viewControls={savedViews && <>
             <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
             {saveView && <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}/>}
@@ -1092,12 +1672,13 @@ function HandOverFields({held, people, plan, setPlan}){
    hold (Deactivate User stays off until then); holding nothing, the plain confirmation. */
 function DeactivateUserModal({user, users, onCancel, onConfirm}){
   const [plan, setPlan] = React.useState(NEW_HAND_OVER);
-  const hub = useRecordHub(), people = users.filter(u => u.id !== user.id && u.status === 'Activated');
-  const held = useHoldings([user]), needs = heldCount(held) > 0;
+  const hub = useRecordHub(), people = assignableUsers(users, hub && hub.data).filter(u => u.id !== user.id);
+  const held = useHoldings([user]), needs = heldCount(held) > 0, mayHand = !needs || handOverCan();
   return (
-    <StModal title="Deactivate User" primary="Deactivate User" danger canSubmit={!needs || handOverReady(plan, hub.data, people)} onCancel={onCancel} onSubmit={()=>onConfirm(needs ? plan : null)}>
+    <StModal title="Deactivate User" primary="Deactivate User" danger canSubmit={mayHand && (!needs || handOverReady(plan, hub.data, people))} onCancel={onCancel} onSubmit={()=>mayHand && onConfirm(needs ? plan : null)}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{needs ? `Before ${user.name} is deactivated, someone takes over what they hold.` : `${user.name} will lose access to the CRM and their seat will be freed.`}</div>
-      {needs && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
+      {needs && !mayHand && <div style={{fontSize:13, color:T.red}}>Handing over their records needs Assign Owner.</div>}
+      {needs && mayHand && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
     </StModal>
   );
 }
@@ -1105,19 +1686,20 @@ function DeactivateUserModal({user, users, onCancel, onConfirm}){
    owner change); their past activity keeps their name. The user and their seat go. */
 function DeleteUserModal({user, users, onCancel, onConfirm}){
   const [plan, setPlan] = React.useState(NEW_HAND_OVER);
-  const hub = useRecordHub(), people = users.filter(u => u.id !== user.id && u.status === 'Activated');
-  const held = useHoldings([user]), needs = heldCount(held) > 0;
+  const hub = useRecordHub(), people = assignableUsers(users, hub && hub.data).filter(u => u.id !== user.id);
+  const held = useHoldings([user]), needs = heldCount(held) > 0, mayHand = !needs || handOverCan();
   return (
-    <StModal title="Delete User" primary="Delete User" danger canSubmit={!needs || handOverReady(plan, hub.data, people)} onCancel={onCancel} onSubmit={()=>onConfirm(needs ? plan : null)}>
+    <StModal title="Delete User" primary="Delete User" danger canSubmit={mayHand && (!needs || handOverReady(plan, hub.data, people))} onCancel={onCancel} onSubmit={()=>mayHand && onConfirm(needs ? plan : null)}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
         {needs ? `Before ${user.name} is deleted, someone takes over what they hold.` : `${user.name} will be deleted.`} Their past activity keeps their name. This can't be undone.
       </div>
-      {needs && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
+      {needs && !mayHand && <div style={{fontSize:13, color:T.red}}>Handing over their records needs Assign Owner.</div>}
+      {needs && mayHand && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
     </StModal>
   );
 }
 
-/* Bulk Deactivate / Delete of the users ticked (those it applies to; `skipped`: the others): what
+/* Bulk Deactivate of the users ticked (those it applies to; `skipped`: the others): what
    they hold together, counted, and the one person — not one of them (`people`) — who takes it
    over. Delete: then Delete typed to confirm. */
 function BulkUsersModal({kind, users, skipped, people, onCancel, onConfirm}){
@@ -1125,19 +1707,20 @@ function BulkUsersModal({kind, users, skipped, people, onCancel, onConfirm}){
   const [typed, setTyped] = React.useState('');
   const hub = useRecordHub();
   const held = useHoldings(users);
-  const n = users.length, del = kind === 'delete', needs = heldCount(held) > 0;
+  const n = users.length, del = kind === 'delete', needs = heldCount(held) > 0, mayHand = !needs || handOverCan();
   const skip = skipped ? ` ${bulkPlural(skipped, 'user')} can't be ${del ? 'deleted' : 'deactivated'} and will be skipped.` : '';
   const before = `Before ${n === 1 ? `${users[0].name} is` : 'they are'} ${del ? 'deleted' : 'deactivated'}, someone takes over what they hold.`;
   return (
     <StModal title={`${del ? 'Delete' : 'Deactivate'} ${bulkPlural(n, 'User')}`} primary={del ? 'Delete' : 'Deactivate'} danger
-      canSubmit={(!needs || handOverReady(plan, hub.data, people)) && (!del || typed === 'Delete')} onCancel={onCancel} onSubmit={()=>onConfirm(needs ? plan : null)}>
+      canSubmit={mayHand && (!needs || handOverReady(plan, hub.data, people)) && (!del || typed === 'Delete')} onCancel={onCancel} onSubmit={()=>mayHand && onConfirm(needs ? plan : null)}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
         {del ? `${needs ? `${before} ` : ''}${n === 1 ? "Their past activity keeps their name. This can't be undone." : "Their past activity keeps their names. This can't be undone."}`
           : needs ? before
           : n === 1 ? `${users[0].name} will lose access to the CRM and their seat will be freed.`
           : 'They lose access to the CRM and their seats are freed.'}{skip}
       </div>
-      {needs && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
+      {needs && !mayHand && <div style={{fontSize:13, color:T.red}}>Handing over their records needs Assign Owner.</div>}
+      {needs && mayHand && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
       {del && <input value={typed} onChange={e=>setTyped(e.target.value)} placeholder="Type Delete to confirm" aria-label="Type Delete to confirm" style={fieldInput}/>}
     </StModal>
   );
@@ -1158,8 +1741,10 @@ function UsersModule({data, setData, onStub, focus}){
   const viewing = viewingId && data.users.find(u => u.id === viewingId);
   // A user's Country / Language / Designation — read wherever user properties are (owner panel, workflows).
   const saveProfile = (id, patch) => saveUserProfileIn(setData, id, patch);
-  const rows = React.useMemo(()=>data.users.map(u => ({...u, seat:(seatOfUser(data.seats, u.id) || {}).type || '', team:teamName(data.teams, u.teamId), notifPreset:(notifPresetOfUser(data, u) || {}).name || ''})),
-    [data.users, data.seats, data.teams, data.notificationPresets]);
+  const me = accessUser(), listAll = usersListAll();
+  const rows = React.useMemo(()=>data.users.filter(u => listAll || (me && (u.id === me.id || (me.teamId && u.teamId === me.teamId))))
+    .map(u => ({...u, seat:(seatOfUser(data.seats, u.id) || {}).type || '', team:teamName(data.teams, u.teamId), notifPreset:(notifPresetOfUser(data, u) || {}).name || ''})),
+    [data.users, data.seats, data.teams, data.notificationPresets, listAll, me && me.id]);
   /* Bulk Actions: Reactivate, Deactivate and Delete — the row ⋯'s, for each ticked user they apply
      to (with the permission; never yourself, and one Super Admin always stays active). */
   const [bulkUsers, setBulkUsers] = React.useState(null);   // {kind, users, skipped, clear}
@@ -1172,7 +1757,7 @@ function UsersModule({data, setData, onStub, focus}){
     if(!picked.users.length) return hub && hub.toast(`None of these users can be ${verb}`);
     setBulkUsers({kind, ...picked, clear}); };
   const bulkActions = (ids, clear) => [
-    {label:'Reactivate', onClick:()=>{ const {users, skipped} = pickUsers(ids, u => u.status !== 'Activated' && userAdminCan('users', 'deactivate', u));
+    {label:'Reactivate', onClick:()=>{ const {users, skipped} = pickUsers(ids, u => u.status === 'Deactivated' && reactivateCan(u));   // a pending invite isn't reactivated (it activates at first sign-in)
       if(users.length) setData(d => ({...d, users:d.users.map(u => users.some(x => x.id === u.id) ? {...u, status:'Activated'} : u)}));
       clear(); hub && hub.toast(`${bulkPlural(users.length, 'user')} reactivated${skipped ? ` · ${skipped} skipped` : ''}`); }},
     {label:'Deactivate', danger:true, onClick:()=>bulkOpen('deactivate', 'deactivated', ids, clear, u => u.status === 'Activated' && userAdminCan('users', 'deactivate', u))},
@@ -1210,22 +1795,28 @@ function UsersModule({data, setData, onStub, focus}){
        Edit User, Change Seat and Change Team with Users & Teams → Edit; Deactivate and Delete with
        their own — each for Their Team users or All users. */
     renderActions: (u) => { const can = (action) => userAdminCan('users', action, u);
-      const canPerms = u.status === 'Activated' && permissionsEditableBy(u) && (userAdminCan('permissions', 'assign', u) || userAdminCan('permissions', 'edit', u));
+      const canPerms = u.status === 'Activated' && permissionsEditableBy(u) && userAdminCan('permissions', 'edit', u);
       /* Edit Permissions is also a text action of its own beside the menu (2026-11-17; the Actions column wider for it — `actionsWidth`), for whoever the menu offers it to. */
       // Notification Preset (2026-11-23): its own text action, for whoever may assign it to this user (Notifications → Assign).
       const canNotif = u.status !== 'Deactivated' && userAdminCan('notifications', 'assign', u);
       return <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:8}}>
-        <span onMouseDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} style={{display:'flex', gap:14, whiteSpace:'nowrap'}}>{canPerms && <StTextAction label="Edit Permissions" onClick={()=>setEditing(u)}/>}
+        <span onMouseDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} style={{display:'flex', gap:14, whiteSpace:'nowrap'}}>{actAsCan(u) && <StTextAction label="Act As" onClick={()=>actAs(u)}/>}
+          {canPerms && <StTextAction label="Edit Permissions" onClick={()=>setEditing(u)}/>}
           {canNotif && <StTextAction label="Notification Preset" onClick={()=>setNotifUser(u)}/>}</span>
         <RowActionsMenu title="User Actions" items={[
+        ...(actAsCan(u) ? [{label:'Act As', onClick:()=>actAs(u)}] : []),
         // Seats and permissions are for activated users (a deactivated user holds none); Reactivate brings one back, with no seat until given one.
         ...(canPerms ? [{label:'Edit Permissions', onClick:()=>setEditing(u)}] : []),
         ...(canNotif ? [{label:'Change Notification Preset', onClick:()=>setNotifUser(u)}] : []),
-        ...(can('edit') ? [{label:'Edit User', onClick:()=>setEditingUser(u.id)}, ...(u.status === 'Activated' ? [{label:'Change Seat', onClick:()=>setChangingSeat(u)}] : []), {label:'Change Team', onClick:()=>setChangingTeam(u)}] : []),
+        // Change Seat: Assign Seats and Edit Permissions; Change Team: Edit User with All Users (2026-11-26).
+        ...(can('edit') ? [{label:'Edit User', onClick:()=>setEditingUser(u.id)}] : []),
+        ...(u.status === 'Activated' && seatChangeCan(u) ? [{label:'Change Seat', onClick:()=>setChangingSeat(u)}] : []),
+        ...(userTeamChangeCan(u) ? [{label:'Change Team', onClick:()=>setChangingTeam(u)}] : []),
         // A pending invite: send it again, or take it back (the person is removed before ever joining).
-        ...(u.status === 'Pending' && userAdminCan('users', 'add') ? [{label:'Resend Invite', onClick:()=>{ setData(d => ({...d, users:d.users.map(x => x.id === u.id ? {...x, invitedAt:new Date().toISOString()} : x)})); hub && hub.toast(`Invite sent again to ${u.email}`); }},
+        // Whoever sent the invite, or Delete User for All Users (2026-11-26).
+        ...(u.status === 'Pending' && inviteCan(u) ? [{label:'Resend Invite', onClick:()=>{ setData(d => ({...d, users:d.users.map(x => x.id === u.id ? {...x, invitedAt:new Date().toISOString()} : x)})); hub && hub.toast(`Invite sent again to ${u.email}`); }},
           {label:'Cancel Invite', danger:true, onClick:()=>setCancelling(u)}] : []),
-        ...(can('deactivate') && u.status === 'Deactivated' ? [{label:'Reactivate User', onClick:()=>setData(d => ({...d, users:d.users.map(x => x.id === u.id ? {...x, status:'Activated'} : x)}))}] : []),
+        ...(reactivateCan(u) && u.status === 'Deactivated' ? [{label:'Reactivate User', onClick:()=>setData(d => ({...d, users:d.users.map(x => x.id === u.id ? {...x, status:'Activated'} : x)}))}] : []),
         // Not yourself, and not the last Super Admin: someone must be able to run the CRM.
         ...(can('deactivate') && u.status === 'Activated' ? [{label:'Deactivate User', disabled:protectedUser(u), onClick:()=>!protectedUser(u) && setDeactivating(u)}] : []),
         ...(can('delete') ? [{label:'Delete User', danger:!protectedUser(u), disabled:protectedUser(u), onClick:()=>!protectedUser(u) && setDeleting(u)}] : []),
@@ -1241,7 +1832,7 @@ function UsersModule({data, setData, onStub, focus}){
         {/* Add user — the Contacts toolbar's icon-only + after Export (Users & Teams → Add users). */}
         {userAdminCan('users', 'add') && <NewButton label="New User" onClick={()=>setAddingUser(true)}/>}
       </>}>
-      {viewing && <OwnerProfilePanel key={viewing.id} name={viewing.id} user={viewing} editable fixed properties={data.properties.filter(p => p.objectId === 'users' && !p.archived)} onClose={()=>setViewingId(null)} onSaveProfile={(patch)=>saveProfile(viewing.id, patch)}/>}
+      {viewing && <OwnerProfilePanel key={viewing.id} name={viewing.id} user={viewing} editable={userAdminCan('users', 'edit', viewing)} fixed properties={data.properties.filter(p => p.objectId === 'users' && !p.archived)} onClose={()=>setViewingId(null)} onSaveProfile={(patch)=>saveProfile(viewing.id, patch)}/>}
       {editingUser && data.users.some(u => u.id === editingUser) && <UserEditPanel data={data} setData={setData} user={data.users.find(u => u.id === editingUser)}
         onStub={onStub} onClose={()=>setEditingUser(null)}/>}
       {changingSeat && <ChangeSeatModal data={data} user={changingSeat} onClose={()=>setChangingSeat(null)}
@@ -1251,9 +1842,9 @@ function UsersModule({data, setData, onStub, focus}){
           // Leading the team they leave: that team has no lead until one is chosen.
           teams:(d.teams || []).map(t => t.leadId === changingTeam.id && t.id !== teamId ? {...t, leadId:null} : t)})); setChangingTeam(null); }}/>}
       {notifUser && <AssignNotificationPresetModal data={data} user={notifUser} onClose={()=>setNotifUser(null)}
-        onSave={(presetId) => { setData(d => ({...d, users:d.users.map(u => u.id === notifUser.id ? {...u, notifPresetId:presetId} : u)})); setNotifUser(null); }}/>}
+        onSave={(presetId) => { setData(d => withNotifPresetHistory(d, {...d, users:d.users.map(u => u.id === notifUser.id ? {...u, notifPresetId:presetId} : u)})); setNotifUser(null); }}/>}
       {addingUser && <AddUserModal data={data} onStub={onStub} onClose={()=>setAddingUser(false)}
-        onAdd={(u, setPermissions) => {
+        onAdd={(u0, setPermissions) => { const u = {...u0, invitedBy:(accessUser() || {}).id || null};
           setData(d => ({...d, users:[...d.users, u]}));
           // A CRM user is one of the Organization's users, with this CRM instance (workspaces.jsx).
           joinOrganization(u);
@@ -1272,7 +1863,7 @@ function UsersModule({data, setData, onStub, focus}){
       {deleting && <DeleteUserModal user={deleting} users={data.users} onCancel={()=>setDeleting(null)}
         onConfirm={(to) => { deleteUsers([deleting], to); setDeleting(null); }}/>}
       {bulkUsers && <BulkUsersModal kind={bulkUsers.kind} users={bulkUsers.users} skipped={bulkUsers.skipped}
-        people={data.users.filter(u => u.status === 'Activated' && !bulkUsers.users.some(x => x.id === u.id))} onCancel={()=>setBulkUsers(null)}
+        people={assignableUsers(data.users, data).filter(u => !bulkUsers.users.some(x => x.id === u.id))} onCancel={()=>setBulkUsers(null)}
         onConfirm={(to) => { const {kind, users, clear} = bulkUsers;
           if(kind === 'delete') deleteUsers(users, to);
           else deactivateUsers(users, to);
@@ -1281,7 +1872,7 @@ function UsersModule({data, setData, onStub, focus}){
         onCreatePreset={(p) => setData(d => ({...d, presets:[...d.presets, p]}))}
         onSave={({seat, ...patch}) => {
           setData(d => ({...d,
-            seats: seat && seat !== editing.seat ? assignSeat(d.seats, editing.id, seat) : d.seats,
+            seats: seat && seat !== editing.seat && seatChangeCan(editing) ? assignSeat(d.seats, editing.id, seat) : d.seats,
             users: d.users.map(u => u.id === editing.id ? {...u, ...patch} : u)}));
           setEditing(null);
         }}/>}
@@ -1409,26 +2000,183 @@ const SEAT_VIEWS = [
 const assignablePeople = (data) => data.users.filter(u => SEAT_HOLDING_STATUSES.includes(u.status));
 const personOptionLabel = (data, u) => { const s = seatOfUser(data.seats, u.id); return s ? `${u.name} · ${s.type} (${s.id})` : `${u.name} · No seat`; };
 
+/* Seats: every seat, its holder and status. The client's administrators assign and reassign them
+   (the row ⋯) and ask Sales for more (Contact Sales — not defined yet).
+   The ERP Admin (2026-11-26, workspaces.jsx ERP_ADMIN) controls the seats instead:
+     Change Seats — each type's total. Raising adds seats; lowering removes unassigned seats first,
+       and below the seats in use the ERP Admin ticks which users lose theirs (exactly as many as
+       must go) — then the hand-over below.
+     Remove Seat — the row ⋯ (beside Assign / Reassign Seat); Bulk Actions → Remove Seats, the
+       ticked ones.
+     A seat someone is on goes as Deactivate User does: what they hold is handed over
+       (HandOverFields: a person, a team in turn or Round-Robin), then they're deactivated. Or —
+       the modal's text action, Remove Without Reassignment, confirmed in a second modal — they're
+       deactivated still holding it (it stays theirs until someone reassigns it).
+     Seat History — every change: when, what, Full and View totals before → after, who it
+       deactivated (and whether without reassignment). */
+// The highest ID number each type has had, so a removed seat's ID is never given again.
+const seatCountersOf = (d) => Object.fromEntries(SEAT_TYPES.map(st => { const pre = SEAT_PREFIX[st.key];
+  return [pre, Math.max(((d.seatCounters || {})[pre]) || 0, 0, ...(d.seats || []).filter(x => x.type === st.key).map(x => seatNo(x.id)))]; }));
+// "12 Full Seats and 3 View Seats"
+const seatsPhrase = (seats) => SEAT_TYPES.map(st => [seatCount(seats, st.key), st.key]).filter(([n]) => n).map(([n, k]) => bulkPlural(n, k)).join(' and ');
+const seatUsers = (data, seats) => seats.map(st => st.assigneeId && data.users.find(u => u.id === st.assigneeId)).filter(Boolean);
+// "Aaliyah Khan and Aamir Shah", "A, B and 3 more"
+const namesPhrase = (users) => { const names = users.length <= 3 ? users.map(u => u.name) : [...users.slice(0, 2).map(u => u.name), `${users.length - 2} more`];
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || ''; };
+const filledBtn = {display:'inline-flex', alignItems:'center', gap:6, height:32, padding:'0 12px', border:'none', borderRadius:8, background:T.black, color:'#fff',
+  fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer', flexShrink:0, whiteSpace:'nowrap'};
 function SeatsModule({data, setData, onStub}){
+  const hub = useRecordHub(), erpAdmin = typeof isErpAdmin === 'function' && isErpAdmin();
   const [reassigning, setReassigning] = React.useState(null);
+  const [changing, setChanging] = React.useState(false);
+  const [removing, setRemoving] = React.useState(null);   // {seats, title, primary, totals?, clear?}
+  const [history, setHistory] = React.useState(false);
   const rows = React.useMemo(()=>data.seats.map(st => ({...st, person:personName(data.users, st.assigneeId), status: st.assigneeId ? 'Assigned' : 'Unassigned'})),
     [data.seats, data.users]);
+  /* The seats go (then, for Change Seats, the totals are set); the people on them hand over what
+     they hold (`plan`) — or, `keep`, are deactivated still holding it — and are deactivated. */
+  const apply = (seats, plan, keep, totals) => {
+    const ids = new Set(seats.map(st => st.id)), users = seatUsers(data, seats);
+    if(users.length && plan) handOverWork(hub, users, plan);
+    else if(users.length && !keep && heldCount(userHoldings(hub, users))) return;
+    const uids = users.map(u => u.id);
+    setData(d => { let x = {...d, seatCounters:seatCountersOf(d), seats:d.seats.filter(st => !ids.has(st.id)), users:d.users.map(u => uids.includes(u.id) ? {...u, status:'Deactivated'} : u)};
+      if(totals) SEAT_TYPES.forEach(st => { x = withSeatTotal(x, st.key, totals[st.key]); });
+      return {...x, seatHistory:[...(d.seatHistory || []), seatHistoryEntry(totals ? 'Seats changed' : 'Seats removed', seatTotals(d.seats), seatTotals(x.seats),
+        {deactivated:users.map(u => u.name), ...(users.length && keep ? {withoutReassignment:true} : {})})]}; });
+    removing && removing.clear && removing.clear();
+    setRemoving(null); setChanging(false);
+    hub && hub.toast(`${totals ? 'Seats changed' : `${seatsPhrase(seats)} removed`}${users.length ? ` · ${bulkPlural(users.length, 'user')} deactivated` : ''}`);
+  };
+  // Change Seats: straight through when no one loses a seat; else the hand-over first.
+  const changeSeats = (totals, picked) => picked.length
+    ? setRemoving({seats:picked, title:'Change Seats', primary:'Save Changes', totals})
+    : apply([], null, false, totals);
   const schema = {
     properties:SEAT_PROPERTIES, filterProps:SEAT_FILTER_PROPS, selectValues:{type:USER_SEATS, status:['Assigned', 'Unassigned']},
     noun:'seat', searchKeys:['id', 'person'], fillWidth:true, canCreateProperty:false,
+    // The ERP Admin's Bulk Actions: Remove Seats — the ticked ones.
+    ...(erpAdmin ? {bulkActions:(ids, clear) => [{label:'Remove Seats', danger:true,
+      onClick:()=>{ const seats = ids.map(id => data.seats.find(st => st.id === id)).filter(Boolean); if(seats.length) setRemoving({seats, title:`Remove ${bulkPlural(seats.length, 'Seat')}`, primary:'Remove Seats', clear}); }}]} : {}),
     renderCell: (key, r) => key === 'person' && r.person
       ? <ContactName name={r.person} onOpen={()=>onStub(r.person)} style={{fontSize:'inherit', fontWeight:500}}/>
       : key === 'status' && r.status ? <StatusPill status={r.status} map={STATUS_PILLS}/> : undefined,
-    // One ⋯ menu on every seat: Assign seat when it's empty, Reassign seat when it's held.
-    renderActions: (r) => <RowActionsMenu title="Seat Actions" items={[{label: r.assigneeId ? 'Reassign Seat' : 'Assign Seat', onClick:()=>setReassigning(r)}]}/>,
+    // The ⋯ menu: Assign seat when it's empty, Reassign seat when it's held — and, for the ERP Admin, Remove Seat.
+    // Assign / Reassign: Assign Seats and Edit Permissions for whoever holds it (2026-11-26).
+    renderActions: (r) => <RowActionsMenu title="Seat Actions" items={[...(!r.assigneeId || seatChangeCan(data.users.find(u => u.id === r.assigneeId)) ? [{label: r.assigneeId ? 'Reassign Seat' : 'Assign Seat', onClick:()=>setReassigning(r)}] : []),
+      ...(erpAdmin ? [{label:'Remove Seat', danger:true, onClick:()=>setRemoving({seats:[r], title:'Remove Seat', primary:'Remove Seat'})}] : [])]}/>,
   };
   return (
     <RecordViewsModule schema={schema} rows={rows} columns={SEAT_PROPERTIES.map(p => p.key)} defaultViews={SEAT_VIEWS}
-      /* Seat counts are set by Sales, so seats are requested through Contact Sales (not defined yet). */
-      actions={(btn) => <button onClick={()=>onStub('Contact Sales')} style={btn}>Contact Sales</button>}>
+      actions={(btn) => !erpAdmin
+        /* Seat counts are set by the ERP Admin, so the client asks through Contact Sales (not defined yet). */
+        ? <button onClick={()=>onStub('Contact Sales')} style={btn}>Contact Sales</button>
+        : <>
+          <button onClick={()=>setHistory(true)} style={btn}>Seat History</button>
+          <button onClick={()=>setChanging(true)} style={filledBtn}>Change Seats</button>
+        </>}>
       {reassigning && <ReassignSeatModal data={data} seat={reassigning} onClose={()=>setReassigning(null)}
         onAssign={(uid) => { setData(d => ({...d, seats:assignSeat(d.seats, uid, reassigning.type, reassigning.id)})); setReassigning(null); }}/>}
+      {changing && <ChangeSeatsModal data={data} onClose={()=>setChanging(false)} onSave={changeSeats}/>}
+      {removing && <RemoveSeatsModal data={data} seats={removing.seats} title={removing.title} primary={removing.primary} totals={removing.totals}
+        onCancel={()=>setRemoving(null)} onConfirm={(plan, keep)=>apply(removing.seats, plan, keep, removing.totals)}/>}
+      {history && <SeatHistoryModal entries={data.seatHistory || []} onClose={()=>setHistory(false)}/>}
     </RecordViewsModule>
+  );
+}
+
+/* Change Seats: each type's total. Below the seats in use, the users who lose theirs are ticked —
+   exactly as many as must go (unassigned seats go first). */
+function ChangeSeatsModal({data, onClose, onSave}){
+  const [totals, setTotals] = React.useState(() => seatTotals(data.seats));
+  const [picked, setPicked] = React.useState(() => new Set());   // seat IDs whose users lose them
+  const now = seatTotals(data.seats);
+  const need = (k) => String(totals[k]) === '' ? 0 : Math.max(0, seatsInUse(data.seats, k) - Number(totals[k]));
+  const pickedOf = (k) => data.seats.filter(st => st.type === k && st.assigneeId && picked.has(st.id));
+  const valid = SEAT_TYPES.every(st => String(totals[st.key]) !== '' && pickedOf(st.key).length === need(st.key));
+  const changed = SEAT_TYPES.some(st => Number(totals[st.key]) !== now[st.key]);
+  const toggle = (id) => setPicked(p => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const setTotal = (k, v) => { setTotals(t => ({...t, [k]:v}));
+    // Fewer to remove now: the ticks beyond it go, the last ticked first.
+    const left = v === '' ? 0 : Math.max(0, seatsInUse(data.seats, k) - Number(v));
+    setPicked(p => { const mine = [...p].filter(id => (data.seats.find(st => st.id === id) || {}).type === k);
+      if(mine.length <= left) return p; const n = new Set(p); mine.slice(left).forEach(id => n.delete(id)); return n; }); };
+  return (
+    <StModal title="Change Seats" primary="Save Changes" width={480} canSubmit={valid && changed} onCancel={onClose}
+      onSubmit={()=>onSave(Object.fromEntries(SEAT_TYPES.map(st => [st.key, Number(totals[st.key])])), data.seats.filter(st => picked.has(st.id)))}>
+      {SEAT_TYPES.map(st => { const used = seatsInUse(data.seats, st.key), n = need(st.key), mine = pickedOf(st.key).length;
+        const holders = data.seats.filter(x => x.type === st.key && x.assigneeId).map(x => ({seat:x, user:data.users.find(u => u.id === x.assigneeId)})).filter(h => h.user)
+          .sort((a, b) => a.user.name.localeCompare(b.user.name));
+        return <div key={st.key}>
+          <label style={{...fieldLabel, display:'flex', justifyContent:'space-between'}}><span>{st.key}s<Req/></span><span style={{color:T.attioMuted}}>{used} in use</span></label>
+          <input type="number" min={0} step={1} value={totals[st.key]} aria-label={`${st.key}s`}
+            onChange={e=>setTotal(st.key, e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))} style={fieldInput}/>
+          {n > 0 && <div style={{marginTop:10}}>
+            <div style={{display:'flex', justifyContent:'space-between', fontSize:12.5, color:T.gray600, marginBottom:6}}>
+              <span>Pick {bulkPlural(n, 'user')} to remove</span><span style={{color: mine === n ? T.attioMuted : T.red}}>{mine} of {n}</span></div>
+            <div style={{maxHeight:200, overflow:'auto', border:`1px solid ${T.border}`, borderRadius:8, padding:4}}>
+              {holders.map(({seat, user}) => { const on = picked.has(seat.id), full = !on && mine >= n;
+                return <label key={seat.id} style={{display:'flex', alignItems:'center', gap:10, padding:'6px 8px', borderRadius:6, fontSize:13, color: full ? T.gray400 : T.attioText, cursor: full ? 'default' : 'pointer'}}>
+                  <input type="checkbox" checked={on} disabled={full} onChange={()=>toggle(seat.id)}/>
+                  <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{user.name}</span>
+                  <span style={{color:T.attioMuted, fontSize:12}}>{seat.id}</span>
+                </label>; })}
+            </div>
+          </div>}
+        </div>; })}
+    </StModal>
+  );
+}
+
+/* Removing seats people are on: who takes over what they hold before they're deactivated (as
+   Deactivate User). Remove Without Reassignment (the text action, bottom left) asks again, then
+   they're deactivated still holding it. `totals`: Change Seats' — the totals said too. */
+function RemoveSeatsModal({data, seats, title, primary = 'Remove Seats', totals, onCancel, onConfirm}){
+  const [plan, setPlan] = React.useState(NEW_HAND_OVER);
+  const [bare, setBare] = React.useState(false);   // the second modal: Remove Without Reassignment
+  const hub = useRecordHub();
+  const users = React.useMemo(() => seatUsers(data, seats), [seats]);
+  const leaving = new Set(users.map(u => u.id)), people = data.users.filter(u => u.status === 'Activated' && !leaving.has(u.id));
+  const held = useHoldings(users), needs = heldCount(held) > 0, named = namesPhrase(users);
+  const what = totals ? `${SEAT_TYPES.filter(st => seatCount(data.seats, st.key) !== totals[st.key]).map(st => `${st.key}s: ${seatCount(data.seats, st.key)} → ${totals[st.key]}`).join(' · ')}.` : `${seatsPhrase(seats)} will be removed.`;
+  return <>
+    <StModal title={title} primary={primary} danger canSubmit={!needs || handOverReady(plan, hub.data, people)} onCancel={onCancel} onSubmit={()=>onConfirm(needs ? plan : null, false)}
+      textAction={needs ? {label:'Remove Without Reassignment', onClick:()=>setBare(true)} : undefined}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
+        {what}{users.length ? ` ${named} will be deactivated.` : ''}{needs ? (people.length ? ' Before that, someone takes over what they hold.' : ' No one is left to take over what they hold.') : ''}
+      </div>
+      {needs && people.length > 0 && <HandOverFields held={held} people={people} plan={plan} setPlan={setPlan}/>}
+    </StModal>
+    {bare && <StModal title="Remove Without Reassignment" primary="Remove Without Reassignment" danger zIndex={110} onCancel={()=>setBare(false)} onSubmit={()=>onConfirm(null, true)}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
+        {named} will be deactivated still holding {heldCounts(held).join(' · ')}. It stays theirs until someone reassigns it.
+      </div>
+    </StModal>}
+  </>;
+}
+
+/* Seat History: every change, newest first — Full and View totals before → after. */
+function SeatHistoryModal({entries, onClose}){
+  const list = [...entries].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const when = (iso) => new Date(iso).toLocaleString('en-US', {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'});
+  const delta = (e, k) => { const a = (e.before || {})[k], b = (e.after || {})[k]; return a === b ? String(b) : `${a} → ${b}`; };
+  const th = {textAlign:'left', fontSize:12, fontWeight:500, color:T.attioMuted, padding:'8px 10px', borderBottom:`1px solid ${T.border}`, whiteSpace:'nowrap'};
+  const td = {fontSize:13, color:T.attioText, padding:'10px', borderBottom:`1px solid ${T.attioLine}`, verticalAlign:'top'};
+  return (
+    <StModal title="Seat History" width={760} onCancel={onClose}>
+      {!list.length ? <EmptyState compact title="No seat changes yet"/> :
+        <div style={{maxHeight:'60vh', overflow:'auto', margin:'-4px -6px'}}>
+          <table style={{width:'100%', borderCollapse:'collapse'}}>
+            <thead><tr><th style={th}>Date</th><th style={th}>Change</th>{SEAT_TYPES.map(st => <th key={st.key} style={th}>{st.key}s</th>)}<th style={th}>By</th></tr></thead>
+            <tbody>{list.map(e => <tr key={e.id}>
+              <td style={{...td, whiteSpace:'nowrap'}}>{when(e.at)}</td>
+              <td style={td}>{e.action}{(e.deactivated || []).length > 0 && <div style={{fontSize:12, color:T.attioMuted, marginTop:2}}>Deactivated{e.withoutReassignment ? ' without reassignment' : ''}: {e.deactivated.join(', ')}</div>}</td>
+              {SEAT_TYPES.map(st => <td key={st.key} style={{...td, whiteSpace:'nowrap'}}>{delta(e, st.key)}</td>)}
+              <td style={{...td, whiteSpace:'nowrap'}}>{e.by}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+    </StModal>
   );
 }
 
@@ -1440,7 +2188,7 @@ function PersonSelect({value, people, labelOf, onChange, placeholder = 'Select p
 /* Assign / Reassign a seat: pick the person; assigning moves them off their current seat. */
 function ReassignSeatModal({data, seat, onClose, onAssign}){
   const [person, setPerson] = React.useState('');
-  const people = assignablePeople(data).filter(u => u.id !== seat.assigneeId);
+  const people = assignablePeople(data).filter(u => u.id !== seat.assigneeId && seatChangeCan(u));
   return (
     <StModal title={seat.assigneeId ? 'Reassign Seat' : 'Assign Seat'} primary={seat.assigneeId ? 'Reassign Seat' : 'Assign Seat'} canSubmit={!!person} onCancel={onClose} onSubmit={()=>onAssign(person)}>
       <div style={stTextB}>{seat.type} · {seat.assigneeId ? `Currently ${personName(data.users, seat.assigneeId)}` : 'Unassigned'}</div>
@@ -1473,12 +2221,19 @@ function TeamsModule({data, setData, onStub, openUsers}){
     properties:TEAM_PROPERTIES, filterProps:TEAM_FILTER_PROPS, selectValues:{}, noun:'team', searchKeys:['name', 'lead'], fillWidth:true, canCreateProperty:false,
     // The user count opens Users filtered to this team.
     renderCell: (key, r) => key === 'users' ? countLink(r.count, ()=>openUsers({prop:'team', op:'is', value:r.name})) : undefined,
-    renderActions: (r) => <RowActionsMenu title="Team Actions" items={[{label:'Edit Team', onClick:()=>onStub(`Edit ${r.name}`)}]}/>,
+    // Create, Edit, Delete Teams (2026-11-26). Deleting a team leaves its members with no team.
+    renderActions: (r) => <RowActionsMenu title="Team Actions" items={[...(teamsCan('edit') ? [{label:'Edit Team', onClick:()=>onStub(`Edit ${r.name}`)}] : []),
+      ...(teamsCan('delete') ? [{label:'Delete Team', danger:true, onClick:()=>setDeleting(r)}] : [])]}/>,
   };
+  const [deleting, setDeleting] = React.useState(null);
   return (
     <RecordViewsModule schema={schema} rows={rows} columns={TEAM_PROPERTIES.map(p => p.key)}
       defaultViews={[{id:'tv-all', name:'All Teams', sort:{key:'name', dir:'asc'}}]}
-      actions={() => <NewButton label="New Team" onClick={()=>setAdding(true)}/>}>
+      actions={() => teamsCan('create') && <NewButton label="New Team" onClick={()=>setAdding(true)}/>}>
+      {deleting && <StModal title="Delete Team" primary="Delete Team" danger onCancel={()=>setDeleting(null)}
+        onSubmit={()=>{ const id = deleting.id; setData(d => ({...d, teams:d.teams.filter(t => t.id !== id), users:d.users.map(u => u.teamId === id ? {...u, teamId:null} : u)})); setDeleting(null); }}>
+        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.name} will be deleted{deleting.count ? `; its ${bulkPlural(deleting.count, 'user')} will have no team` : ''}. This can't be undone.</div>
+      </StModal>}
       {adding && <AddTeamModal data={data} onClose={()=>setAdding(false)}
         onAdd={(team, memberIds) => {
           setData(d => ({...d, teams:[...d.teams, team], users:d.users.map(u => memberIds.includes(u.id) ? {...u, teamId:team.id} : u)}));
@@ -1496,7 +2251,9 @@ function AddTeamModal({data, onClose, onAdd}){
   const [members, setMembers] = React.useState([]);
   const n = name.trim();
   const taken = data.teams.some(t => t.name.toLowerCase() === n.toLowerCase());
-  const activated = data.users.filter(u => u.status === 'Activated');
+  /* Putting someone in a new team changes their team: only those whose team the person may change
+     (Edit User for All Users — userTeamChangeCan; 2026-12-01, the audit: anyone could be pulled in). */
+  const activated = data.users.filter(u => u.status === 'Activated' && userTeamChangeCan(u));
   const [find, setFind] = React.useState('');
   const f = find.trim().toLowerCase();
   const listed = activated.filter(u => u.id !== leadId && (!f || u.name.toLowerCase().includes(f) || u.email.toLowerCase().includes(f)));
@@ -1563,27 +2320,65 @@ function PresetsModule({data, setData, onStub, openUsers}){
     properties:PRESET_PROPERTIES, filterProps:PRESET_FILTER_PROPS, selectValues:{seat:USER_SEATS}, noun:'preset', searchKeys:['name', 'seat'], fillWidth:true,
     // The assigned-user count opens Users filtered to this preset.
     renderCell: (key, r) => key === 'assigned' ? countLink(r.count, ()=>openUsers({prop:'preset', op:'is', value:r.name})) : undefined,
-    // Presets are changed with Permission Management → Edit.
-    renderActions: (r) => <RowActionsMenu title="Preset Actions" items={userAdminCan('permissions', 'edit') ? [{label:'Edit Preset', onClick:()=>setEditingPreset(data.presets.find(p => p.id === r.id))}] : []}/>,
+    // Create, Edit and Delete Presets (2026-11-26).
+    renderActions: (r) => <RowActionsMenu title="Preset Actions" items={[...(presetsCan('edit') ? [{label:'Edit Preset', onClick:()=>setEditingPreset(data.presets.find(p => p.id === r.id))}] : []),
+      // The Super Admin preset is never deleted (2026-12-01, the audit).
+      ...(presetsCan('delete') && r.name !== SUPER_ADMIN ? [{label:'Delete Preset', danger:true, onClick:()=>setDeletingPreset(data.presets.find(p => p.id === r.id))}] : [])]}/>,
   };
+  const [deletingPreset, setDeletingPreset] = React.useState(null);
+  const [applying, setApplying] = React.useState(null);   // {preset, permissions}: saved, asking about its users
+  const usersOn = (p) => data.users.filter(u => u.preset === p.name);
+  const savePreset = (preset, permissions, toUsers) => setData(d => ({...d, presets:d.presets.map(p => p.id === preset.id ? {...p, permissions} : p),
+    users: toUsers ? d.users.map(u => u.preset === preset.name ? {...u, permissions:copyMatrix(permissions)} : u) : d.users}));
   return <RecordViewsModule schema={schema} rows={rows} columns={PRESET_PROPERTIES.map(p => p.key)}
     defaultViews={[{id:'pv-all', name:'All Presets'}]}
-    actions={() => userAdminCan('permissions', 'edit') && <NewButton label="New Permission Preset" onClick={()=>onStub('Add Permission Preset')}/>}>
+    actions={() => presetsCan('create') && <NewButton label="New Permission Preset" onClick={()=>onStub('Add Permission Preset')}/>}>
     {editingPreset && <EditPresetDrawer preset={editingPreset} onClose={()=>setEditingPreset(null)}
-      onSave={(permissions) => { setData(d => ({...d, presets:d.presets.map(p => p.id === editingPreset.id ? {...p, permissions} : p)})); setEditingPreset(null); }}/>}
+      onSave={(permissions) => { const p = editingPreset; setEditingPreset(null);
+        // Users on it: Apply to All, or Only New Users (2026-11-26).
+        if(usersOn(p).length) setApplying({preset:p, permissions}); else savePreset(p, permissions, false); }}/>}
+    {/* Apply to All changes everyone on the preset: only someone who may change each of their permissions (2026-12-01, the audit). */}
+    {applying && (() => { const mayAll = usersOn(applying.preset).every(u => userAdminCan('permissions', 'edit', u) && actsOnUserSaved(u));
+      return <StModal title="Apply to Users" primary="Apply to All" canSubmit={mayAll} onCancel={()=>setApplying(null)}
+      secondary={{label:'Only New Users', onClick:()=>{ savePreset(applying.preset, applying.permissions, false); setApplying(null); }}}
+      onSubmit={()=>{ if(!mayAll) return; savePreset(applying.preset, applying.permissions, true); setApplying(null); }}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Apply to the {bulkPlural(usersOn(applying.preset).length, 'user')} on {applying.preset.name}?{mayAll ? '' : " Some of them aren't yours to change, so it can apply to new users only."}</div>
+    </StModal>; })()}
+    {deletingPreset && <DeletePermissionPresetModal data={data} preset={deletingPreset} onCancel={()=>setDeletingPreset(null)}
+      onConfirm={(toId) => { const gone = deletingPreset, to = data.presets.find(p => p.id === toId);
+        setData(d => ({...d, presets:d.presets.filter(p => p.id !== gone.id),
+          users:d.users.map(u => u.preset === gone.name && to ? {...u, preset:to.name, permissions:copyMatrix(to.permissions)} : u)}));
+        setDeletingPreset(null); }}/>}
   </RecordViewsModule>;
+}
+
+/* Delete Preset: its users move to another preset of the same seat type, taking its permissions (2026-11-26). */
+function DeletePermissionPresetModal({data, preset, onCancel, onConfirm}){
+  /* Its users move to a preset the person may give — never one holding more than they do (2026-12-01,
+     the audit: Super Admin was offered, the person deleting included). */
+  const others = data.presets.filter(p => p.id !== preset.id && p.seat === preset.seat && canGrant(normalizePermissions(p.permissions, levelOfPreset(p.name)))), n = data.users.filter(u => u.preset === preset.name).length;
+  const [to, setTo] = React.useState((others[0] || {}).id || '');
+  return (
+    <StModal title="Delete Preset" primary="Delete Preset" danger canSubmit={!n || !!to} onCancel={onCancel} onSubmit={()=>onConfirm(to)}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{preset.name} will be deleted. This can't be undone.</div>
+      {n > 0 && <div>
+        <label style={fieldLabel}>Move {bulkPlural(n, 'user')} To<Req/></label>
+        <PersonSelect value={to} people={others} labelOf={p => p.name} onChange={setTo} placeholder="Select preset"/>
+      </div>}
+    </StModal>
+  );
 }
 
 /* ── Edit Permissions drawer (Figma 64:4132) ─────────────────────────────────────────── */
 
 /* The drawer frame shared by Edit Permissions and Edit preset: header, scrolling body, Cancel / Save. */
 /* The permission editors' frame: a side panel like every other (beneath the app header, the title
-   at the left and × at the right, Cancel and Save at the bottom; Escape closes it) — wider than
-   the others for the permission tables (Permission | Type | Permission Life). */
+   at the left and × at the right, Cancel and Save at the bottom; Escape closes it) — the large
+   side panel (PANEL_LARGE, 2026-11-27) for the permission tables (Permission | Type | Permission Life). */
 function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave = true}){
   useEscapeClose(onClose);
   return (
-    <ContentSidePanel width={1180} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_LARGE} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
@@ -1600,34 +2395,81 @@ function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave
   );
 }
 
-/* One Object's permissions (Contacts, Deals — Customers later): its switch, then the Standard
-   and Administrative tables — Permission | Type | Permission Life. Ticking a permission turns it
-   on (Create needs nothing else); View / Edit / Delete / Merge and the admin permissions then
-   take a Type, and Their / Their Team records a Permission Life. Options that don't apply are
-   shown disabled; a permission the seat can't grant is disabled. Every change applies at once. */
-function ObjectPermissionsEditor({obj, seat, value, onChange, properties = []}){
+/* One record type's permissions (Records → Leads / Deals / Customers): its switch, then its tables
+   — Permission | Type | Permission Life. Ticking a permission turns it on (Create needs nothing
+   else); the others then take a Type — Their / Their Team / All <records>, a single choice, then a
+   "+" row and the checkbox "Unassigned <records>" (added to Their / Their Team) — and, for Their /
+   Their Team, a Permission Life. The cards: Standard permissions (Create, View, Delete, Merge); Edit permission (Edit, then
+   which property values); Pipelines (2026-12-01: Move Between Pipelines, then Move Between Pipeline
+   Stages — a row per pipeline, a property's pipeline such as Type of Lead too — each with its own
+   Type and Permission Life); Administrative permissions; Import & Export; Tools; Accounting.
+   (Four tabs — Their / Their Team / All / Unassigned — stood in the Type's place for a few hours on
+   2026-12-01: with a wider tab covering the narrower they were this single choice, hidden behind
+   clicks, so the radios came back the same day.) Options that don't apply are shown disabled; a
+   permission the seat can't grant is disabled. Every change applies at once. */
+function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], pipelines = []}){
   const v = withEditOptions(value || normalizeObjectPermissions({}));
   const set = (key, patch) => onChange(o => ({...o, [key]:applyPermission(o[key], key, patch)}));
   const tools = v.tools || normalizeToolPermissions(null, v);
   const accounting = v.accounting || normalizeAccountingPermissions(null, v);
   const setTool = (tool, key, patch) => onChange(o => ({...o, tools:{...o.tools, [tool]:{...o.tools[tool], [key]:applyPermission(o.tools[tool][key], key, patch)}}}));
-  const standard = STANDARD_PERMISSIONS.map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}));
+  // Edit is a card of its own (2026-11-26): its Type and Permission Life, then — once ticked — its options, in the one card.
+  /* View's extra tick (2026-12-01): a lead's or deal's — Linked to their Customers; a customer's — On a Deal with their Customers. */
+  const custPlural = typePlural('customers', 'Customers');
+  const viewExtra = obj.key === 'customers' ? {key:'sameDeal', label:`On a ${typeSingular('deals', 'Deal')} with their ${custPlural}`}
+    : ['contacts', 'deals'].includes(obj.key) ? {key:'linked', label:`Linked to their ${custPlural}`} : null;
+  const withViewExtra = (a) => a.key === 'view' && viewExtra ? {...a, extraTick: obj.key === 'customers' && a.tool ? null : viewExtra} : a;
+  const standard = STANDARD_PERMISSIONS.filter(a => a.key !== 'edit').map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}));
+  const editRow = STANDARD_PERMISSIONS.filter(a => a.key === 'edit').map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}));
   const admin = ADMIN_PERMISSIONS.filter(a => seat.contactAdmin.includes(a.key)).map(a => ({...a, allowed:true}));
+  /* Pipelines (2026-12-01): Move Between Pipelines, then a row per pipeline under Move Between
+     Pipeline Stages. A row with nothing saved shows what it follows — Edit (moveFallback); changing
+     it saves it on its own. A seat that can't edit can't move. */
+  const mayMove = seat.contactStandard.includes('edit');
+  const pipeRows = [{key:'movePipelines', label:() => 'Move Between Pipelines', allowed:mayMove},
+    ...(pipelines.length ? [{heading:'Move Between Pipeline Stages'}] : []),
+    ...pipelines.map(pl => ({key:`stage:${pl.id}`, label:() => pl.label, indent:true, allowed:mayMove}))];
+  const pipeValue = {movePipelines:movePipelinesOf(v), ...Object.fromEntries(pipelines.map(pl => [`stage:${pl.id}`, moveStagesOf(v, pl.id)]))};
+  const setPipe = (key, patch) => onChange(o => key === 'movePipelines'
+    ? {...o, movePipelines:applyPermission(movePipelinesOf(o), key, patch)}
+    : {...o, moveStages:{...(o.moveStages || {}), [key.slice(6)]:applyPermission(moveStagesOf(o, key.slice(6)), key, patch)}});
+  /* Edit → Specific properties offers only what Edit governs (2026-12-01, Mohsin): not the values
+     the system sets or works out (`auto`, `derived` — Created Date, Last Activity Date, Lead Source,
+     Merge Status, Associated Deal … no one edits those), not the owner (Administrative → Assign
+     <Record> Owner), not a property a pipeline follows (Type of Lead) or the Pipeline / Stage
+     properties (the Pipelines card). */
+  const editable = properties.filter(p => !p.auto && !p.derived && p.key !== 'owner'
+    && !['Pipeline', 'Pipeline stage'].includes(propertyTypeId(p.type)) && !pipelines.some(pl => pl.source === 'property' && pl.propertyKey === p.key));
   return (
     <div style={{display:'flex', flexDirection:'column', gap:16}}>
+      {/* A big switch: a toggle (Mohsin, 2026-11-26 — checkboxes inside, toggles for a whole area). */}
       <div style={{display:'flex', gap:12, alignItems:'center'}}>
         <span style={{display:'flex'}}><Icon name="chevDown" size={16} color={T.gray800}/></span>
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>{obj.plural}</span>
         <UtToggle on={v.enabled} onChange={on=>onChange(o => ({...o, enabled:on}))}/>
       </div>
       {v.enabled && (<>
-        <PermissionTable title="Standard permissions" obj={obj} rows={standard} value={v} set={set}/>
-        {/* Under Edit: moving between stages, and which property values may be edited. */}
-        {v.edit.on && seat.contactStandard.includes('edit') && (
-          <EditOptions obj={obj} value={v} properties={properties} onChange={(patch)=>onChange(o => ({...o, ...patch}))}/>
-        )}
+        <PermissionTable title="Standard permissions" obj={obj} rows={standard} value={v} set={set} unassigned/>
+        {/* Edit: its own card — the permission, then (ticked) which property values may be edited. */}
+        <PermissionTable title="Edit permission" obj={obj} rows={editRow} value={v} set={set} unassigned>
+          {v.edit.on && seat.contactStandard.includes('edit') && <EditOptions obj={obj} value={v} properties={editable} onChange={(patch)=>onChange(o => ({...o, ...patch}))}/>}
+        </PermissionTable>
+        <PermissionTable title="Pipelines" obj={obj} idKey={`${obj.key}-pipelines`} rows={pipeRows} value={pipeValue} set={setPipe} unassigned/>
         {/* Administrative permissions: Full Seats only. */}
-        {admin.length > 0 && <PermissionTable title="Administrative permissions" obj={obj} rows={admin} value={v} set={set}/>}
+        {admin.length > 0 && <PermissionTable title="Administrative permissions" obj={obj} rows={admin} value={v} set={set} unassigned/>}
+        {/* Import & Export (2026-11-26): the list's Export menu — Export and Import — and Settings → Import & Export, for this record type. A toggle (his word). */}
+        {/* …then Import and Export, each its own tick (2026-11-26). Export holds the records the person may view (2026-12-01). */}
+        {(() => { const ie = v.importExport || {}, off = !ie.on || !seat.contactAdmin.length;
+          const tick = (key, label) => <label onClick={()=>!off && onChange(o => ({...o, importExport:{...(o.importExport || {}), [key]:ie[key] === false}}))}
+            style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, fontWeight:500, color:T.black, cursor: off ? 'default' : 'pointer', opacity: off ? .5 : 1}}>
+            <RowCheckbox checked={!!ie.on && ie[key] !== false} onChange={()=>!off && onChange(o => ({...o, importExport:{...(o.importExport || {}), [key]:ie[key] === false}}))}/>{label}</label>;
+          return <div style={{border:`1px solid ${T.attioLine}`, borderRadius:8, overflow:'hidden'}}>
+            <div style={{display:'flex', gap:12, alignItems:'center', padding:'12px 14px'}}>
+              <span style={{flex:1, fontSize:13.5, fontWeight:500, color:T.black}}>Import & Export</span>
+              <UtToggle on={!!ie.on} disabled={!seat.contactAdmin.length} onChange={on=>onChange(o => ({...o, importExport:{...(o.importExport || {}), on}}))}/>
+            </div>
+            <div style={{display:'flex', gap:28, padding:'10px 14px', borderTop:`1px solid ${T.attioLine}`}}>{tick('import', 'Import')}{tick('export', 'Export')}</div>
+          </div>; })()}
         {/* Tools: one switch for all of them; on, a table per tool (the seat's limits apply). */}
         <div style={{height:1, background:T.borderStrong}}/>
         <div style={{display:'flex', gap:12, alignItems:'center'}}>
@@ -1636,23 +2478,26 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = []}){
         </div>
         {tools.enabled && PERMISSION_TOOLS.map(tool => (
           <PermissionTable key={tool.key} title={tool.label} obj={obj} idKey={`${obj.key}-${tool.key}`}
-            rows={toolActionsOf(tool).map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
-            value={tools[tool.key]} set={(key, patch)=>setTool(tool.key, key, patch)}/>
+            rows={toolActionsOf(tool).map(a => obj.key === 'customers' ? {...a, allowed:seat.contactStandard.includes(a.key)} : withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            value={tools[tool.key]} set={(key, patch)=>setTool(tool.key, key, patch)} unassigned/>
         ))}
         {/* Accounting: the record's Payment Plans (its Accounting tab), by the record's owner. */}
         <div style={{height:1, background:T.borderStrong}}/>
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Accounting</span>
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
-          rows={[{key:'create', label:() => 'Create Payment Plans', unscoped:true}, {key:'view', label:() => 'View Payment Plans'},
-            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
-          value={accounting} set={(key, patch)=>onChange(o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))}/>
+          rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
+            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => obj.key === 'customers' ? {...a, allowed:seat.contactStandard.includes(a.key)} : withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
+          value={accounting} set={(key, patch)=>onChange(o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>
       </>)}
     </div>
   );
 }
-/* Records → Edit options: Move between pipeline stages (on / off), and Edit property values — All
-   properties, or Specific properties (ticked from the Object's properties). */
+/* Records → Edit's options, inside the Edit card once Edit is ticked: Edit property values — All
+   properties, or Specific properties (the record type's properties, all ticked to start with and
+   then unticked; the ticks start at the radios' left edge — 2026-12-01). Moving between
+   stages and pipelines has its own card (Pipelines, 2026-12-01), so a pipeline's property (Type of
+   Lead) and the Pipeline / Stage properties aren't offered here. */
 function EditOptions({obj, value, properties, onChange}){
   const specific = Array.isArray(value.editProps);
   const list = specific ? value.editProps : [];
@@ -1662,61 +2507,87 @@ function EditOptions({obj, value, properties, onChange}){
     </label>
   );
   return (
-    <div style={{display:'flex', flexDirection:'column', gap:8}}>
-      <span style={{fontSize:13, fontWeight:500, color:T.gray600}}>Edit options</span>
-      <div style={{border:`1px solid ${T.attioLine}`, borderRadius:8, padding:'10px 12px', display:'flex', flexDirection:'column', gap:12}}>
-        <label onClick={()=>onChange({editStages:!value.editStages})} style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, fontWeight:500, color:T.black, cursor:'pointer'}}>
-          <span onClick={e=>e.stopPropagation()} style={{display:'flex'}}><UtToggle on={!!value.editStages} onChange={()=>onChange({editStages:!value.editStages})}/></span>Move Between Pipeline Stages
-        </label>
-        <div style={{display:'flex', flexDirection:'column', gap:6}}>
-          <span style={{fontSize:13.5, fontWeight:500, color:T.black}}>Edit property values</span>
-          {radio(!specific, 'All properties', ()=>onChange({editProps:'all'}))}
-          {radio(specific, 'Specific properties', ()=>onChange({editProps:list.length ? list : []}))}
-          {specific && (
-            <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(200px, 1fr))', gap:4, paddingLeft:23}}>
-              {properties.map(p => {
-                const on = list.includes(p.key), toggle = () => onChange({editProps: on ? list.filter(k => k !== p.key) : [...list, p.key]});
-                return <label key={p.key} onClick={toggle} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor:'pointer', minHeight:24}}>
-                  <RowCheckbox checked={on} onChange={toggle}/>{p.label}</label>;
-              })}
-            </div>
-          )}
+    <div style={{display:'flex', flexDirection:'column', gap:6}}>
+      <span style={{fontSize:13.5, fontWeight:500, color:T.black}}>Edit property values</span>
+      {radio(!specific, 'All properties', ()=>onChange({editProps:'all'}))}
+      {/* Specific starts with every property ticked — then they're unticked (2026-12-01, Mohsin; as Customer Profile Properties'). */}
+      {radio(specific, 'Specific properties', ()=>onChange({editProps:properties.map(p => p.key)}))}
+      {specific && (
+        <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(200px, 1fr))', gap:4}}>
+          {properties.map(p => {
+            const on = list.includes(p.key), toggle = () => onChange({editProps: on ? list.filter(k => k !== p.key) : [...list, p.key]});
+            return <label key={p.key} onClick={toggle} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor:'pointer', minHeight:24}}>
+              <RowCheckbox checked={on} onChange={toggle}/>{p.label}</label>;
+          })}
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
 /* Customer Profile Properties: All Properties (the default), or Specific Properties — every
    profile template's fields, one per row, ticked on the left. */
-function ProfilePropsEditor({value, forms, disabled, onChange}){
-  const specific = Array.isArray(value), list = specific ? value : [];
+/* Customer Profile Properties (2026-11-26): All Properties, or Specific Properties — each profile
+   template an accordion (the first open), each property with a View and an Edit tick. Edit ticks
+   View; unticking View unticks Edit. View All / Edit All in the header tick every property; each
+   profile's own header row ticks its properties. `edit` / `view`: 'all' or a list of
+   '<form>:<field>'. `viewOnly` (a View Seat): View only, Edit greyed. */
+function ProfilePropsEditor({edit, view, forms, disabled, viewOnly, onChange}){
+  const specific = Array.isArray(edit) || Array.isArray(view);
+  const allIds = forms.flatMap(f => (f.fields || []).map(fd => `${f.id}:${fd.id}`));
+  const E = Array.isArray(edit) ? edit : allIds, V0 = Array.isArray(view) ? view : allIds;
+  const V = [...new Set([...V0, ...E])];
+  const [open, setOpen] = React.useState(() => new Set(forms.length ? [forms[0].id] : []));
+  const put = (nextE, nextV) => onChange({profileProps:[...new Set(nextE)], profileView:[...new Set([...nextV, ...nextE])]});
+  // Tick or untick ids in a column: Edit brings View with it; View taken away takes Edit.
+  const setIds = (col, ids, on) => {
+    if(disabled) return;
+    if(col === 'edit') return put(on ? [...E, ...ids] : E.filter(x => !ids.includes(x)), on ? [...V, ...ids] : V);
+    return put(on ? E : E.filter(x => !ids.includes(x)), on ? [...V, ...ids] : V.filter(x => !ids.includes(x)));
+  };
+  const state = (list, ids) => { const n = ids.filter(x => list.includes(x)).length; return {checked: !!ids.length && n === ids.length, indeterminate: n > 0 && n < ids.length}; };
+  const editOff = disabled || viewOnly;
+  const box = (col, ids, label) => { const st = state(col === 'edit' ? E : V, ids), off = col === 'edit' ? editOff : disabled;
+    return <span onClick={e=>e.stopPropagation()} style={{display:'flex', alignItems:'center', gap:8, opacity: off ? .45 : 1, cursor: off ? 'default' : 'pointer'}}>
+      <RowCheckbox checked={st.checked} indeterminate={st.indeterminate} onChange={()=>!off && setIds(col, ids, !st.checked)}/>{label}</span>; };
   const radio = (checked, label, onPick) => (
     <label style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor: disabled ? 'default' : 'pointer', minHeight:22}}>
       <input type="radio" name="profile-props" checked={checked} disabled={disabled} onChange={onPick} style={{margin:0, width:15, height:15, accentColor:T.black}}/>{label}
     </label>
   );
+  const cols = 'minmax(0, 1fr) 140px 140px';
+  const line = `1px solid ${T.attioLine}`;
   return (
     <div style={{display:'flex', flexDirection:'column', gap:10, opacity: disabled ? .5 : 1}}>
       <div style={{display:'flex', gap:20}}>
-        {radio(!specific, 'All Properties', ()=>onChange('all'))}
-        {radio(specific, 'Specific Properties', ()=>onChange(list))}
+        {radio(!specific, 'All Properties', ()=>onChange({profileProps:'all', profileView:'all'}))}
+        {/* Specific starts as All was: every property ticked under View and Edit (View only on a View Seat). */}
+        {radio(specific, 'Specific Properties', ()=>onChange({profileProps: viewOnly ? [] : allIds, profileView:allIds}))}
       </div>
       {specific && (
-        <div style={{border:`1px solid ${T.attioLine}`, borderRadius:8, overflow:'hidden'}}>
-          {forms.map(f => (
-            <div key={f.id}>
-              <div style={{padding:'8px 12px', background:T.headerBg, fontSize:12.5, fontWeight:500, color:T.gray600, borderTop:`1px solid ${T.attioLine}`}}>{f.name}</div>
-              {(f.fields || []).map(fd => {
-                const id = `${f.id}:${fd.id}`, on = list.includes(id), toggle = () => !disabled && onChange(on ? list.filter(x => x !== id) : [...list, id]);
-                return (
-                  <label key={id} onClick={toggle} style={{display:'flex', alignItems:'center', gap:10, padding:'8px 12px', borderTop:`1px solid ${T.attioLine}`, fontSize:13, color:T.attioText, cursor: disabled ? 'default' : 'pointer'}}>
-                    <RowCheckbox checked={on} onChange={toggle}/>{fd.label}
-                  </label>
-                );
-              })}
-            </div>
-          ))}
+        <div style={{border:line, borderRadius:8, overflow:'hidden'}}>
+          <div style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 12px', background:T.headerBg, fontSize:12.5, fontWeight:500, color:T.gray600}}>
+            <span>Property</span>{box('view', allIds, 'View All')}{box('edit', allIds, 'Edit All')}
+          </div>
+          {forms.map(f => { const ids = (f.fields || []).map(fd => `${f.id}:${fd.id}`), on = open.has(f.id);
+            const flip = () => setOpen(o => { const n = new Set(o); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; });
+            return (
+              <div key={f.id}>
+                <div onClick={flip} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'9px 12px', borderTop:line, cursor:'pointer', fontSize:13, fontWeight:500, color:T.black}}>
+                  <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
+                    <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform .15s'}}/>
+                    <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{f.name}</span>
+                  </span>
+                  {box('view', ids)}{box('edit', ids)}
+                </div>
+                {on && (f.fields || []).map(fd => { const id = `${f.id}:${fd.id}`;
+                  return (
+                    <div key={id} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 12px 8px 34px', borderTop:line, fontSize:13, color:T.attioText}}>
+                      <span style={{minWidth:0}}>{fd.label}</span>{box('view', [id])}{box('edit', [id])}
+                    </div>
+                  ); })}
+              </div>
+            ); })}
         </div>
       )}
     </div>
@@ -1726,14 +2597,21 @@ function ProfilePropsEditor({value, forms, disabled, onChange}){
 const PERMISSION_TABLE_COLS = '200px 1fr 1fr';
 // One permission changed: Create is on / off; the others stay complete (a Type, and a Permission Life for Their / Their Team).
 const applyPermission = (cur, key, patch) => {
-  if(key === 'create') return {...cur, ...patch};
+  // Create is on / off, except where it has a Type (Tools, Payment Plans — scopedCreate).
+  if(key === 'create' && !(cur && cur.scope)) return {...cur, ...patch};
   const next = {...cur, ...patch};
-  return scopedPermission(next.on, next.scope || 'own', next.scope === 'all' ? null : (next.life || 'reassigned'));
+  return scopedPermission(next.on, next.scope || 'own', next.scope === 'all' ? null : (next.life || 'reassigned'), next.unassigned, keptExtra(next));
 };
 /* `idKey`: keeps each table's radio groups apart (a tool's table repeats the same permissions).
    A row's `scopes` replaces the Types offered (Their Team / All users); `noLife`: no Permission Life
    (items never reassigned — a creator's). `flat`: on / off permissions only — no Type or Life columns. */
-function PermissionTable({title, obj, rows, value, set, idKey, flat}){
+/* `children`: more of the same permission, inside the card under its rows (Records → Edit's options).
+   `unassigned`: the Type column ends with a "+" on a row of its own, then the checkbox "Unassigned
+   <records>" (Records' tables; one line, "+ Unassigned <records>", until 2026-12-01) — off while the
+   permission is, and shown ticked but fixed with All <records>, which covers them.
+   A row may be `{heading}` — a line naming the rows under it — and a row with `indent` sits under one
+   (Records → Pipelines: Move Between Pipeline Stages, then each pipeline). */
+function PermissionTable({title, obj, rows, value, set, idKey, flat, children, unassigned}){
   const cell = {padding:'10px 12px', minWidth:0};
   const header = {...cell, padding:'8px 12px', fontSize:12.5, fontWeight:500, color:T.gray600};
   const empty = <span style={{fontSize:13, color:T.gray400}}>—</span>;
@@ -1755,18 +2633,32 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat}){
           {!flat && <div role="columnheader" style={{...header, borderLeft:`1px solid ${T.attioLine}`}}>Permission Life</div>}
         </div>
         {rows.map((a, i) => {
+          if(a.heading) return <div key={`heading-${a.heading}`} role="row" style={{padding:'10px 12px', borderTop: i ? `1px solid ${T.attioLine}` : 'none', fontSize:13.5, fontWeight:500, color:T.black}}>{a.heading}</div>;
           const p = value[a.key] || {}, on = !!p.on, name = `${idKey || obj.key}-${a.key}`;
           const scoped = !a.unscoped, typeOff = !a.allowed || !on, lifeOff = typeOff || p.scope === 'all';
           const scopes = a.scopes || PERMISSION_SCOPES;
           return (
             <div key={a.key} role="row" style={{display:'grid', gridTemplateColumns:cols, borderTop: i ? `1px solid ${T.attioLine}` : 'none', opacity: a.allowed ? 1 : .5}}>
-              <div role="cell" style={{...cell, display:'flex', alignItems:'flex-start'}}>
-                <label onClick={()=>a.allowed && set(a.key, {on:!on})} style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, fontWeight:500, color:T.black, cursor: a.allowed ? 'pointer' : 'default', minHeight:22}}>
+              <div role="cell" style={{...cell, display:'flex', alignItems:'flex-start', ...(a.indent ? {paddingLeft:34} : {})}}>
+                <label onClick={()=>a.allowed && set(a.key, {on:!on})} style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, fontWeight: a.indent ? 400 : 500, color:T.black, cursor: a.allowed ? 'pointer' : 'default', minHeight:22}}>
                   <RowCheckbox checked={on} onChange={()=>a.allowed && set(a.key, {on:!on})}/>{a.label(obj)}
                 </label>
               </div>
               {!flat && <div role="cell" style={{...cell, borderLeft:`1px solid ${T.attioLine}`, display:'flex', flexDirection:'column', gap:6}}>
                 {scoped ? scopes.map(sc => radio(on && p.scope === sc, typeOff, scopeLabel(obj, sc), ()=>set(a.key, {scope:sc}), `${name}-type`)) : empty}
+                {/* The plus has a row of its own (2026-12-01, Mohsin — it was the checkbox's first character): the Type above, plus, then Unassigned <records>. */}
+                {scoped && unassigned && (() => { const fixed = typeOff || p.scope === 'all', ticked = on && (p.scope === 'all' || !!p.unassigned), flip = () => !fixed && set(a.key, {unassigned:!p.unassigned});
+                  return <>
+                    <div aria-hidden="true" style={{display:'flex', alignItems:'center', height:18}}>
+                      <span style={{width:15, display:'flex', justifyContent:'center'}}><Icon name="plus" size={14} color={fixed ? T.gray400 : T.attioText}/></span>
+                    </div>
+                    <label onClick={flip} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: fixed ? T.gray400 : T.attioText, cursor: fixed ? 'default' : 'pointer', minHeight:22}}>
+                      <span style={{display:'flex', opacity: fixed ? .5 : 1}}><RowCheckbox checked={ticked} onChange={flip}/></span>Unassigned {obj.plural}</label>
+                    {/* A row's `extraTick` (2026-12-01, the Case Manager): Linked to their Customers / On a Deal with their Customers. */}
+                    {a.extraTick && (() => { const k = a.extraTick.key, on2 = on && (p.scope === 'all' || !!p[k]), flip2 = () => !fixed && set(a.key, {[k]:!p[k]});
+                      return <label onClick={flip2} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: fixed ? T.gray400 : T.attioText, cursor: fixed ? 'default' : 'pointer', minHeight:22}}>
+                        <span style={{display:'flex', opacity: fixed ? .5 : 1}}><RowCheckbox checked={on2} onChange={flip2}/></span>{a.extraTick.label}</label>; })()}
+                  </>; })()}
               </div>}
               {!flat && <div role="cell" style={{...cell, borderLeft:`1px solid ${T.attioLine}`, display:'flex', flexDirection:'column', gap:6}}>
                 {/* All <records> needs no Permission Life: shown disabled, nothing picked. */}
@@ -1775,7 +2667,86 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat}){
             </div>
           );
         })}
+        {children && <div style={{borderTop:`1px solid ${T.attioLine}`, padding:'12px'}}>{children}</div>}
       </div>
+    </div>
+  );
+}
+
+/* Templates → one template type's four sections (2026-11-26, his mock): Company-wide and Their Team
+   (Create · Edit · View · Delete, Use & View), Personal (one tick), Someone's Personal (four ticks
+   in two lines); the first three a tree, each under the one above. Every tick its own. A View
+   Seat: the Use ticks only. */
+// `sections` / `clean`: Workflows reuse it (WORKFLOW_SECTIONS); `useKeys`: what a View Seat may tick.
+function TemplateSectionsEditor({kind, raw, viewOnly, onChange, sections = TEMPLATE_SECTIONS, clean = templateSectionsClean, useKeys = ['use', 'createdUse']}){
+  const r = clean(raw);
+  const set = (sec, key, on) => onChange({...r, [sec]:{...r[sec], [key]:on}});
+  const allowed = (key) => !viewOnly || useKeys.includes(key);
+  const line = `1px solid ${T.attioLine}`;
+  return (
+    <div style={{display:'flex', flexDirection:'column', gap:12}}>
+      {sections.map(sec => { const depth = ['company', 'team', 'own'].indexOf(sec.key);
+        return (
+        <div key={sec.key} style={{position:'relative', marginLeft: depth > 0 ? depth * 28 : 0, marginTop: sec.key === 'others' ? 12 : 0}}>
+          {/* The tree: an elbow from the section above (Company-wide → Their Team → Personal). */}
+          {depth > 0 && <span aria-hidden="true" style={{position:'absolute', left:-16, top:-13, width:16, height:'calc(50% + 13px)', borderLeft:`1.5px solid ${T.borderStrong}`, borderBottom:`1.5px solid ${T.borderStrong}`, borderBottomLeftRadius:6}}/>}
+          <div role="group" aria-label={`${kind.plural} · ${sec.label}`} style={{border:line, borderRadius:8, padding:'12px 14px', display:'flex', alignItems:'center', gap:24, background:'#fff'}}>
+            <span style={{width:200 - (depth > 0 ? depth * 28 : 0), flexShrink:0, fontSize:13.5, fontWeight:500, color:T.black}}>{sec.label}</span>
+            <div style={{display:'flex', flexDirection:'column', gap:12, minWidth:0}}>
+              {sec.ticks.map((tline, i) => <div key={i} style={{display:'flex', alignItems:'center', gap:24, flexWrap:'wrap'}}>
+                {tline.map(t => { const on = !!r[sec.key][t.key], off = !allowed(t.key);
+                  return <label key={t.key} onClick={()=>!off && set(sec.key, t.key, !on)} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: off ? T.gray400 : T.attioText, cursor: off ? 'default' : 'pointer'}}>
+                    <span style={{display:'flex', opacity: off ? .5 : 1}}><RowCheckbox checked={on} onChange={()=>!off && set(sec.key, t.key, !on)}/></span>{t.label}</label>; })}
+              </div>)}
+            </div>
+          </div>
+        </div>); })}
+    </div>
+  );
+}
+
+/* Reports → per report (2026-11-26): View, Download & Export, Send, Share — each its own tick. The
+   reports by group (Leads, Deals, Activities), each group an accordion (the first open) whose header
+   ticks a whole column for the group. `value`: {items, actions:{export, send, share}}, each
+   {default, items}. A View Seat: View only. */
+const REPORT_PERMISSION_COLS = [{key:'view', label:'View'}, {key:'export', label:'Download & Export'}, {key:'send', label:'Send'}, {key:'share', label:'Share'}];
+function ReportTogglesEditor({value, viewOnly, onChange}){
+  const v = value || {};
+  const listOf = (col) => col === 'view' ? v.items : (v.actions || {})[col];
+  const on = (col, id) => reportOn(listOf(col), id);
+  const set = (col, ids, to) => { const cur = listOf(col) || {default:true, items:{}};
+    const next = {...cur, items:{...(cur.items || {}), ...Object.fromEntries(ids.map(id => [id, to]))}};
+    onChange(col === 'view' ? {...v, items:next} : {...v, actions:{...(v.actions || {}), [col]:next}}); };
+  const [open, setOpen] = React.useState(() => new Set([(REPORT_GROUPS[0] || {}).id]));
+  const line = `1px solid ${T.attioLine}`, cols = `minmax(0, 1fr) repeat(${REPORT_PERMISSION_COLS.length}, 130px)`;
+  const allowed = (col) => !viewOnly || col === 'view';
+  const box = (col, ids, label) => { const n = ids.filter(id => on(col, id)).length, all = n === ids.length && n > 0, off = !allowed(col);
+    return <span onClick={e=>e.stopPropagation()} style={{display:'flex', alignItems:'center', gap:6, opacity: off ? .45 : 1}}>
+      <RowCheckbox checked={all} indeterminate={n > 0 && !all} onChange={()=>!off && set(col, ids, !all)}/>{label}</span>; };
+  const groups = (typeof REPORT_GROUPS !== 'undefined' ? REPORT_GROUPS : []).map(g => ({...g, reports:REPORTS.filter(r => r.group === g.id)})).filter(g => g.reports.length);
+  return (
+    <div style={{border:line, borderRadius:8, overflow:'hidden'}}>
+      <div style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 14px', background:T.headerBg, fontSize:12.5, fontWeight:500, color:T.gray600}}>
+        <span>Report</span>{REPORT_PERMISSION_COLS.map(c => <span key={c.key}>{c.label}</span>)}
+      </div>
+      {groups.map(g => { const ids = g.reports.map(r => r.id), isOpen = open.has(g.id);
+        const flip = () => setOpen(o => { const n = new Set(o); n.has(g.id) ? n.delete(g.id) : n.add(g.id); return n; });
+        return (
+          <div key={g.id} role="group" aria-label={`${g.label} reports`}>
+            {/* The group: its accordion header, and a tick per column for the whole group. */}
+            <div onClick={flip} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'10px 14px', borderTop:line, cursor:'pointer', fontSize:13, fontWeight:500, color:T.black}}>
+              <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
+                <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: isOpen ? 'none' : 'rotate(-90deg)', transition:'transform .15s'}}/>{g.label}
+                <span style={{fontWeight:400, color:T.attioMuted}}>{g.reports.length}</span></span>
+              {REPORT_PERMISSION_COLS.map(c => <span key={c.key}>{box(c.key, ids)}</span>)}
+            </div>
+            {isOpen && g.reports.map(r => (
+              <div key={r.id} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 14px 8px 36px', borderTop:line, fontSize:13, color:T.attioText}}>
+                <span style={{minWidth:0}}>{r.name}</span>
+                {REPORT_PERMISSION_COLS.map(c => <span key={c.key}>{box(c.key, [r.id])}</span>)}
+              </div>
+            ))}
+          </div>); })}
     </div>
   );
 }
@@ -1793,7 +2764,7 @@ const USERS_SCOPES = ['team', 'all'];
 // `readOnly`: the categories can be browsed, nothing changes (Permission Management → Edit).
 function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
   const hub = useRecordHub();
-  const [category, setCategory] = React.useState('Records');
+  const [category, setCategory] = React.useState('Records');   // Spring is listed first; Records still opens first
   const [tabs, setTabs] = React.useState({Records:PERMISSION_TABS.Records[0], Templates:PERMISSION_TEMPLATES[0].tab, Dashboard:DASHBOARD_LEVELS[0].tab, 'Settings & Administration':ADMIN_TABS[0]});
   const [find, setFind] = React.useState('');
   const def = seatDef(seat);
@@ -1822,71 +2793,127 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
   );
   const section = (title, body) => <div key={title} style={{display:'flex', flexDirection:'column', gap:10}}><span style={{fontSize:14, fontWeight:500, color:T.black}}>{title}</span>{body}</div>;
   const row = (key, label) => ({key, label:() => label});
+  // A category's master permission — a big switch, so a toggle (Spring, Dashboard, My Day).
+  const masterCard = (label, on, onChange, mark) => (
+    <div style={{display:'flex', alignItems:'center', gap:12, border:`1px solid ${T.attioLine}`, borderRadius:8, padding:'12px 14px', flexShrink:0}}>
+      {mark}<span style={{flex:1, fontSize:14, fontWeight:500, color:T.black}}>{label}</span>
+      <UtToggle on={on} onChange={onChange}/>
+    </div>);
+  const dashMaster = !!(perms.dashboardNav || {}).on;
+  // My Day's ticks: {default, items} lists, as Reports'.
+  const myDayList = (part, rows) => { const md = perms.myDay || {}, cur = md[part] || {default:true, items:{}};
+    return <PermissionTable flat title={part === 'kpis' ? 'KPIs' : 'Widgets'} obj={{key:`myDay-${part}`, plural:part === 'kpis' ? 'KPIs' : 'Widgets'}} idKey={`myDay-${part}`}
+      rows={rows.map(r => ({key:r.id, label:() => r.label, unscoped:true, allowed:!!md.on}))}
+      value={Object.fromEntries(rows.map(r => [r.id, {on:reportOn(cur, r.id)}]))}
+      set={(id, patch)=>setPerms(p => { const m = p.myDay || {}, c = m[part] || {default:true, items:{}}; return {...p, myDay:{...m, [part]:{...c, items:{...(c.items || {}), [id]:!!patch.on}}}}; })}/>; };
 
   const body = () => {
     if(category === 'Records' && permissionObjectOf(tab)) return (
       <ObjectPermissionsEditor key={tab} obj={permissionObjectOf(tab)} seat={def} value={perms[permissionObjectOf(tab).key]} properties={objectProps(permissionObjectOf(tab).key)}
+        pipelines={hub && hub.data ? objectPipelines(hub.data, permissionObjectOf(tab).key) : []}
         onChange={(fn)=>setPerms(p => { const k = permissionObjectOf(tab).key; return {...p, [k]:fn(p[k])}; })}/>
     );
     // Which Customer Profile answers may be edited — on every record.
-    if(category === 'Customer Profile Properties') return section('Edit Customer Profile properties',
-      <ProfilePropsEditor value={perms.profileProps} forms={profileForms} disabled={viewOnly} onChange={(v)=>setPerms(p => ({...p, profileProps:v}))}/>);
+    if(category === 'Customer Profile Properties') return section('Customer Profile properties',
+      <ProfilePropsEditor edit={perms.profileProps} view={perms.profileView} forms={profileForms} viewOnly={viewOnly} onChange={(patch)=>setPerms(p => ({...p, ...patch}))}/>);
     if(category === 'Templates'){ const t = PERMISSION_TEMPLATES.find(x => x.tab === tab); if(!t) return null;
-      if(t.key === 'profileForms') return section(t.plural, <PermissionTable obj={t} idKey="templates-profileForms" value={getAt(['templates', 'profileForms'])}
-        set={(key, patch)=>setAt(['templates', 'profileForms'], key, patch)}
-        rows={[{key:'create', label:() => 'Create Customer Profile Templates', unscoped:true}, {key:'edit', label:() => 'Edit Form Fields'}, {key:'delete', label:() => 'Delete Customer Profiles'}]
-          .map(a => ({...a, noLife:true, allowed:!viewOnly}))}/>);
-      return section(t.plural, crudTable(['templates', t.key], t, {noLife:true})); }
+      // The four sections (2026-11-26): Company-wide, Their Team, Their Templates, Other Users'.
+      return section(t.plural, <TemplateSectionsEditor kind={t} raw={((perms.templates || {})[t.key] || {}).sections} viewOnly={viewOnly}
+        onChange={(sections)=>setPerms(p => ({...p, templates:{...(p.templates || {}), [t.key]:{sections}}}))}/>); }
     // Workflows: on / off for every workflow.
-    if(category === 'Workflows') return flatTable(['workflows'], {key:'workflows', plural:'Workflows'},
-      [row('view', 'View'), row('create', 'Create'), row('edit', 'Edit'), row('delete', 'Delete'), row('revert', 'Revert')].map(r => ({...r, viewRow:r.key === 'view'})), 'Workflows');
+    // Workflows: the four sections, as Templates' (2026-11-26).
+    if(category === 'Workflows') return section('Workflows', <TemplateSectionsEditor kind={{plural:'Workflows'}} sections={WORKFLOW_SECTIONS} clean={workflowSectionsClean} useKeys={[]}
+      raw={(perms.workflows || {}).sections} viewOnly={viewOnly} onChange={(sections)=>setPerms(p => ({...p, workflows:{sections}}))}/>);
+    // Spring: the master switch, then each place (off under the master — 2026-11-26).
+    if(category === 'Spring'){ const sp = perms.spring || {}, master = !!(sp.access || {}).on;
+      return <div style={{display:'flex', flexDirection:'column', gap:16}}>
+        {/* The master permission — a big switch, so a toggle. */}
+        <div style={{display:'flex', alignItems:'center', gap:12, border:`1px solid ${T.attioLine}`, borderRadius:8, padding:'12px 14px'}}>
+          <SpringMark w={28}/><span style={{flex:1, fontSize:14, fontWeight:500, color:T.black}}>Spring</span>
+          <UtToggle on={master} disabled={viewOnly} onChange={(on)=>setPerms(p => ({...p, spring:{...(p.spring || {}), access:{on}}}))}/>
+        </div>
+        <PermissionTable flat obj={{key:'spring', plural:'Spring'}} idKey="spring" rows={SPRING_PLACES.map(x => ({key:x.key, label:() => x.label, unscoped:true, allowed:master && !viewOnly}))}
+          value={sp} set={(key, patch)=>setAt(['spring'], key, patch)}/>
+      </div>; }
+    // Forms: Create, View, Edit, Delete — every form alike (2026-11-26).
+    if(category === 'Forms') return flatTable(['forms'], {key:'forms', plural:'Forms'},
+      [row('create', 'Create'), row('view', 'View'), row('edit', 'Edit'), row('delete', 'Delete')].map(r => ({...r, viewRow:r.key === 'view'})), 'Forms');
+    // Reports: Spring Access and the actions, then a view toggle per report by group (2026-11-26).
+    if(category === 'Reports') return section('Reports', <ReportTogglesEditor value={perms.reports || {}} viewOnly={viewOnly}
+      onChange={(reports)=>setPerms(p => ({...p, reports}))}/>);
     // Dashboard: the KPIs and widgets the person may have at this level (the catalogue: dashboard.jsx dashPermissionRows) — viewing, so a View Seat has them too.
     if(category === 'Dashboard'){ const level = DASHBOARD_LEVELS.find(l => l.tab === tab); if(!level) return null;
       const cur = (perms.dashboard || {})[level.key] || {default:false, items:{}};
       return dashPermissionRows(level.key).map(sec => (
         <PermissionTable key={`${level.key}-${sec.title}`} flat title={sec.title} obj={{key:`dashboard-${level.key}`, plural:sec.title}} idKey={`dashboard-${level.key}-${sec.title}`}
-          rows={sec.rows.map(r => ({key:r.id, label:() => r.label, unscoped:true, allowed:true}))}
+          rows={sec.rows.map(r => ({key:r.id, label:() => r.label, unscoped:true, allowed:dashMaster}))}
           value={Object.fromEntries(sec.rows.map(r => [r.id, {on:dashboardOn(perms.dashboard, level.key, r.id)}]))}
           set={(id, patch)=>setPerms(p => ({...p, dashboard:{...p.dashboard, [level.key]:{...cur, items:{...cur.items, [id]:!!patch.on}}}}))}/>));
     }
+    // My Day (2026-11-26): the nav item's switch, then the KPI cards and widgets it may show — viewing, so a View Seat has them too.
+    if(category === 'My Day') return <div style={{display:'flex', flexDirection:'column', gap:16}}>
+      {masterCard('My Day', !!(perms.myDay || {}).on, (on)=>setPerms(p => ({...p, myDay:{...(p.myDay || {}), on}})))}
+      {myDayList('kpis', typeof myDayKpiCatalog === 'function' ? myDayKpiCatalog() : [])}
+      {myDayList('widgets', typeof myDayWidgetCatalog === 'function' ? myDayWidgetCatalog() : [])}
+    </div>;
     if(category !== 'Settings & Administration') return null;
-    const admin = ['admin'];
-    // Records, Properties, Pipelines: by who created each (the shipped ones are the workspace creator's).
-    if(tab === 'Records') return section('Settings → Records', crudTable([...admin, 'records'], {key:'recordTypes', noun:'Record', plural:'Records'}, {noLife:true, adminOnly:true}));
-    if(tab === 'Properties') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => section(`${nounOf(o)} Properties`,
-      <PermissionTable obj={{key:`${o}-properties`, noun:`${nounOf(o)} Property`, plural:`${nounOf(o)} Properties`}} idKey={`admin-properties-${o}`}
-        value={getAt([...admin, 'properties', o])} set={(key, patch)=>setAt([...admin, 'properties', o], key, patch)}
-        rows={[{key:'add', label:() => 'Add new properties', unscoped:true}, {key:'edit', label:() => 'Edit'}, {key:'delete', label:() => 'Delete'}].map(a => ({...a, noLife:true, allowed:!viewOnly}))}/>));
-    if(tab === 'Pipelines') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => section(`${nounOf(o)} Pipelines`,
-      crudTable([...admin, 'pipelines', o], {key:`${o}-pipelines`, noun:`${nounOf(o)} Pipeline`, plural:`${nounOf(o)} Pipelines`}, {noLife:true, adminOnly:true})));
-    if(tab === 'Tools Settings') return flatTable([...admin, 'tools'], {key:'tools', plural:'Tools'}, ADMIN_TOOL_SETTINGS.map(t => row(t.key, `Connect ${t.label}`)), 'Settings → Tools');
-    if(tab === 'Company Defaults') return flatTable([...admin, 'defaults'], {key:'defaults', plural:'Defaults'}, [row('edit', 'Edit company defaults')], 'Settings → Defaults');
-    if(tab === 'Goals') return flatTable([...admin, 'goals'], {key:'goals', plural:'Goals'}, [row('view', 'View goals'), row('edit', 'Edit goals')], 'Settings → Goals');
-    if(tab === 'Users & Teams') return (
-      <PermissionTable title="Users" obj={{key:'users', noun:'User', plural:'Users'}} idKey="admin-users" value={getAt([...admin, 'users'])}
-        set={(key, patch)=>setAt([...admin, 'users'], key, patch)}
-        rows={[{key:'add', label:() => 'Add users', unscoped:true}, {key:'edit', label:() => 'Edit users'}, {key:'deactivate', label:() => 'Deactivate users'}, {key:'delete', label:() => 'Delete users'}]
-          .map(a => ({...a, scopes:USERS_SCOPES, noLife:true, allowed:!viewOnly}))}/>
-    );
-    if(tab === 'Permission Management') return (
-      <PermissionTable title="User permissions" obj={{key:'permissions', noun:'User', plural:'Users'}} idKey="admin-permissions" value={getAt([...admin, 'permissions'])}
-        set={(key, patch)=>setAt([...admin, 'permissions'], key, patch)}
-        rows={[{key:'assign', label:() => 'Assign permissions'}, {key:'edit', label:() => 'Edit permissions'}].map(a => ({...a, scopes:USERS_SCOPES, noLife:true, allowed:!viewOnly}))}/>
-    );
-    /* Notifications (notifications.jsx): the presets, who gets which, and one's own settings — the last a View Seat's too. */
-    if(tab === 'Notifications') return (<>
-      <PermissionTable title="Notification presets" obj={{key:'notificationPresets', noun:'User', plural:'Users'}} idKey="admin-notifications" value={getAt([...admin, 'notifications'])}
-        set={(key, patch)=>setAt([...admin, 'notifications'], key, patch)}
-        rows={[{key:'manage', label:() => 'Manage notification presets', unscoped:true}, {key:'assign', label:() => 'Assign notification presets', scopes:USERS_SCOPES}].map(a => ({...a, noLife:true, allowed:!viewOnly}))}/>
-      <PermissionTable flat title="Own settings" obj={{key:'notificationOwn', plural:'Notifications'}} idKey="admin-notifications-own" value={getAt([...admin, 'notifications'])}
-        set={(key, patch)=>setAt([...admin, 'notifications'], key, patch)} rows={[{key:'own', label:() => 'Edit own notification settings', unscoped:true, allowed:true}]}/>
-    </>);
+    /* Settings & Administration (2026-11-26): one tab per Settings page. A View Seat: only its own
+       notification settings and navigation. */
+    const A = (...path) => ['admin', ...path];
+    // On / off ticks, kept as they are (no Type).
+    const setFlat = (path, key, patch) => setPerms(p => { const next = copyMatrix(p); let at = next;
+      path.forEach(k => { at[k] = at[k] || {}; at = at[k]; }); at[key] = {...(at[key] || {}), ...patch}; return next; });
+    const ticks = (path, rows, title, objLabel) => (
+      <PermissionTable key={path.join('-')} flat title={title} obj={{key:path.join('-'), plural:objLabel || title || ''}} idKey={path.join('-')}
+        rows={rows.map(r => ({key:r[0], label:() => r[1], unscoped:true, allowed: r[2] != null ? r[2] : !viewOnly}))} value={getAt(path)} set={(key, patch)=>setFlat(path, key, patch)}/>);
+    /* Records, Properties, Pipelines: a switch, then Create · View · Edit · Delete — ticking Edit or
+       Delete ticks View; unticking View unticks them. */
+    const crudCard = (path, label) => { const v = getAt(path), on = !!v.enabled;
+      const set = (key, patch) => setPerms(p => { const next = copyMatrix(p); let at = next; path.forEach(k => { at[k] = at[k] || {}; at = at[k]; });
+        at[key] = {on:!!patch.on};
+        if(patch.on && (key === 'edit' || key === 'delete')) at.view = {on:true};
+        if(!patch.on && key === 'view'){ at.edit = {on:false}; at.delete = {on:false}; }
+        return next; });
+      return <div key={path.join('-')} style={{display:'flex', flexDirection:'column', gap:10}}>
+        {masterCard(label, on, (x)=>!viewOnly && setPerms(p => { const next = copyMatrix(p); let at = next; path.forEach(k => { at[k] = at[k] || {}; at = at[k]; }); at.enabled = x; return next; }))}
+        <PermissionTable flat obj={{key:path.join('-'), plural:label}} idKey={path.join('-')} value={v} set={set}
+          rows={ADMIN_CRUD.map(k => ({key:k, label:() => k.charAt(0).toUpperCase() + k.slice(1), unscoped:true, allowed:on && !viewOnly}))}/>
+      </div>; };
+    const scopedRows = (rows) => rows.map(([key, label, scoped]) => ({key, label:() => label, ...(scoped ? {scopes:USERS_SCOPES} : {unscoped:true}), noLife:true, allowed:!viewOnly}));
+    const scopedTable = (path, title, plural, rows) => (
+      <PermissionTable key={path.join('-')} title={title} obj={{key:path.join('-'), noun:plural, plural}} idKey={path.join('-')} value={getAt(path)}
+        set={(key, patch)=>setAt(path, key, patch)} rows={scopedRows(rows)}/>);
+    if(tab === 'Records') return crudCard(A('records'), 'Settings → Records');
+    if(tab === 'Properties') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => crudCard(A('properties', o), `${nounOf(o)} Properties`));
+    if(tab === 'Pipelines') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => crudCard(A('pipelines', o), `${nounOf(o)} Pipelines`));
+    if(tab === 'Import & Export') return ticks(A('importExport'), [['history', 'View All History']], 'Settings → Import & Export');
+    if(tab === 'General') return ticks(A('defaults'), [['edit', 'Edit General Settings'], ['rates', 'Edit Exchange Rates']], 'Settings → General');
+    if(tab === 'Users') return <>
+      {scopedTable(A('users'), 'Users', 'Users', [['add', 'Add User'], ['edit', 'Edit User', true], ['deactivate', 'Deactivate User', true], ['reactivate', 'Reactivate User', true], ['delete', 'Delete User', true]])}
+      {scopedTable(A('permissions'), 'Permissions', 'Users', [['edit', 'Edit Permissions', true]])}
+      {ticks(A('users'), [['actAs', 'Act As User']], 'Act As')}
+    </>;
+    if(tab === 'Seats') return scopedTable(A('seats'), 'Seats', 'Users', [['view', 'View Seats'], ['assign', 'Assign Seats', true]]);
+    if(tab === 'Teams') return ticks(A('teams'), ADMIN_CRUD.map(k => [k, `${k.charAt(0).toUpperCase() + k.slice(1)} Teams`]), 'Teams');
+    if(tab === 'Permission Presets') return ticks(A('presets'), [['create', 'Create Presets'], ['edit', 'Edit Presets'], ['delete', 'Delete Presets']], 'Permission Presets');
+    if(tab === 'Notifications') return <>
+      {scopedTable(A('notifications'), 'Notification presets', 'Users', [['create', 'Create Presets'], ['edit', 'Edit Presets'], ['delete', 'Delete Presets'], ['assign', 'Assign Presets', true]])}
+      {ticks(A('notifications'), [['own', 'Edit own notification settings', true]], 'Own settings', 'Notifications')}
+    </>;
+    if(tab === 'Goals') return <PermissionTable title="Goals" obj={{key:'goals', noun:'Goal', plural:'Goals'}} idKey="admin-goals" value={getAt(A('goals'))}
+      set={(key, patch)=>key === 'view' ? setFlat(A('goals'), key, patch) : setAt(A('goals'), key, patch)}
+      rows={[{key:'view', label:() => 'View Goals', unscoped:true}, {key:'edit', label:() => 'Edit Goals', scopes:['team', 'all']}].map(a => ({...a, noLife:true, allowed:!viewOnly}))}/>;
+    if(tab === 'Commission') return ticks(A('commission'), [['view', 'View Commission'], ['edit', 'Edit Commission Slabs']], 'Settings → Commission');
+    if(tab === 'Ads') return ticks(A('ads'), [['add', 'Add Account'], ['view', 'View Accounts'], ['edit', 'Edit Accounts'], ['delete', 'Delete / Disconnect Accounts']], 'Settings → Ads');
+    if(tab === 'Navigation') return ticks(A('navigation'), [['own', 'Manage Own Navigation', true], ['branch', 'Edit Branch Navigation']], 'Navigation');
+    if(tab === 'Brand') return ticks(A('brand'), [['view', 'View Brand'], ['logo', 'Edit Company Logo'], ['signature', 'Edit Own Email Signature'], ['letterhead', 'Edit Digital Letterhead'], ['bank', 'Edit Bank Details']], 'Settings → Brand');
+    if(tab === 'Settings History') return ticks(A('history'), [['view', 'View Settings History']], 'Settings History');
     return null;
   };
   return (
     <div style={{display:'flex', borderTop:`1px solid ${T.borderStrong}`, minHeight:480}}>
       {/* Left — categories; selecting one swaps the right-hand content. */}
-      <div style={{width:200, flexShrink:0, borderRight:'1px solid #EFEFEF', padding:12, display:'flex', flexDirection:'column', gap:14}}>
+      <div style={{width:250, flexShrink:0, borderRight:'1px solid #EFEFEF', padding:12, display:'flex', flexDirection:'column', gap:14}}>
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Permissions</span>
         <ToolbarSearch search={find} onSearch={setFind} width="100%" placeholder="Search Permissions"
           inputStyle={{height:28, boxSizing:'border-box', padding:'0 10px 0 30px', border:'1px solid #EFEFEF', background:'#FDFDFD'}}/>
@@ -1894,19 +2921,23 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
           {categories.map(c => (
             <div key={c} onClick={()=>{ setCategory(c); const t = (PERMISSION_TABS[c] || []).find(x => f && x.toLowerCase().includes(f)); if(t) setTabs(x => ({...x, [c]:t})); }}
               style={{minHeight:29, display:'flex', alignItems:'center', padding:'4px 8px', borderRadius:6, cursor:'pointer',
-              fontSize:13, color: category === c ? '#fff' : T.black, background: category === c ? T.black : 'transparent'}}>{c}</div>
+              fontSize:13, color: category === c ? '#fff' : T.black, background: category === c ? T.black : 'transparent', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', gap:8}}>
+              {c === 'Spring' && <img src="assets/brand/spring-logo.svg" alt="" width={20} height={10} style={{display:'block', flexShrink:0}}/>}{c}</div>
           ))}
         </div>
       </div>
 
       {/* Right — the selected category, with its horizontal tabs. */}
       <div style={{flex:1, minWidth:0, padding:12, display:'flex', flexDirection:'column', gap:16}}>
+        {/* The Dashboard nav item's switch, above its levels (2026-11-26). */}
+        {category === 'Dashboard' && (readOnly ? <div aria-disabled="true" style={{pointerEvents:'none'}}>{masterCard('Dashboard', dashMaster, ()=>{})}</div>
+          : masterCard('Dashboard', dashMaster, (on)=>setPerms(p => ({...p, dashboardNav:{on}}))))}
         {PERMISSION_TABS[category] && (
           <div style={{display:'flex', gap:8, borderBottom:`1px solid ${T.borderStrong}`, overflowX:'auto', flexShrink:0}}>
             {PERMISSION_TABS[category].map(t => <UtTab key={t} label={t} active={tab === t} onClick={()=>setTabs(x => ({...x, [category]:t}))}/>)}
           </div>
         )}
-        {viewOnly && category === 'Settings & Administration' && tab !== 'Notifications' && <div style={stTextB}>A View Seat can't be given Settings & Administration permissions.</div>}
+        {viewOnly && category === 'Settings & Administration' && !['Notifications', 'Navigation'].includes(tab) && <div style={stTextB}>A View Seat can't be given Settings & Administration permissions.</div>}
         {readOnly && <div style={stTextB}>You can view these permissions but not change them.</div>}
         {readOnly ? <div aria-disabled="true" style={{pointerEvents:'none', display:'flex', flexDirection:'column', gap:16}}>{body()}</div> : body()}
       </div>
@@ -1927,7 +2958,8 @@ const Locked = ({on, note, children}) => on ? children : (
   </div>
 );
 function EditPermissionsDrawer({user, seats, presets, onClose, onSave, onStub, onCreatePreset}){
-  const assignOk = userAdminCan('permissions', 'assign', user), editOk = userAdminCan('permissions', 'edit', user);
+  // Applying a preset comes with Edit Permissions; the seat also needs Assign Seats (2026-11-26).
+  const editOk = userAdminCan('permissions', 'edit', user), assignOk = editOk, seatOk = seatChangeCan(user);
   const startSeat = user.seat || 'View Seat';
   const [seat, setSeat] = React.useState(startSeat);
   const [access, setAccess] = React.useState(user.access || 'manual');
@@ -1970,7 +3002,7 @@ function EditPermissionsDrawer({user, seats, presets, onClose, onSave, onStub, o
       {/* 1 — the seat type, with what's left of it; everything below follows from it. */}
       <div style={{display:'flex', flexDirection:'column', gap:12}}>
         <StField label="Select Seat" required>
-          <StSelect value={seat} onChange={setSeat} options={SEAT_TYPES.map(st => {
+          <StSelect value={seat} onChange={setSeat} disabled={!seatOk} options={SEAT_TYPES.map(st => {
             const n = seatsAvailable(seats, st.key, user.id);
             return {value:st.key, label:`${st.key}: ${availableLabel(n)}`, disabled: n <= 0 && st.key !== user.seat};
           })}/>
@@ -2003,7 +3035,7 @@ function EditPermissionsDrawer({user, seats, presets, onClose, onSave, onStub, o
             <div style={stTextB}>Apply a ready-made permission matrix to this user with a preset.</div>
           </div>
           <div style={{marginLeft:'auto', paddingBottom:24}}>
-            <StSecondary label="Save Permission Preset" disabled={!deviates || !editOk || over} onClick={()=>setNamingPreset(true)}/>
+            <StSecondary label="Save Permission Preset" disabled={!deviates || !editOk || over || !presetsCan('create')} onClick={()=>setNamingPreset(true)}/>
           </div>
         </div>
         <PermissionMatrixEditor seat={seat} perms={perms} setPerms={setPerms} readOnly={!editOk}/>
@@ -2021,8 +3053,10 @@ function EditPermissionsDrawer({user, seats, presets, onClose, onSave, onStub, o
    updates the preset; users already on it keep the permissions they were saved with. */
 function EditPresetDrawer({preset, onClose, onSave}){
   const [perms, setPerms] = React.useState(() => normalizePermissions(copyMatrix(preset.permissions)));
+  // No one makes a preset hold more than they do (2026-12-01, the audit — a person on it could raise their own permissions).
+  const over = !canGrant(perms);
   return (
-    <PermissionsDrawerFrame title="Edit Permission Preset" onClose={onClose} onSave={()=>onSave(perms)}>
+    <PermissionsDrawerFrame title="Edit Permission Preset" onClose={onClose} onSave={()=>!over && onSave(perms)} canSave={!over} note={over ? "You can't give more than your own permissions." : null}>
       <PermissionMatrixEditor seat={preset.seat} perms={perms} setPerms={setPerms}/>
     </PermissionsDrawerFrame>
   );
@@ -2112,4 +3146,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {withTeamViewTools, accessAs, permsOfUser, userAdminCan, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, accessAs, permsOfUser, userAdminCan, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});

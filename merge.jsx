@@ -15,7 +15,7 @@
      Merge cases  — a Merge Cases button beside Workflow Violations on the record type's page, with
                     the count, opening a dropdown of the cases: clicking one opens its merge
                     review. A case shows to a person whose Merge permission (Settings → Users &
-                    Teams → Records) covers every record in it.
+                    Teams → Records) covers any one record in it (2026-11-26).
      Merge review — a side panel: one column per record, oldest first — its name and a grey chip
                     (First, Second, Third…) —, then Final Value; only the properties whose values
                     differ, system ones included (Created Date, the owner). Clicking a value makes
@@ -48,7 +48,12 @@
                     start with); invoices follow their plan, and the record's history entries
                     (owner and stage changes, workflow runs) stay on the first. The records are
                     then kept separate (not matched again), and each gets a "Records split"
-                    activity. The latest merge is split first. No workflow runs on a split. */
+                    activity. The latest merge is split first. No workflow runs on a split.
+     Actionable (2026-11-27) — Merge Status carries a text action wherever it shows (MergeStatusValue):
+                    Duplicate / Form Refill → Merge (the case's review), Merged → Split, and the new
+                    value Split — the records a split brought back (`split` on their Keep Separate
+                    entry) — → Merge (their review together, to merge them again; Keep Separate there
+                    clears Split). Only with Merge Reporting on and the Merge permission. */
 
 // What makes two records a match: the same email, ignoring case; the same phone number, by its digits.
 const mergeEmailKey = (v) => String(v || '').trim().toLowerCase();
@@ -85,6 +90,14 @@ function mergeIndexOf(object, records, {separate = [], formIndex, merged = new S
   links.forEach(([a, b]) => { [a, b].forEach(x => { if(!parent.has(x)) parent.set(x, x); }); const ra = find(a), rb = find(b); if(ra !== rb) parent.set(ra, rb); });
   links.forEach(([a, , kind]) => { const r = find(a); on.set(r, {...(on.get(r) || {}), [kind]:true}); });
   const groups = new Map(), byId = new Map((records || []).map(r => [String(r.id), r]));
+  /* Split (2026-11-27): the records a split brought back (a Keep Separate entry with `split`, App's
+     splitRecords) read Split while two or more of them are here — each such group a case of its own
+     (`splitCases`), which their Merge action reviews. */
+  const splitCases = [];
+  separate.filter(s => s.object === object && s.split).forEach(s => {
+    const recs = [...new Set(s.ids.map(String))].map(id => byId.get(id)).filter(Boolean).sort(mergeOldestFirst);
+    if(recs.length >= 2) splitCases.push({id:`split:${object}:${recs.map(r => r.id).join(',')}`, object, ids:recs.map(r => r.id), records:recs, on:{}, split:true});
+  });
   parent.forEach((_, id) => { const r = find(id); if(!groups.has(r)) groups.set(r, []); groups.get(r).push(byId.get(id)); });
   const status = new Map(), cases = [];
   groups.forEach((list, root) => {
@@ -94,15 +107,19 @@ function mergeIndexOf(object, records, {separate = [], formIndex, merged = new S
     cases.push({id:`${object}:${recs.map(r => r.id).join(',')}`, object, ids:recs.map(r => r.id), records:recs, on:on.get(root) || {}});
   });
   cases.sort((a, b) => mergeOldestFirst(b.records[b.records.length - 1], a.records[a.records.length - 1]));   // the newest match first
-  return {cases, status, merged};
+  // A split record reads Split unless it matches another (Duplicate, Form Refill) or others were merged into it since.
+  splitCases.forEach(c => c.ids.forEach(id => { const k = String(id), st = status.get(k);
+    if((!st || st === 'Unique') && !merged.has(k)) status.set(k, 'Split'); }));
+  return {cases, status, merged, splitCases};
 }
 const mergeStatusIn = (idx, id) => (idx && (idx.status.get(String(id)) || (idx.merged && idx.merged.has(String(id)) ? 'Merged' : ''))) || 'Unique';
 // Merge Status in workflow conditions (workflowEngine.jsx conditionFields): undefined for any other property.
 const mergeRecordValue = (key, rec) => key !== 'mergeStatus' || !rec ? undefined : mergeStatusIn(WF_LIVE.merge && WF_LIVE.merge[recordObjectOf(rec.id)], rec.id);
-// The cases the signed-in person may act on: their Merge permission covers every record.
-// A record type's cases show only with Enable Merge Cases Reporting on, and to people whose Merge permission covers every record in the case.
+/* The cases the signed-in person may act on (2026-11-26, Mohsin): their Merge permission covers any
+   one record in the case — theirs, their team's or (with + Unassigned) one with no owner — and then
+   they merge the whole case. Shown only with Enable Merge Cases Reporting on. */
 const mergeCasesFor = (hub, object) => !hub || !mergeReportingOn(hub.data, object) ? []
-  : ((hub.merge && hub.merge[object] && hub.merge[object].cases) || []).filter(c => c.records.every(r => recordCan(object, r, 'merge')));
+  : ((hub.merge && hub.merge[object] && hub.merge[object].cases) || []).filter(c => c.records.some(r => recordCan(object, r, 'merge')));
 
 /* The properties a merge review compares: every stored one (system ones included), not the worked-out
    ones (Associated Deals, Last Activity Date, Form Name, Merge Status…). A contact's Last Activity
@@ -222,6 +239,38 @@ function MergeCasesButton({object}){
   );
 }
 
+/* ── Merge Status, actionable (2026-11-27) ── wherever a record's Merge Status shows (table cell, side
+   panel and full page, Highlights, board card): the value, and beside it a small text action —
+   Duplicate and Form Refill: Merge (the merge review of its case); Merged: Split (SplitRecordPanel);
+   Split: Merge (the review of the records the split brought back, to merge them again); Unique: none.
+   Only with Enable Merge Cases Reporting on and the person's Merge permission (on a record of the
+   case — mergeCasesFor's rule; on the record itself for Split). The panel opens over the page (a
+   portal), so a click in it never reaches the row or card under it. */
+function MergeStatusValue({object, id, value}){
+  const hub = useRecordHub();
+  const [open, setOpen] = React.useState(false);
+  const idx = hub && hub.merge && hub.merge[object];
+  const on = !!idx && mergeReportingOn(hub.data, object);
+  const has = (c) => c.ids.some(x => sameId(x, id)) && c.records.some(r => recordCan(object, r, 'merge'));
+  const mergeCase = !on ? null : value === 'Duplicate' || value === 'Form Refill' ? (idx.cases || []).find(has) || null
+    : value === 'Split' ? (idx.splitCases || []).find(has) || null : null;
+  const rec = on && value === 'Merged' ? hubRecord(hub, object, id) : null;
+  const entry = rec && recordCan(object, rec, 'merge') ? mergeSplitEntry(hub, object, id) : null;
+  const action = mergeCase ? 'Merge' : entry ? 'Split' : null;
+  const stop = (e) => e.stopPropagation();
+  return (
+    <span style={{display:'inline-flex', alignItems:'baseline', gap:8, minWidth:0, maxWidth:'100%'}}>
+      <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{value}</span>
+      {action && <button type="button" className={LINK_CLASS} onMouseDown={stop} onClick={(e)=>{ stop(e); setOpen(true); }} title={`${action} ${typePlural(object, 'Records')}`}
+        style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:12, fontWeight:500, color:T.attioText, fontFamily:'inherit', flexShrink:0}}>{action}</button>}
+      {open && action && ReactDOM.createPortal(<span onMouseDown={stop} onClick={stop}>
+        {mergeCase ? <MergeReviewPanel object={object} mergeCase={mergeCase} onClose={()=>setOpen(false)}/>
+          : <SplitRecordPanel object={object} entry={entry} onClose={()=>setOpen(false)}/>}
+      </span>, document.body)}
+    </span>
+  );
+}
+
 /* ── Merge review ── the side panel: Property, a column per record (its name and First / Second / Third…), Final Value. */
 function MergeReviewPanel({object, mergeCase, onClose}){
   const hub = useRecordHub();
@@ -242,10 +291,10 @@ function MergeReviewPanel({object, mergeCase, onClose}){
     onClose();
   };
   const keepSeparate = () => { hub.merge.keepSeparate(object, recs.map(r => r.id)); hub.toast(`Kept separate · ${recs.length} ${plural}`); onClose(); };
-  const cols = `180px repeat(${recs.length}, minmax(190px, 1fr)) minmax(190px, 1fr)`;
+  const cols = `180px repeat(${recs.length}, minmax(160px, 1fr)) minmax(160px, 1fr)`;   // three records still fit the large panel at 1280px
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   return (
-    <CreatePanelFrame title="Review Merge" onClose={onClose} placement="fixed" width={`min(${180 + (recs.length + 1) * 250 + 40}px, calc(100vw - 72px))`} zIndex={95}
+    <CreatePanelFrame title="Review Merge" onClose={onClose} placement="fixed" width={PANEL_LARGE} zIndex={95}
       actions={<>
         <span style={{marginRight:'auto'}}><StSecondary label="Keep Separate" onClick={keepSeparate}/></span>
         <StSecondary label="Cancel" onClick={onClose}/>
@@ -323,7 +372,7 @@ function MergeRulesPanel({data, object, rules, onSave, onClose}){
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title="Merge Record" onClose={onClose} placement="fixed" width="min(620px, calc(100vw - 72px))" zIndex={140}
+    <CreatePanelFrame title="Merge Record" onClose={onClose} placement="fixed" zIndex={140}
       actions={<><StSecondary label="Cancel" onClick={onClose}/><StCta label="Save" onClick={save}/></>}>
       <div style={{display:'grid', gridTemplateColumns:cols, border:`1px solid ${T.border}`, borderRadius:10, overflow:'hidden'}}>
         <div style={head}>Property</div>
@@ -408,7 +457,7 @@ function SplitRecordPanel({object, entry, onClose}){
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title={`Split ${noun}`} onClose={onClose} placement="fixed" width="min(720px, calc(100vw - 72px))" zIndex={95}
+    <CreatePanelFrame title={`Split ${noun}`} onClose={onClose} placement="fixed" width={PANEL_LARGE} zIndex={95}
       actions={<><StSecondary label="Cancel" onClick={onClose}/><StCta label={`Split ${plural}`} onClick={split}/></>}>
       <div style={{display:'flex', flexDirection:'column', gap:16}}>
         <div style={{display:'flex', flexDirection:'column', border:`1px solid ${T.border}`, borderRadius:10}}>
@@ -443,5 +492,5 @@ function SplitRecordPanel({object, entry, onClose}){
   );
 }
 
-Object.assign(window, {mergeIndexOf, mergeStatusIn, mergeRecordValue, mergeCasesFor, mergeRows, mergeProps, mergeValueText, mergeByRules, mergeOrdinal, MergeCasesButton, MergeReviewPanel,
+Object.assign(window, {MergeStatusValue, mergeIndexOf, mergeStatusIn, mergeRecordValue, mergeCasesFor, mergeRows, mergeProps, mergeValueText, mergeByRules, mergeOrdinal, MergeCasesButton, MergeReviewPanel,
   MergeRecordConfig, mergeSplitEntry, mergeSplitItems, SPLIT_ACTIVITY_TYPES, SplitRecordPanel});

@@ -7,8 +7,9 @@
    plain name (Total Cash Invoiced, Goals), a team's ending in Team (Total Cash Invoiced Team; Team
    Goals, Team Key Indicators), the person's own starting with My (My Cash Invoiced, My Goals, My
    Tasks, My Velocity).
-   An employee (a Personal-only dashboard) has it as two pages since 2026-11-20 — My Day and
-   Analytics (DashboardPage `part`; see dashAnalyticsOffer below and myDay.jsx MyDayPage).
+   Dashboard and My Day are two nav items since 2026-11-26, each its own permission (Edit Permissions
+   → Dashboard, My Day): DashboardPage `part` 'day' is My Day (myDay.jsx MyDayPage — its KPI cards
+   and Personal widgets drawn here). The Analytics page (2026-11-20) is gone.
    Layout — configurable, not a fixed set: each person's own, set in their Layout Settings (which
    KPIs, which widgets, Rearrange) from what their permissions give them:
      Greeting            — the time of day and the signed-in person; under it, Ask Spring (the AI
@@ -600,18 +601,22 @@ function dashTrendSeries(data, range){
 }
 const dashNiceMax = (v, empty = 1000) => { if(v <= 0) return empty; const p = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); };
 const dashShort = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n));
-function TrendChart({data, range}){
+/* `level`: the dashboard level drawn — only the cash lines whose KPI the person may have there
+   (Edit Permissions → Dashboard) are drawn (2026-12-01, the audit: all three always were). */
+function TrendChart({data, range, level}){
   const {buckets, step} = dashTrendSeries(data, range);
+  const lines = level ? DASH_KPIS.filter(k => { const d = DASH_KPI_DEFS.find(x => x.id === k.key); return !d || dashAllowed(d, level, dashboardCan); }) : DASH_KPIS;
+  if(!lines.length) return null;
   return (
     <div style={{...dashCard, borderRadius:22, padding:'20px 24px 16px'}}>
       <div style={{display:'flex', alignItems:'center', gap:18, flexWrap:'wrap', marginBottom:12}}>
-        {DASH_KPIS.map(k => (
+        {lines.map(k => (
           <span key={k.key} style={{display:'flex', alignItems:'center', gap:8, fontSize:12.5, color:T.gray800}}>
             <span style={{width:10, height:10, borderRadius:3, background:k.accent}}/>{k.label}
           </span>
         ))}
       </div>
-      <LineTrend buckets={buckets} step={step} lines={DASH_KPIS} fmt={formatAmount} ariaLabel="Cash trends"/>
+      <LineTrend buckets={buckets} step={step} lines={lines} fmt={formatAmount} ariaLabel="Cash trends"/>
     </div>
   );
 }
@@ -913,12 +918,15 @@ function VelocityList({velocity}){
 /* Deal Won / Deal Lost: the deals that reached that outcome in the range (Actual Close Date) — the
    count, then each deal by name; picking one opens it. */
 function DealOutcomeList({deals, type, tone, range, now, onOpen}){
-  const list = deals.filter(d => recordStageType('deals', d) === type).map(d => ({...d, at:dashTime(d.actualCloseDate) || d.stageEnteredAt})).filter(d => d.at != null && dashIn(d.at, range))
+  const all = deals.filter(d => recordStageType('deals', d) === type).map(d => ({...d, at:dashTime(d.actualCloseDate) || d.stageEnteredAt})).filter(d => d.at != null && dashIn(d.at, range))
     .sort((a, b) => b.at - a.at);
+  /* The count is the widget's level; the deals listed by name (and opened) only those the person may
+     view (2026-12-01, decision 7) — the others are counted, not named. */
+  const list = all.filter(d => recordSeen('deals', d.id)), hidden = all.length - list.length;
   const page = useDashList(list, d => d.name, `${range[0]}:${range[1]}`);
   return (<>
     <div style={{display:'flex', flexDirection:'column', paddingBottom:4}}>
-      <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: list.length ? tone : T.attioFaint, padding:'4px 0 14px', fontVariantNumeric:'tabular-nums'}}>{list.length}</span>
+      <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: all.length ? tone : T.attioFaint, padding:'4px 0 14px', fontVariantNumeric:'tabular-nums'}}>{all.length}</span>
       {page.long && <div style={{paddingBottom:12}}><DashSearch value={page.query} onChange={page.setQuery} placeholder={`Search ${dashDeals().toLowerCase()}`}/></div>}
       {page.rows.map(d => (
         <div key={d.id} style={{display:'flex', alignItems:'center', gap:10, minHeight:44, borderTop:`1px solid ${T.attioLine}`}}>
@@ -929,7 +937,8 @@ function DealOutcomeList({deals, type, tone, range, now, onOpen}){
           <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{d.amount ? fmtMoney(d.amount, d.currency || LEGACY_CURRENCY) : ''}</span>
         </div>
       ))}
-      {!list.length && <div style={{fontSize:13, color:T.attioMuted, borderTop:`1px solid ${T.attioLine}`, padding:'14px 0'}}>No {dashDeals().toLowerCase()} in this range.</div>}
+      {!all.length && <div style={{fontSize:13, color:T.attioMuted, borderTop:`1px solid ${T.attioLine}`, padding:'14px 0'}}>No {dashDeals().toLowerCase()} in this range.</div>}
+      {hidden > 0 && <div style={{fontSize:12.5, color:T.attioMuted, borderTop:`1px solid ${T.attioLine}`, padding:'12px 0'}}>{bulkPlural(hidden, dashDeal().toLowerCase())} you can't view</div>}
       {page.q && !page.found.length && dashNoMatch(page.query)}
     </div>
     {page.pager}
@@ -1057,21 +1066,6 @@ function dashOffer(can = dashboardCan){
     widgets:DASH_LEVELS_WIDE.flatMap(l => DASH_WIDGET_DEFS.filter(w => dashWidgetVisible(w) && dashAllowed(w, l, can)).map(w => dashSlot(l, w.id)))};
 }
 const dashOfferLevels = (list) => DASH_LEVELS_WIDE.filter(l => list.some(sl => dashSlotOf(sl).level === l));
-// A Personal-only dashboard — what the person's permissions offer is all their own: it's their Home (nav.jsx).
-const dashIsHome = () => { const o = dashOffer(), levels = dashOfferLevels([...o.kpis, ...o.widgets]); return levels.length > 0 && levels.every(l => l === 'personal'); };
-/* An employee's dashboard is two pages (2026-11-20, nav.jsx): My Day — the Time Clock, Spring, the
-   day's numbers and My Day's lists (myDay.jsx MyDayPage; a fixed layout) — and Analytics: every other
-   KPI and widget, set in Layout Settings as before, with the team's ranking (Team Key Indicators)
-   there for them too. An employee is someone with a Personal-only dashboard (dashIsHome). */
-const DASH_DAY_WIDGETS = ['timeClock', 'myDay', 'tasks'];   // on My Day, not in Analytics
-const DASH_RANK_SLOT = 'team/keyIndicatorUser';
-const dashAnalyticsOffer = (o) => ({kpis:o.kpis, widgets:[...o.widgets.filter(sl => !DASH_DAY_WIDGETS.includes(dashSlotOf(sl).id) && sl !== DASH_RANK_SLOT), DASH_RANK_SLOT]});
-// Analytics' layout: the saved one; the ranking shows, first, until the person has placed or hidden it themself.
-function dashAnalyticsConfig(raw, offer){
-  const c = normalizeDashConfig(raw, offer);
-  if(raw && (raw.widgets || []).some(w => dashSlotKey(w.id) === DASH_RANK_SLOT)) return c;
-  return {...c, widgets:[{id:DASH_RANK_SLOT, hidden:false}, ...c.widgets.filter(w => w.id !== DASH_RANK_SLOT)]};
-}
 function dashDefaultConfig(offer){
   const lead = dashOfferLevels(offer.widgets)[0] || dashOfferLevels(offer.kpis)[0] || 'personal';
   const first = DASH_KPI_DEFAULTS.map(id => dashSlot(lead, id)).filter(sl => offer.kpis.includes(sl)), kpis = first.length ? first : offer.kpis.slice(0, DASH_KPI_MAX_OTHERS + 1);
@@ -1414,18 +1408,11 @@ function UserPinModal({pool, pinned, onApply, onClose}){
 
 /* An employee's Analytics (2026-11-23): two tabs — All Analytics (the page as it was) and Call
    Performance, Spring AI's: a placeholder until the dev team defines it. */
-function AnalyticsPage(){
-  const [tab, setTab] = React.useState('all');
-  return (
-    <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', background:'#fff'}}>
-      <PrimaryTabs items={[{id:'all', name:'All Analytics'}, {id:'calls', name:'Call Performance'}]} active={tab} onSelect={setTab}/>
-      {tab === 'all' ? <DashboardPage part="analytics"/> : <SpringPlaceholder title="Call Performance"/>}
-    </div>
-  );
-}
+/* `part` 'day': My Day (its own nav item since 2026-11-26 — Edit Permissions → My Day); else the
+   Dashboard (Edit Permissions → Dashboard). The Analytics page is gone: its KPIs and widgets are in My
+   Day's Layout Settings. */
 function DashboardPage({part}){
-  // An employee's two pages: 'day' (My Day) and 'analytics'; everyone else's dashboard is whole.
-  const mode = !dashIsHome() ? 'full' : part === 'analytics' ? 'analytics' : 'day';
+  const mode = part === 'day' ? 'day' : 'full';
   const today = new Date();
   const [filter, setFilter] = React.useState(() => ({id:'month', from:ymd(new Date(today.getFullYear(), today.getMonth(), 1)), to:ymd(today)}));
   const [view, setView] = React.useState('kpis');   // 'kpis' | 'graph'
@@ -1449,9 +1436,9 @@ function DashboardPage({part}){
   const firstName = String(CURRENT_USER.name || '').split(/\s+/)[0];
   // The person's own dashboard, of what their permissions give them.
   const me = accessUser(), users = (hub && hub.data.users) || [], teams = (hub && hub.data.teams) || [];
-  const offer = mode === 'analytics' ? dashAnalyticsOffer(dashOffer()) : dashOffer();
+  const offer = dashOffer();
   // The dashboard's configuration (KPIs and widgets) — while rearranging, the draft being arranged.
-  const saved = mode === 'analytics' ? dashAnalyticsConfig(dashSavedFor(hub, me), offer) : normalizeDashConfig(dashSavedFor(hub, me), offer), config = arranging || saved;
+  const saved = normalizeDashConfig(dashSavedFor(hub, me), offer), config = arranging || saved;
   const saveConfig = (c) => hub && hub.setOverviewSettings(st => ({...(st || {}), userDashboards:{...((st || {}).userDashboards || {}), [dashUserKey(me)]:c}}));
   const slots = [config.prominent, ...config.kpis, ...config.widgets.filter(w => !w.hidden).map(w => w.id)].filter(Boolean).map(dashSlotOf);
   /* The Team level reads the person's own team — or, for someone who may have the same figures
@@ -1477,6 +1464,18 @@ function DashboardPage({part}){
     onReorder:(ids) => setArranging(c => ({...c, kpis:[...ids, ...c.kpis.filter(x => !ids.includes(x))]})),
     onPin:(id) => setArranging(c => ({...c, prominent:id, kpis:c.kpis.map(x => x === id ? c.prominent : x)})),
   };
+  /* My Day (2026-11-26): its KPI cards — Personal, read over the period picked here, cards or graph —
+     and the Personal dashboard widgets it shows (myDay.jsx MyDayPage). */
+  const renderMyDayKpis = (slotKeys) => { const items = slotKeys.map(key => { const def = dashKpiDef(dashSlotOf(key).id); return def && dashKpiVisible(def) ? {key, def, ctx:ctxOf('personal')} : null; }).filter(Boolean);
+    if(!items.length) return null;
+    return <div style={{display:'flex', flexDirection:'column', gap:16}}>
+      <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
+        <DateFilter value={filter} onChange={setFilter}/><div style={{flex:1}}/>
+        {accountingViewAny() && <DashViewSwitch value={view} onChange={setView}/>}
+      </div>
+      {view === 'graph' && accountingViewAny() ? <TrendChart data={ctxOf('personal').data} range={range} level="personal"/> : <DashKpiRow items={items} replay={range.join('-')}/>}
+    </div>; };
+  const renderDashWidget = (id) => { const def = dashWidgetDef(id); return def && dashWidgetVisible(def) ? def.render({...ctxOf('personal'), title:dashLabel(def, 'personal')}) : null; };
   // The shown widgets take the new order; hidden ones keep their places.
   const arrangeWidgets = arranging && {onReorder:(ids) => setArranging(c => {
     const moved = new Set(ids); let k = 0;
@@ -1485,7 +1484,7 @@ function DashboardPage({part}){
   return (
     <div style={{flex:1, minHeight:0, overflowY:'auto', ...WORKFLOW_CANVAS}}>
       <div style={{maxWidth:1280, margin:'0 auto', padding:'36px 56px 56px', display:'flex', flexDirection:'column', gap:28}}>
-        {mode === 'analytics' ? <div style={{fontSize:32, fontWeight:600, color:T.attioText, letterSpacing:-.5}}>Analytics</div> : <div style={{display:'flex', alignItems:'flex-end', gap:16, flexWrap:'wrap'}}>
+        {<div style={{display:'flex', alignItems:'flex-end', gap:16, flexWrap:'wrap'}}>
           <div style={{flex:1, minWidth:200}}>
             <div style={{fontSize:15, color:T.gray600}}>{dashGreeting(today)},</div>
             <div style={{fontSize:32, fontWeight:600, color:T.attioText, letterSpacing:-.5, marginTop:4}}>{firstName}</div>
@@ -1495,7 +1494,7 @@ function DashboardPage({part}){
         </div>}
         {/* Ask Spring under the greeting; a separator, 30px either side, before the dashboard's controls. */}
         <div style={{display:'flex', flexDirection:'column', gap:30}}>
-          {mode !== 'analytics' && <SpringAsk onAsk={(q, files)=>openSpring(q, files)}/>}
+          {springCan('dashboard') && <SpringAsk onAsk={(q, files)=>openSpring(q, files)}/>}
           {mode === 'full' && <div role="separator" style={{height:1, background:T.borderStrong}}/>}
         {mode !== 'day' && <div style={{display:'flex', flexDirection:'column', gap:16}}>
           {/* The date filter on the left; Layout Settings and the KPIs / Graph switcher on the right of the same row. */}
@@ -1519,12 +1518,12 @@ function DashboardPage({part}){
             </div>
           )}
           {/* The Graph reads the level of the KPI pinned first. */}
-          {view === 'graph' && accountingViewAny() && !arranging && kpiItems.length ? <TrendChart data={ctxOf(lead).data} range={range}/>
+          {view === 'graph' && accountingViewAny() && !arranging && kpiItems.length ? <TrendChart data={ctxOf(lead).data} range={range} level={lead}/>
             : <DashKpiRow items={kpiItems} replay={`${range.join('-')}|${teamId || ''}`} arrange={arrangeKpis}/>}
         </div>}
         </div>
         {/* The widgets, in the three-column grid — on My Day, the day itself (myDay.jsx). */}
-        {mode === 'day' ? <MyDayPage hub={hub}/> : <DashWidgetGrid items={shownWidgets} ctx={pageCtx} arrange={arrangeWidgets}/>}
+        {mode === 'day' ? <MyDayPage hub={hub} renderKpis={renderMyDayKpis} renderDashWidget={renderDashWidget}/> : <DashWidgetGrid items={shownWidgets} ctx={pageCtx} arrange={arrangeWidgets}/>}
       </div>
       {allKpisOpen && <AllKpisPanel ctxOf={ctxOf} offer={offer} level={lead} filter={filter} onClose={()=>setAllKpisOpen(false)}/>}
       {settingsOpen && <DashViewSettingsModal config={saved} offer={offer} onClose={()=>setSettingsOpen(false)}

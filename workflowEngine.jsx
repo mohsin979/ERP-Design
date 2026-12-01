@@ -1,5 +1,15 @@
 /* HOF Pulse ERP — Workflow engine (pipelines first).
 
+   Leads (2026-11-27): a lead in one of Leads' manual pipelines is seen in it, as a deal is in its
+   own (stage triggers, Move to Stage / Specific Pipeline) — and still in Type of Lead (`alsoIn`,
+   `typeEnteredAt`): each workflow sees the lead in its own pipeline (recordSeenIn / seenRecords), a
+   Type of Lead change is a stage change there (events, timers, blocks, violations, history), and a
+   move in one pipeline leaves the other's alone (onStageChange `stillThere`). A lead in none: Type of Lead.
+
+   Precedence (2026-12-01): Company-wide workflows outrank Team ones, Team ones Personal ones
+   (`workflowLevelRank`, by Applies To). For one event, higher levels run first; a lower one's change
+   to the same owner, stage, pipeline or property of the same record is skipped (`claimsRef`).
+
    Four separate, connected concepts:
      Triggers   — the workflow's WHEN (workflows.jsx). Stage triggers run in this build: Stage
                   Entry, Stage Exit, Stage Movement Forward / Backward, Stay at Stage.
@@ -40,6 +50,22 @@
    Stage Entry guards is created there, with a violation for its owner. Everything here — workflows,
    pipelines, deals, their activities, events, runs, prompts, notifications — is saved in this
    browser.
+
+   First Owner Status (2026-11-27): an Owner Property — the account status of the owner of the
+   record's oldest duplicate (its own owner's without one); changes as that user's status or that
+   record's owner changes (emitScoped), and, as a state, holds with Record Is Duplicated under All.
+   Assign Record Owner's round-robin rotates through teams' members and people (assignRotation).
+
+   IF / ELSE IF (2026-11-27; workflows.jsx workflowIfBranches): each branch is evaluated as a one-IF
+   workflow (its view carries `ifBranchId` / `ifBranchIndex`). An event's branches are matched,
+   then checked left to right: the first whose triggers hold runs (fire → true) and the rest don't.
+   A branch's own timer (Stay at Stage, not changed for…) runs only while no branch before it holds
+   as the record is (earlierBranchHolds). All progress is per branch ("<wf>~<branch>:<record>"), and
+   a branch running clears the others' for that record. Block Stage Entry, the All Records backfill
+   and Company-wide users: the first branch that holds decides. Runs, prompts and their events keep
+   `ifBranchId` and name it (`ifBranch`: "IF", "ELSE IF 1" …) — Runs tab, the automation line, the
+   notification, the violation's rule, the revert's activity; executing, reverting and explaining
+   read that branch. Notify's `teams`: each team's activated members (workflows.jsx notifyTeamMembers).
 
    Log Call (2026-11-20): the prompt asks a Not Qualified Reason under the outcome Connected, not
    qualified — kept on the call and set on the lead (the record, or its person): logCallOn. */
@@ -224,8 +250,9 @@ const ACTIVITY_RECORD_OBJECTS = ['contacts', 'deals', 'customers'];
                   customer's contact's) — each profile field, and each profile template's score;
      accounting — its Accounting (child data: every installment of its payment terms; a trigger
                   holds when ANY installment, or set of payment terms, matches);
-     owner      — its owner's User Properties (the sales professional's profile — mock values until
-                  HRMS provides them). Company-wide, a User Property trigger reads each user's.
+     owner      — its owner's Owner Properties ("User Property" until 2026-11-27: the sales professional's
+                  profile — mock values until HRMS provides them — and First Owner Status). Company-wide, an
+                  Owner Property trigger reads each user's.
    One property-trigger mechanism for all four; the scope says where the property belongs. The
    engine keeps the live profile and accounting data here (WF_LIVE). */
 let WF_LIVE = {profiles:{}, facts:{}, accounting:[], users:[], forms:[]};
@@ -286,6 +313,17 @@ const propertyValueText = (p, rec, raw) => { const ck = amountCurrencyKey(p), ty
   return ck ? moneyText(raw, rec[ck]) : type === 'User' ? userLabel(raw) : ['Date', 'Timestamp'].includes(type) ? String(raw) : String(formatPropertyValueOf(p, raw) ?? ''); };
 // A record's Owner Assigned By (a derived record property, from its owner history; undefined for any other).
 const ownerRecordValue = (key, rec) => key !== 'ownerAssignedBy' ? undefined : !rec ? '' : ownerDates(rec, (WF_LIVE.acts || {})[rec.id] || []).assignedBy;
+/* The general worked-out properties (2026-11-27), on every record type, as their side panels show
+   them: Owner Assignment Date, Next Activity Date, and Last Contacted on a deal or customer (a lead
+   keeps its own). Undefined for any other property. */
+const generalRecordValue = (key, rec) => {
+  if(!rec || !['ownerAssigned', 'nextActivity', 'lastContacted'].includes(key)) return undefined;
+  const acts = (WF_LIVE.acts || {})[rec.id] || [];
+  if(key === 'ownerAssigned') return ownerDates(rec, acts).assigned;
+  if(key === 'nextActivity') return nextActivityDate(acts);
+  if(recordObjectOf(rec.id) === 'contacts') return undefined;
+  const t = latestTouch(acts); return t ? fmtInfoDate(new Date(t.at)) : '';
+};
 /* A user's User Properties: their own properties (Settings → Properties → Users — Country,
    Language, Designation and any added), each with its type; then the system-generated metrics. */
 const userPropertyFields = (data) => [
@@ -387,13 +425,41 @@ const ACCOUNTING_TRIGGER_FIELDS = [
 const recordPaymentTerms = (rec) => rec ? recordPlansOf(WF_LIVE.accounting, recordObjectOf(rec.id), rec) : [];
 const accountingValues = (rec, f) => f.level === 'installments' ? f.readAll(recordPaymentTerms(rec))
   : [f.readRecord(recordPaymentTerms(rec))];
+/* First Owner Status (an Owner Property, 2026-11-27): the account status (Users & Teams — Activated,
+   Deactivated, Pending) of whoever owns the oldest of the record's duplicates — the record a merge
+   keeps (merge.jsx: the same email or phone, with Merge Cases Reporting on; oldest first). A record
+   with no duplicates reads its own owner's; no owner, empty. Is any of is offered (`anyOf`). */
+const FIRST_OWNER_STATUS = 'firstOwnerStatus';
+const USER_ACCOUNT_STATUSES = ['Activated', 'Deactivated', 'Pending'];
+const firstOwnerRecordOf = (rec) => {
+  if(!rec) return null;
+  const object = recordObjectOf(rec.id), idx = WF_LIVE.merge && WF_LIVE.merge[object];
+  const kase = idx && (idx.cases || []).find(c => c.ids.some(id => String(id) === String(rec.id)));
+  if(!kase || !kase.records.length) return rec;
+  const first = kase.records[0];
+  return (WF_LIVE.records || []).find(r => recordObjectOf(r.id) === object && String(r.id) === String(first.id)) || first;
+};
+const userStatusOf = (data, id) => { const u = id && ((data && data.users) || WF_LIVE.users || []).find(x => x.id === id); return u ? (u.status || 'Activated') : ''; };
+// The records whose First Owner Status follows `rec`'s owner: all its duplicates when it's the oldest; itself when it has none.
+const firstOwnerFollowers = (rec) => {
+  const object = recordObjectOf(rec.id), idx = WF_LIVE.merge && WF_LIVE.merge[object];
+  const kase = idx && (idx.cases || []).find(c => c.ids.some(id => String(id) === String(rec.id)));
+  if(!kase) return [rec.id];
+  return String(kase.ids[0]) === String(rec.id) ? kase.ids.map(id => object === 'contacts' ? String(id) : id) : [];
+};
+const firstOwnerStatusOf = (data, rec) => { const r = firstOwnerRecordOf(rec); return r && r.owner ? userStatusOf(data, r.owner) : ''; };
 /* The fields a property trigger can watch in a scope (`prop:<key>`, as the record's own are). */
 const scopeFields = (data, scope) => {
   if(scope === 'profile') return PROFILE_TRIGGER_FIELDS().map(f => ({key:`prop:${f.key}`, group:'Customer Profile', label:f.label, kind:f.kind, options:f.options, get:(env) => f.read(profileContactId(env.deal))}));
   if(scope === 'accounting') return ACCOUNTING_TRIGGER_FIELDS.map(f => ({key:`prop:${f.key}`, group:'Accounting', label:f.label, kind:f.kind, options:f.options, many:(env) => accountingValues(env.deal, f), all:!!f.all}));
   if(scope === 'form') return FORM_TRIGGER_FIELDS().map(f => ({...f, key:`prop:${f.key}`, group:'Form'}));
-  if(scope === 'owner') return userPropertyFields(data).map(f => ({key:`prop:${f.key}`, group:'User Properties', label:f.label, kind:f.kind, prop:f.prop,
-    get:(env) => { const r = userPropertiesOf(env.data || data, env.user || (env.deal && env.deal.owner)); return r ? r[f.key] : ''; }}));
+  if(scope === 'owner') return [
+    // First Owner Status: on a record, its first owner's (firstOwnerStatusOf); Company-wide, the user's own.
+    {key:`prop:${FIRST_OWNER_STATUS}`, group:'Owner Properties', label:'First Owner Status', kind:'select', options:opts(USER_ACCOUNT_STATUSES),
+      prop:{key:FIRST_OWNER_STATUS, label:'First Owner Status', type:'Single Selection', options:USER_ACCOUNT_STATUSES, anyOf:true},
+      get:(env) => env.deal ? firstOwnerStatusOf(env.data || data, env.deal) : userStatusOf(env.data || data, env.user)},
+    ...userPropertyFields(data).map(f => ({key:`prop:${f.key}`, group:'Owner Properties', label:f.label, kind:f.kind, prop:f.prop,
+      get:(env) => { const r = userPropertiesOf(env.data || data, env.user || (env.deal && env.deal.owner)); return r ? r[f.key] : ''; }}))];
   return null;
 };
 /* A contact's stage is its Types of Contact property (a property-based pipeline): the engine sees
@@ -409,6 +475,7 @@ const associatedNames = (objectId, key, rec) => {
   const recs = WF_LIVE.records || [], of = (o) => recs.filter(r => recordObjectOf(r.id) === o), names = (list) => list.map(r => r.name).join(', ');
   if(objectId === 'deals' && key === 'customers') return names(of('customers').filter(c => (c.dealIds || []).includes(rec.id)));
   if(objectId === 'customers' && key === 'deals') return names(of('deals').filter(d => (rec.dealIds || []).includes(d.id)));
+  if((objectId === 'deals' || objectId === 'customers') && key === 'contact') return names(of('contacts').filter(c => contactIdsOf(rec).some(id => sameId(id, c.id))));
   if(objectId === 'contacts' && key === 'deals') return names(of('deals').filter(d => contactIdsOf(d).some(id => sameId(id, rec.id))));
   if(objectId === 'contacts' && key === 'customers') return names(of('customers').filter(c => contactIdsOf(c).some(id => sameId(id, rec.id))));
   return undefined;
@@ -428,7 +495,7 @@ function conditionFields(data, w){
     : p.type === 'Pipeline stage' ? stages : (p.options || []).length ? p.options.map(o => ({value:o, label:o})) : (propertyTypeDef(p.type).options ? propertyTypeDef(p.type).options(p) : []);
   const props = objectProperties(data, objectId);
   const record = props.map(p => ({key:`prop:${p.key}`, group:`${objectName(data, objectId).replace(/s$/, '')} Properties`, label:p.label, kind:conditionKind(p),
-    prop:{...p, options:propOptions(p)}, options:propOptions(p), get:(env) => { const a = associatedNames(objectId, p.key, env.deal) ?? formRecordValue(p.key, env.deal) ?? mergeRecordValue(p.key, env.deal) ?? ownerRecordValue(p.key, env.deal); return a !== undefined ? a : env.deal[p.key]; }}));
+    prop:{...p, options:propOptions(p)}, options:propOptions(p), get:(env) => { const a = associatedNames(objectId, p.key, env.deal) ?? formRecordValue(p.key, env.deal) ?? mergeRecordValue(p.key, env.deal) ?? ownerRecordValue(p.key, env.deal) ?? generalRecordValue(p.key, env.deal); return a !== undefined ? a : env.deal[p.key]; }}));
   const pipelineFields = objectPipelines(data, objectId).length ? [
     {key:'currentStage', group:'Pipeline', label:'Current Stage', kind:'choice', options:stages, get:(env) => env.deal.stage},
     ...(t && t.group === 'stage' && t.key !== 'stayAtStage' ? [{key:'previousStage', group:'Pipeline', label:'Previous Stage', kind:'choice', options:stages, get:(env) => env.previousStage || ''}] : []),
@@ -557,7 +624,18 @@ const hasConditions = (w) => !!(w.conditions && (w.conditions.rules || []).lengt
 /* ── Trigger matching ── how each trigger matches an event (the builder's registry declares the
    triggers and their settings). A Stage in the context scopes every trigger to records currently
    in that stage; stage triggers point at their own stage (the context's, else their setting). */
-const inContext = (w, deal) => !!deal && (!w.context.pipeline || deal.pipeline === w.context.pipeline) && (!w.context.stage || deal.stage === w.context.stage);
+/* Leads in both pipelines (2026-11-27): a lead in one of Leads' manual pipelines is also still in
+   Type of Lead. Its view keeps the other pipeline in `alsoIn` ({[pipeline]: {stage, enteredAt}});
+   a workflow on that pipeline sees the record as it sits there (recordSeenIn) — its stage, when it
+   entered it — so the comparisons below read one pipeline at a time. A seen view is never written back. */
+const recordSeenIn = (deal, pid) => {
+  if(!deal || !pid || deal.pipeline === pid || !deal.alsoIn || !deal.alsoIn[pid]) return deal;
+  const a = deal.alsoIn[pid], {[pid]:_self, ...others} = deal.alsoIn;
+  return {...deal, pipeline:pid, stage:a.stage, stageEnteredAt:a.enteredAt || 0, pipelineEnteredAt:a.enteredAt || 0,
+    alsoIn:{...others, ...(deal.pipeline ? {[deal.pipeline]:{stage:deal.stage, enteredAt:deal.stageEnteredAt || 0}} : {})}};
+};
+const recordSeenFor = (w, deal) => recordSeenIn(deal, w && w.context && w.context.pipeline);
+const inContext = (w, deal0) => { const deal = recordSeenFor(w, deal0); return !!deal && (!w.context.pipeline || deal.pipeline === w.context.pipeline) && (!w.context.stage || deal.stage === w.context.stage); };
 const atStage = (key) => (w, ev) => ev.type === key && ev.pipelineId === workflowPipeline(w) && (key === 'stageEntry' ? ev.attrs.toStage : ev.attrs.fromStage) === workflowStage(w);
 // Stage Entry Moving Forward / Backward: the record enters the stage from an earlier / a later stage.
 const entersMoving = (dir) => (w, ev) => ev.type === dir && ev.pipelineId === workflowPipeline(w) && ev.attrs.toStage === workflowStage(w);
@@ -565,15 +643,15 @@ const entersMoving = (dir) => (w, ev) => ev.type === dir && ev.pipelineId === wo
 // The trigger fires only when its own condition holds on the record after the change.
 // When the record entered the workflow's context: its stage entry, else its creation.
 // When the record entered the context: its stage, its pipeline, else its creation.
-const contextEnteredAt = (w, deal) => (w.context || {}).stage ? (deal.stageEnteredAt || 0) : (w.context || {}).pipeline ? (deal.pipelineEnteredAt || toTime(deal.created) || 0) : (toTime(deal.created) || 0);
+const contextEnteredAt = (w, deal0) => { const deal = recordSeenFor(w, deal0); return (w.context || {}).stage ? (deal.stageEnteredAt || 0) : (w.context || {}).pipeline ? (deal.pipelineEnteredAt || toTime(deal.created) || 0) : (toTime(deal.created) || 0); };
 /* Trigger Scope (workflows.jsx): New Records — the triggers apply only to records new to the
    context since the workflow was configured (`scopeSince`): ones that entered its stage (a Stage
    context — entering a stage, not necessarily a new record), entered its pipeline (a Pipeline
    context) or were created (an Object or Property context, or Company-wide). A Stage Exit counts
    the entry it ends. All Records — every record. */
 const createdTime = (deal) => deal.createdAt || toTime(deal.created) || 0;
-const scopeEnteredAt = (w, deal, ev) => {
-  const ctx = w.context || {};
+const scopeEnteredAt = (w, deal0, ev) => {
+  const ctx = w.context || {}, deal = recordSeenFor(w, deal0);
   if(ctx.stage) return ev && ev.type === 'stageExit' ? (ev.attrs.enteredAt || 0) : (deal.stageEnteredAt || 0);
   if(ctx.pipeline) return (ev && ev.type === 'stageExit' && ev.attrs.pipelineEnteredAt) || deal.pipelineEnteredAt || createdTime(deal);
   return createdTime(deal);
@@ -593,6 +671,23 @@ const appliesToList = (w, ownerId) => {
   const team = ((WF_LIVE.users || []).find(u => u.id === ownerId) || {}).teamId;
   return list.includes(`user:${ownerId}`) || (!!team && list.includes(`team:${team}`));
 };
+/* Precedence (2026-12-01, Mohsin): Company-wide workflows outrank Team ones, Team ones outrank
+   Personal ones — the level is the Applies To (everyone or several: Company-wide; one team: Team;
+   one person: Personal). When workflows of different levels change the same thing on the same
+   record for the same event — its owner, stage, pipeline or the same property —, only the highest
+   level's change is made; the lower one's action is skipped for that record and says why. Emails,
+   tasks, notes and every other action of each of them still run. */
+const workflowLevelRank = (w) => { const l = (w && w.appliesTo) || []; return l.length !== 1 ? 0 : String(l[0]).startsWith('team:') ? 1 : 2; };
+const WORKFLOW_LEVEL_NAMES = ['Company-wide', 'Team', 'Personal'];
+// What an automatic action changes on the record, for precedence (none: it isn't ranked).
+const actionClaims = (action) => { const c = (action && action.config) || {};
+  switch(action && action.type){
+    case 'setPropertyValue': case 'clearProperty': return (c.properties || []).filter(e => e.property).map(e => `prop:${e.property}`);
+    case 'moveStageForward': case 'moveStageBackward': case 'moveToStage': return ['stage'];
+    case 'moveToPipeline': return ['pipeline', 'stage'];
+    case 'assignOwner': return ['owner'];
+    default: return [];
+  } };
 const inTriggerScope = (w, deal, ev) => (!deal || appliesToOwner(w, deal.owner))
   && (w.triggerScope !== 'new' || !w.scopeSince || (!!deal && scopeEnteredAt(w, deal, ev) >= w.scopeSince));
 const onPropertyUpdate = (w, ev, deal, data) => {
@@ -711,7 +806,7 @@ const TRIGGER_MATCHERS = {
   recordUpdated:(w, ev, deal) => ev.type === 'recordUpdated' && inContext(w, deal),
   recordNotChanged:() => false,   // the scheduler's (checkQuietRecords)
   // Record Is Duplicated: the duplicate check marked the record as the chosen type (the engine's merge watch emits it).
-  recordDuplicated:(w, ev, deal) => ev.type === 'recordDuplicated' && ev.attrs.status === (w.triggerConfig || {}).duplicateType && inContext(w, deal),
+  recordDuplicated:(w, ev, deal) => ev.type === 'recordDuplicated' && duplicateTypesOf(w.triggerConfig).includes(ev.attrs.status) && inContext(w, deal),
   formSubmitted:(w, ev, deal) => ev.type === 'formSubmitted' && (!(w.triggerConfig || {}).form || ev.attrs.formId === w.triggerConfig.form) && inContext(w, deal),
   // Pipeline Entry / Exit: into or out of the context's pipeline (or the trigger's own; else any).
   pipelineEntry:(w, ev) => ev.type === 'pipelineEntry' && (!workflowPipeline(w) || ev.pipelineId === workflowPipeline(w)),
@@ -742,10 +837,14 @@ const isClosedStageIn = (data, pipelineId, stageId) => {
   const pl = (data.pipelines || []).find(x => x.id === pipelineId), st = pl && pl.stages.find(s => s.id === stageId);
   return !!(st && isClosedStage(st));
 };
-function recordSystemValues(data, p, d, now){
-  const obj = recordObjectOf(d.id);
+function recordSystemValues(data, p, d0, now){
+  const obj = recordObjectOf(d0.id);
+  /* Source (2026-11-27 — the same rule for Leads, Deals and Customers): a record created without one
+     is Manual — a customer made from a deal or a lead, Deal or Lead. */
+  const d = !p && !d0.source && RECORD_OBJECTS.includes(obj)
+    ? {...d0, source: obj === 'customers' && (d0.dealIds || []).length ? 'Deal' : obj === 'customers' && contactIdsOf(d0).length ? 'Lead' : 'Manual'} : d0;
   if(obj === 'deals'){
-    let n = !p && d.source == null ? {...d, source:'Manual'} : d;
+    let n = d;
     /* Only on the deal's own move (or its creation), never because another record changed: set on
        entering a closed stage, cleared on moving to an open one. */
     const moved = !p || p.stage !== n.stage || p.pipeline !== n.pipeline, closed = isClosedStageIn(data, n.pipeline, n.stage);
@@ -753,10 +852,7 @@ function recordSystemValues(data, p, d, now){
     else if(moved && n.actualCloseDate) n = {...n, actualCloseDate:''};
     return n;
   }
-  if(obj === 'customers' && !p){
-    const source = d.source || ((d.dealIds || []).length ? 'Deal' : contactIdsOf(d).length ? 'Lead' : 'Manual');
-    return {...d, source, customerSince:d.customerSince || dateOnly(d.created) || todayLabel()};
-  }
+  if(obj === 'customers' && !p) return {...d, customerSince:d.customerSince || dateOnly(d.created) || todayLabel()};
   return d;
 }
 const withStageEntry = (deals) => deals.map(d => d.stageEnteredAt ? d : {...d, stageEnteredAt: toTime(d.created) || Date.now()});
@@ -824,16 +920,29 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   const esRef = React.useRef(es);
   const dataRef = React.useRef(data); dataRef.current = data;
   const contactPipe = contactEnginePipeline(data);
+  /* Leads' manual pipelines (2026-11-27): a lead in one is seen in it ({pipeline, stage}, as a deal
+     is) — its stage moves, Move to Specific Pipeline and the pipeline's workflows are that
+     pipeline's, and its Type of Lead is an ordinary property; a lead in none is seen in Type of Lead. */
+  const leadPipelineIds = recordPipelines(data, 'contacts').map(p => p.id).join('|');
+  const isLeadManual = (id) => !!id && recordPipelines(dataRef.current, 'contacts').some(p => p.id === id);
   // A contact as the engine sees it (and back); each view remembers its stored contact.
   const viewRaw = React.useRef(new WeakMap());
-  const contactView = (c) => { const v = {...c, id:String(c.id), pipeline:contactPipe ? contactPipe.id : null, stage:contactStageFor(contactPipe, c)}; viewRaw.current.set(v, c); return v; };
+  /* …and still in Type of Lead (2026-11-27): `alsoIn` carries its Type of Lead stage and when it
+     entered it (`typeEnteredAt` on the stored lead) — recordSeenIn. */
+  const tolAlso = (c) => contactPipe ? {[contactPipe.id]:{stage:contactStageFor(contactPipe, c), enteredAt:c.typeEnteredAt || toTime(c.created) || 0}} : undefined;
+  // A manual lead (a view, before or after a change) as seen in Type of Lead, its stage read from its value.
+  const tolSeen = (x) => { const tol = contactPipe.id, was = (x.alsoIn || {})[tol] || {}, st = contactStageFor(contactPipe, x);
+    return recordSeenIn({...x, alsoIn:{...(x.alsoIn || {}), [tol]:{stage:st, enteredAt:was.stage === st ? was.enteredAt : (x.typeEnteredAt || 0)}}}, tol); };
+  const contactView = (c) => { const manual = isLeadManual(c.pipeline);
+    const v = {...c, id:String(c.id), pipeline:manual ? c.pipeline : contactPipe ? contactPipe.id : null, stage:manual ? c.stage : contactStageFor(contactPipe, c), ...(manual && contactPipe ? {alsoIn:tolAlso(c)} : {})}; viewRaw.current.set(v, c); return v; };
   const contactStored = (v) => {
     const raw = viewRaw.current.get(v);
     if(raw) return raw;
-    const {pipeline, stage, ...rest} = v, value = contactValueFor(contactPipe, stage);
+    if(isLeadManual(v.pipeline)){ const {alsoIn, ...rest} = v; return {...rest, id:Number(rest.id)}; }
+    const {pipeline, stage, alsoIn, ...rest} = v, value = contactValueFor(contactPipe, stage);
     return {...rest, id:Number(v.id), ...(value !== undefined ? {contactType:value} : {})};
   };
-  const contactViews = React.useMemo(() => contacts.map(contactView), [contacts, contactPipe && contactPipe.id]);
+  const contactViews = React.useMemo(() => contacts.map(contactView), [contacts, contactPipe && contactPipe.id, leadPipelineIds]);
   const records = React.useMemo(() => [...deals, ...customers, ...contactViews], [deals, customers, contactViews]);
   WF_LIVE.records = records; WF_LIVE.quotes = quotes;
   const recordActs = React.useMemo(() => ({...dealActivities, ...customerActivities, ...contactActivities}), [dealActivities, customerActivities, contactActivities]);
@@ -886,7 +995,17 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   const commit = (fn) => { esRef.current = fn(esRef.current); setEs(esRef.current); };
   const getRun = (id) => esRef.current.runs.find(r => r.id === id);
   const getDeal = (id) => dealsRef.current.find(d => d.id === id);
-  const getWorkflow = (id) => normalizeWorkflow((dataRef.current.workflows || []).find(w => w.id === id));
+  // Every record as a workflow on `w`'s pipeline sees it (a lead in two pipelines — recordSeenIn, 2026-11-27).
+  const seenRecords = (w) => { const pid = w && w.context && w.context.pipeline; return pid ? dealsRef.current.map(d => recordSeenIn(d, pid)) : dealsRef.current; };
+  // `ifBranchId`: that branch's view (IF / ELSE IF — workflows.jsx workflowIfBranches); without it, the workflow (its IF).
+  const getWorkflow = (id, ifBranchId) => { const w = normalizeWorkflow((dataRef.current.workflows || []).find(x => x.id === id));
+    return w && ifBranchId ? workflowIfBranch(w, ifBranchId) : w; };
+  // The active workflows (normalized) and their branches, each as a one-IF workflow, in order.
+  const activeBranches = (w) => workflowIfBranches(w).filter(b => b.triggers.length);
+  /* All-trigger progress is kept per branch: the IF's as before ("<workflow>:<record>"), an ELSE IF's
+     as "<workflow>~<branch>:<record>". */
+  const progressKey = (w, dealId) => w.ifBranchIndex ? `${w.id}~${w.ifBranchId}:${dealId}` : `${w.id}:${dealId}`;
+  const progressWorkflowId = (key) => key.split(':')[0].split('~')[0];
   const actsOf = (dealId) => actsRef.current[dealId] || [];
   // A record is in a sequence while emails of it are still scheduled for it.
   const enrolledIn = (dealId, seqId) => !!seqId && actsOf(dealId).some(a => a.type === 'email' && a.status === 'scheduled' && a.sequenceId === seqId);
@@ -937,15 +1056,20 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   function entryBlockers(prev, next, chain){
     const data = dataRef.current, acts = actsOf(next.id);
     const dir = prev.pipeline === next.pipeline ? stageMoveDirection(pipelineById2(data, next.pipeline), prev.stage, next.stage) : null;
+    /* IF / ELSE IF: the first branch whose triggers hold decides — it blocks when it has Block
+       Stage Entry (`w` is then that branch's view). */
     return (data.workflows || []).map(normalizeWorkflow)
-      .filter(w => w.active !== false && w.triggers.length && w.context.stage === next.stage && w.context.pipeline === next.pipeline
-        && (w.actions || []).some(a => a.type === 'blockEntry') && appliesToOwner(w, next.owner))
-      .map(w => {
-        const views = workflowTriggerViews(w);
-        const held = views.filter(v => ['stageEntryForward', 'stageEntryBackward'].includes(v.trigger)
-          ? workflowStage(v) === next.stage && dir === (v.trigger === 'stageEntryForward' ? 'forward' : 'backward')
-          : blockStateHolds(v, next, data, acts, dealsRef.current, lastChangedAt));
-        return (triggersMatchAll(w) ? held.length === views.length : held.length > 0) ? {w, held} : null;
+      .filter(w => w.active !== false && w.context.stage === next.stage && w.context.pipeline === next.pipeline
+        && workflowAllActions(w).some(a => a.type === 'blockEntry') && appliesToOwner(w, next.owner))
+      .map(w0 => {
+        for(const w of activeBranches(w0)){
+          const views = workflowTriggerViews(w);
+          const held = views.filter(v => ['stageEntryForward', 'stageEntryBackward'].includes(v.trigger)
+            ? workflowStage(v) === next.stage && dir === (v.trigger === 'stageEntryForward' ? 'forward' : 'backward')
+            : blockStateHolds(v, next, data, acts, dealsRef.current, lastChangedAt));
+          if(triggersMatchAll(w) ? held.length === views.length : held.length > 0) return (w.actions || []).some(a => a.type === 'blockEntry') ? {w, held} : null;
+        }
+        return null;
       }).filter(Boolean);
   }
   /* A blocked entry runs the workflow (its triggers held): Block Entry explains the block; the
@@ -1004,9 +1128,26 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       /* A contact: its stage and its Types of Contact value are one — a move sets the value; a
          change of the value moves it. */
       let d0 = dIn;
-      if(recordObjectOf(dIn.id) === 'contacts' && contactPipe){
+      // (A lead in a manual pipeline isn't: its stage is that pipeline's, its Type of Lead a property.)
+      if(recordObjectOf(dIn.id) === 'contacts' && contactPipe && !isLeadManual(dIn.pipeline)){
         if(p && dIn.stage !== p.stage){ const v = contactValueFor(contactPipe, dIn.stage); if(v !== undefined && v !== dIn.contactType) d0 = {...dIn, contactType:v}; }
         else { const st = contactStageFor(contactPipe, dIn); if(st !== dIn.stage) d0 = {...dIn, stage:st, pipeline:contactPipe.id}; }
+      }
+      /* A lead in a manual pipeline is also in Type of Lead (2026-11-27): a move to a Type of Lead stage
+         made on it (a Type of Lead workflow's Move Stage, seeing it there) is its Type of Lead value;
+         its manual stage stays. A Type of Lead move a Block Stage Entry workflow keeps out is undone. */
+      const tolLead = p && recordObjectOf(dIn.id) === 'contacts' && contactPipe && isLeadManual(p.pipeline) && isLeadManual(d0.pipeline);
+      if(tolLead && d0.stage !== p.stage && d0.pipeline === p.pipeline && !(pipelineById2(dataRef.current, p.pipeline) || {stages:[]}).stages.some(s => s.id === d0.stage)){
+        const v = contactValueFor(contactPipe, d0.stage);
+        d0 = {...d0, stage:p.stage, ...(v !== undefined ? {contactType:v} : {})};
+      }
+      if(tolLead){
+        const fromT = contactStageFor(contactPipe, p), toT = contactStageFor(contactPipe, d0);
+        const by = toT && fromT !== toT && !(chain && chain.revert) ? entryBlockers(tolSeen(p), tolSeen(d0), chain) : [];
+        if(by.length){
+          blocks.push({dealId:d0.id, by, attempt:{fromStage:fromT, fromPipeline:contactPipe.id, toStage:toT, toPipeline:contactPipe.id, byPerson: !chain || !chain.depth || !!chain.byPerson}});
+          d0 = {...d0, contactType:p.contactType};
+        }
       }
       /* Owner handover: an owned record given by a person to someone else stays with its owner
          until the new owner accepts (see WF_OWNER_DIRECT, above). */
@@ -1021,9 +1162,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       blocks.push({dealId:d0.id, by, attempt:{fromStage:p.stage, fromPipeline:p.pipeline, toStage:d0.stage, toPipeline:d0.pipeline,
         byPerson: !chain || !chain.depth || !!chain.byPerson}});
       // Blocked: it stays where it was — a contact keeps its Types of Contact value too.
-      return {...d0, stage:p.stage, pipeline:p.pipeline, ...(recordObjectOf(d0.id) === 'contacts' ? {contactType:p.contactType} : {})};
+      return {...d0, stage:p.stage, pipeline:p.pipeline, ...(recordObjectOf(d0.id) === 'contacts' && !isLeadManual(p.pipeline) ? {contactType:p.contactType} : {})};
     });
-    const now = Date.now(), changes = [], propChanges = [];
+    const now = Date.now(), changes = [], propChanges = [], tolChanges = [];   // tolChanges: manual leads' Type of Lead moves (seen there)
     // Who made this change, for its history: the workflow (named) or the person signed in.
     const changedBy = () => { const wf = chain && chain.workflowId && getWorkflow(chain.workflowId);
       return wf ? {source:'team', by:`${wf.name || workflowTitle(dataRef.current, wf)} (workflow)`, viaWorkflow:wf.id} : WF_HANDOVER_BY ? {source:'team', by:WF_HANDOVER_BY, handover:true} : {source:'you', by:CURRENT_USER.name}; };
@@ -1048,12 +1189,23 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       changedKeys.forEach(k => propChanges.push({deal:d, property:k, from:p[k], to:d[k]}));
       // Record events: a new deal; any change to an existing one (stage moves too) — one per save.
       if(!p) created.push(d); else if(allProps.some(pr => !same(p[pr.key], d[pr.key]))) updated.push(d);
-      if(d.stage && (!p || p.stage !== d.stage || p.pipeline !== d.pipeline)){
-        const n = {...d, stageEnteredAt:now, ...(!p || p.pipeline !== d.pipeline ? {pipelineEnteredAt:now} : {})};
+      /* A lead in a manual pipeline (2026-11-27): its Type of Lead stage follows its value — entered
+         now when that changes (a stage change in Type of Lead of its own), else kept from before. */
+      let dT = d;
+      if(contactPipe && d !== p && recordObjectOf(d.id) === 'contacts' && isLeadManual(d.pipeline)){
+        const tol = contactPipe.id, toT = contactStageFor(contactPipe, d), pManual = !!p && isLeadManual(p.pipeline);
+        const fromT = !p ? null : pManual ? contactStageFor(contactPipe, p) : p.stage, kept = !!p && fromT === toT;
+        const enteredAt = kept ? (pManual ? (((p.alsoIn || {})[tol] || {}).enteredAt || p.typeEnteredAt || 0) : (p.stageEnteredAt || 0)) : now;
+        const cur = (d.alsoIn || {})[tol] || {};
+        if(cur.stage !== toT || cur.enteredAt !== enteredAt || d.typeEnteredAt !== enteredAt) dT = {...d, typeEnteredAt:enteredAt, alsoIn:{...(d.alsoIn || {}), [tol]:{stage:toT, enteredAt}}};
+        if(!kept && toT) tolChanges.push({prev: p ? (pManual ? tolSeen(p) : p) : null, next:recordSeenIn(dT, tol)});
+      }
+      if(dT.stage && (!p || p.stage !== dT.stage || p.pipeline !== dT.pipeline)){
+        const n = {...dT, stageEnteredAt:now, ...(!p || p.pipeline !== dT.pipeline ? {pipelineEnteredAt:now} : {})};
         changes.push({prev:p || null, next:n});
         return n;
       }
-      return d;
+      return dT;
     });
     dealsRef.current = next;
     writeRecords(prev, next);
@@ -1074,6 +1226,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     const outerBatch = batchRef.current;
     batchRef.current = wfNewId('b');
     changes.forEach(c => onStageChange(c.prev, c.next, chain));
+    tolChanges.forEach(c => onStageChange(c.prev, c.next, chain));
     // A record that moved (the pending move completed, or moved elsewhere) has no pending move left.
     const movedPending = changes.filter(c => c.prev && (esRef.current.pendingMoves || {})[c.next.id]).map(c => c.next.id);
     if(movedPending.length) commit(s => ({...s, pendingMoves:Object.fromEntries(Object.entries(s.pendingMoves || {}).filter(([id]) => !movedPending.includes(id)))}));
@@ -1085,6 +1238,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       // A new owner: the record's User Properties (its owner's) change with it.
       const before = userPropertiesOf(dataRef.current, c.from) || {}, after = userPropertiesOf(dataRef.current, c.to) || {};
       userPropertyFields(dataRef.current).filter(f => !samePropertyValue(before[f.key], after[f.key])).forEach(f => emitScoped(c.deal.id, 'owner', f.key, before[f.key], after[f.key], chain));
+      // First Owner Status: the records whose first owner this record's is (itself, or its newer duplicates when it's the oldest).
+      const fa = userStatusOf(dataRef.current, c.from), fb = userStatusOf(dataRef.current, c.to);
+      if(fa !== fb) firstOwnerFollowers(c.deal).forEach(id => emitScoped(id, 'owner', FIRST_OWNER_STATUS, fa, fb, chain));
       addActivity(c.deal.id, {id:wfNewId('own'), ...recordKey(c.deal.id), type:'ownerChange', at:new Date(now), from:c.from || null, to:c.to || null, ...changedBy()});
       // Its open violations go to the new owner (they're the record owner's to resolve).
       if(esRef.current.prompts.some(p => p.status === 'pending' && p.dealId === c.deal.id && p.userId === c.from))
@@ -1094,7 +1250,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
        owner and the stage have their own history (a contact's Contact Type is its stage); values
        the system sets itself aren't kept. A revert leaves none: it takes the workflow's own away
        (its effects), and the record reads as before. */
-    if(!WF_QUIET_HISTORY && !(chain && chain.revert)) propChanges.filter(c => c.property !== 'owner' && !(c.property === 'contactType' && recordObjectOf(c.deal.id) === 'contacts' && contactPipe)).forEach(c => {
+    if(!WF_QUIET_HISTORY && !(chain && chain.revert)) propChanges.filter(c => c.property !== 'owner' && !(c.property === 'contactType' && recordObjectOf(c.deal.id) === 'contacts' && contactPipe)).forEach(c => {   // Type of Lead is a stage — in a manual pipeline too (2026-11-27)
       const pr = allPropsOf(c.deal).find(x => x.key === c.property);
       if(!pr || pr.auto || pr.derived) return;
       const before = prev.find(x => x.id === c.deal.id) || c.deal;
@@ -1102,8 +1258,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         from:propertyValueText(pr, before, c.from), to:propertyValueText(pr, c.deal, c.to), raw:{from:c.from ?? null, to:c.to ?? null}, ...changedBy()});   // `raw`: the values themselves — what a notification's Undo puts back (notifications.jsx)
     });
     /* Stage history: every move of an existing record (a person's, or a workflow's — named), with
-       the stages' names as they were. */
-    changes.filter(c => c.prev).forEach(c => addActivity(c.next.id, {id:wfNewId('stg'), ...recordKey(c.next.id), type:'stageChange', at:new Date(now),
+       the stages' names as they were. Only a move from a stage into a stage the pipeline has: a record
+       seen in no stage before, or into a stage the pipeline doesn't hold, logs nothing (2026-12-01 —
+       leads got rows reading "— → —" while their branch's stages were being set up). */
+    [...changes, ...tolChanges].filter(c => c.prev && c.prev.stage && stageLabelIn(dataRef.current, c.next.pipeline, c.next.stage)).forEach(c => addActivity(c.next.id, {id:wfNewId('stg'), ...recordKey(c.next.id), type:'stageChange', at:new Date(now),
       from:{pipeline:c.prev.pipeline, stage:c.prev.stage, label:stageLabelIn(dataRef.current, c.prev.pipeline, c.prev.stage), pipelineLabel:pipelineLabelIn(dataRef.current, c.prev.pipeline)},
       to:{pipeline:c.next.pipeline, stage:c.next.stage, label:stageLabelIn(dataRef.current, c.next.pipeline, c.next.stage), pipelineLabel:pipelineLabelIn(dataRef.current, c.next.pipeline)}, ...changedBy()}));
     /* The record's own story (2026-11-18): "<Record> created" on a new record — by whom,
@@ -1127,7 +1285,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     /* A record created straight into a stage a Block Stage Entry workflow guards: it's created there,
        and the workflow raises a violation for its owner to change the values (it isn't moved). */
     created.filter(d => d.stage).forEach(d => entryBlockers({pipeline:d.pipeline, stage:null}, d, chain).forEach(({w, held}) =>
-      fire(w, held, d, () => ({...baseRun(held[held.length - 1], d, {chain: chain || {id:wfNewId('ch'), depth:0, visited:[]}, previousStage:null, change:null}), existingRecord:true, createdInStage:true}))));
+      fire(w, held, d, () => ({...baseRun(held[held.length - 1], d, {chain: chain || {id:wfNewId('ch'), depth:0, visited:[]}, previousStage:null, change:null}), existingRecord:true, createdInStage:true}), null, {ordered:true})));
     updated.forEach(d => emit({type:'recordUpdated', recordId:d.id, pipelineId:d.pipeline, attrs:{}}, chain));
     emitAssociatedCreated(prev, next, created, chain);
     // Associated Record · Is changed: each record associated with one that changed.
@@ -1164,7 +1322,11 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   function onStageChange(prev, next, chain){
     const data = dataRef.current;
     const pipeline = pipelineById2(data, next.pipeline);
-    if(prev && prev.stage){
+    /* A lead in two pipelines (2026-11-27): a move in one leaves it where it is in the other — what
+       belongs to a pipeline and stage it's still in is untouched. */
+    const stillThere = (pid, st) => { const x = recordSeenIn(next, pid); return !!x && !!pid && x.pipeline === pid && (st == null || x.stage === st); };
+    const stays = !!prev && !!prev.stage && prev.pipeline !== next.pipeline && stillThere(prev.pipeline, prev.stage);
+    if(prev && prev.stage && !stays){
       // Leaving a stage ends its Stay at Stage timers.
       cancelWaiting(r => r.dealId === next.id && r.stage === prev.stage && r.pipeline === prev.pipeline, 'Left the stage before the time passed');
       /* Leaving a stage: its stage-based rules stop applying to the record —
@@ -1180,12 +1342,13 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       esRef.current.prompts.filter(p => p.status === 'pending' && p.required && p.dealId === next.id).forEach(p => {
         if(p.kind === 'moveStage' && p.payload.stage === next.stage && next.pipeline === (p.payload.pipeline || p.pipeline || prev.pipeline)) return resolvePrompt(p.id, 'done', `Moved to ${toLabel}`);
         // Throughout the lifecycle: it stays open across stages until it's met.
-        const leftPipeline = !p.lifecycle && !!p.pipeline && p.pipeline !== next.pipeline;
-        const leftStage = !p.lifecycle && !!p.stage && p.stage !== next.stage;
-        if(p.kind === 'blockEntry' || leftPipeline || leftStage) resolvePrompt(p.id, 'notApplicable', `No longer applicable · moved to ${toLabel}`);
+        const leftPipeline = !p.lifecycle && !!p.pipeline && p.pipeline !== next.pipeline && !stillThere(p.pipeline);
+        const leftStage = !p.lifecycle && !!p.stage && (p.pipeline && p.pipeline !== next.pipeline ? !stillThere(p.pipeline, p.stage) : p.stage !== next.stage);
+        const moving = !p.pipeline || p.pipeline === prev.pipeline || p.pipeline === next.pipeline;
+        if((p.kind === 'blockEntry' && moving) || leftPipeline || leftStage) resolvePrompt(p.id, 'notApplicable', `No longer applicable · moved to ${toLabel}`);
       });
       commit(s => ({...s, triggerProgress:Object.fromEntries(Object.entries(s.triggerProgress || {}).filter(([k]) => {
-        const [wid, did] = k.split(':'), w = did === next.id && getWorkflow(wid);
+        const did = k.split(':')[1], w = did === next.id && getWorkflow(progressWorkflowId(k));
         return !(w && w.context.stage === prev.stage && w.context.pipeline === prev.pipeline);
       }))}));
       const samePipeline = prev.pipeline === next.pipeline;
@@ -1205,11 +1368,23 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      however many triggers it matches. All: the matched triggers are marked as fired. Stay at
      Stage schedules its check instead (it fires when the time has passed). */
   const firedBatches = React.useRef(new Set());
+  // Precedence: what each workflow changed on a record during the event being dispatched (null outside one).
+  const claimsRef = React.useRef(null);
   function dispatch(ev){
     if(ev.chain && ev.chain.revert) return;   // a revert undoes — it starts no workflow
-    const deal = getDeal(ev.recordId);
+    const rec = getDeal(ev.recordId);
+    // Precedence: the claims last for this event, and for the events its changes start meanwhile.
+    const outer = !claimsRef.current; if(outer) claimsRef.current = new Map();
+    try {
     // Record events reach the record's workflows (Company-wide ones run per user — checkCompanyUsers).
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.triggers.length && !!w.context.object && w.context.object === ev.objectId).forEach(w => {
+    /* IF / ELSE IF: every branch's triggers are matched (their timers and ended violations are
+       their own); then the branches are checked left to right and the first whose triggers hold
+       runs — the ones after it don't, for this event. */
+    // Company-wide first, then Team, then Personal (precedence); within a level, as listed.
+    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && !!w.context.object && w.context.object === ev.objectId)
+      .sort((a, b) => workflowLevelRank(a) - workflowLevelRank(b)).forEach(w0 => {
+     const deal = recordSeenFor(w0, rec);   // a lead in two pipelines: as it sits in this workflow's (2026-11-27)
+     activeBranches(w0).map(w => {
       const fired = [];
       workflowTriggerViews(w).forEach(v => {
         if(deal && !inTriggerScope(v, deal, ev)) return;   // outside the Trigger Scope (New Records)
@@ -1224,21 +1399,39 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         if(deal && WF_PROPERTY_EVENTS.includes(ev.type) && v.trigger === 'propertyUpdate' && v.triggerConfig.op === 'notChanged' && scopedPropertyKey(v.triggerConfig) === ev.attrs.property && (inContext(v, deal) || v.triggerConfig.when === 'lifecycle'))
           endViolations(p => p.dealId === deal.id && p.workflowId === w.id, () => ['cleared', `${(recordProps(deal).find(x => x.key === ev.attrs.property) || {}).label || 'Property'} changed`]);
       });
-      if(!fired.length || !deal) return;
+      return {w, fired};
+     }).some(({w, fired}) => {
+      if(!fired.length || !deal) return false;
       const change = WF_PROPERTY_EVENTS.includes(ev.type) ? {property:ev.attrs.property, from:ev.attrs.from, to:ev.attrs.to} : null;
       // A stage move the user made (not a workflow): an automatic move straight back out of it is a block.
       const userMove = !ev.chain.depth && WF_STAGE_EVENTS.includes(ev.type) && ev.attrs.toStage ? {from:ev.attrs.fromStage || null, to:ev.attrs.toStage} : null;
-      fire(w, fired, deal, () => baseRun(fired[fired.length - 1], deal, {eventId:ev.id, chain:ev.chain, previousStage:ev.attrs.fromStage || null, change, userMove}), ev.batch);
+      return fire(w, fired, deal, () => baseRun(fired[fired.length - 1], deal, {eventId:ev.id, chain:ev.chain, previousStage:ev.attrs.fromStage || null, change, userMove}), ev.batch, {ordered:true});
+     });
+    });
+    } finally { if(outer) claimsRef.current = null; }
+  }
+  /* An ELSE IF's own timer or check (Stay at Stage, not changed for…, a count going down): the
+     branches before it are checked first, as they are now — one whose triggers hold (a moment can't:
+     only states and where the record sits — heldByExisting) keeps it from running. */
+  function earlierBranchHolds(w, deal){
+    if(!w.ifBranchIndex) return false;
+    const acts = actsOf(deal.id);
+    return activeBranches(getWorkflow(w.id) || w).filter(b => b.ifBranchIndex < w.ifBranchIndex).some(b => {
+      const views = workflowTriggerViews(b), held = heldByExisting(b, deal, dataRef.current, acts);
+      return triggersMatchAll(b) ? held.length === views.length : held.length > 0;
     });
   }
   /* Triggers fired for a deal: Any — the run starts; All — they're marked, and the run starts once
      every trigger has fired (then the marks clear, so all are needed again). Either way, at most
-     one run per workflow and deal for one change (`batch`). */
-  function fire(w, fired, deal, makeRun, batch){
+     one run per workflow and deal for one change (`batch`). `w`: the branch's view (IF / ELSE IF);
+     → true when its triggers held (a run started, or was stopped as a loop): the branches after it
+     aren't checked. `opts.ordered`: the caller checks the branches in order itself. */
+  function fire(w, fired, deal, makeRun, batch, opts){
     const batchKey = batch && `${w.id}:${deal.id}:${batch}`;
-    if(batchKey && firedBatches.current.has(batchKey)) return;   // this change already started it
+    if(batchKey && firedBatches.current.has(batchKey)) return true;   // this change already started it
+    if(!(opts && opts.ordered) && earlierBranchHolds(w, deal)) return false;
     if(triggersMatchAll(w)){
-      const key = `${w.id}:${deal.id}`;
+      const key = progressKey(w, deal.id);
       /* A state trigger (a count, a property's value) that's true as another one fires counts too —
          e.g. Stay at Stage firing on a deal that already had its calls. */
       const acts = actsOf(deal.id);
@@ -1251,18 +1444,21 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       const ids = [...new Set([...(((esRef.current.triggerProgress || {})[key]) || []).filter(id => !lapsed(id)), ...fired.map(v => v.triggerId), ...holding])];
       const done = w.triggers.every(t => ids.includes(t.id));
       commit(s => { const tp = {...(s.triggerProgress || {})}; if(done) delete tp[key]; else tp[key] = ids; return {...s, triggerProgress:tp}; });
-      if(!done) return;
+      if(!done) return false;
     }
     // One change (e.g. a deal saved with several properties edited) starts a workflow once.
     if(batchKey) firedBatches.current.add(batchKey);
+    // A branch runs: the other branches' All progress for this record starts over (the event is decided).
+    if(hasElseIfs(w)) commit(s => ({...s, triggerProgress:Object.fromEntries(Object.entries(s.triggerProgress || {}).filter(([k]) => !(progressWorkflowId(k) === w.id && k.split(':')[1] === String(deal.id))))}));
     /* The evaluation as it happened (kept on the run): each trigger's value and result, how they
        combine, and the stage move that started it — what the event cards show later. */
     const made = makeRun();
     const counted = triggersMatchAll(w) ? w.triggers.map(t => t.id) : fired.map(v => v.triggerId);
     const move = made.previousStage || made.userMove ? {from:made.previousStage || null, to:deal.stage, pipeline:deal.pipeline} : null;
     const run = {...made, reasons:runReasons(w, fired, deal), trace:evaluationTrace(dataRef.current, w, deal, actsOf(deal.id), counted, move)};
-    if(!guardLoop(run, w, deal)) return;
+    if(!guardLoop(run, w, deal)) return true;
     begin(w, run, deal, fired[fired.length - 1]);
+    return true;
   }
   /* Why a run started, for violations and blocks: each trigger that counted (All: every
      trigger) as its summary, with the record's actual value where there is one. */
@@ -1284,9 +1480,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   const stateKey = (v, deal) => `${v.id}:${v.triggerId}:${deal.id}:${deal.stageEnteredAt || 0}`;
   const markStateFired = (v, deal) => commit(s => ({...s, quietFired:{...(s.quietFired || {}), [stateKey(v, deal)]:true}}));
   function checkStageStates(){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context.stage).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context.stage).forEach(w => {
       workflowTriggerViews(w).filter(isStageQuietTrigger).forEach(v => {
-        dealsRef.current.filter(d => inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
           if(lastChangedAt(d, v.triggerConfig) >= (d.stageEnteredAt || 0)) return;   // changed in this stage
           if((esRef.current.quietFired || {})[stateKey(v, d)]) return;
           markStateFired(v, d);
@@ -1296,8 +1492,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     });
   }
   // `w`: the trigger's view of the workflow (the run records which trigger started it).
+  // A workflow with ELSE IFs: the run keeps its branch (`ifBranchId`) and names it (`ifBranch`: "IF", "ELSE IF 1" …).
   const baseRun = (w, deal, extra) => ({id:wfNewId('run'), workflowId:w.id, version:w.version || 1, trigger:w.trigger, triggerId:w.triggerId, pipeline:workflowPipeline(w), stage:workflowStage(w),
-    dealId:deal.id, dealName:deal.name, createdAt:Date.now(), steps:[], ...extra});
+    dealId:deal.id, dealName:deal.name, createdAt:Date.now(), steps:[], ...(w.ifBranchId && hasElseIfs(w) ? {ifBranchId:w.ifBranchId, ifBranch:ifBranchLabel(w.ifBranchIndex)} : {}), ...extra});
 
   function guardLoop(run, w, deal){
     const key = `${w.id}:${deal.id}`;
@@ -1315,7 +1512,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       status:'scheduled', dueAt: now + wfDurationMs(a.wait), delayed: wfDurationMs(a.wait) > 0}));
     const r = {...run, status:'running', startedAt:now, steps, activityId:`wfa-${run.id}`};
     addRun(r);
-    addActivity(deal.id, {id:r.activityId, ...recordKey(deal.id), type:'workflow', at:new Date(now), title:workflowTitle(dataRef.current, view || w), body:'', by:null, source:'system', runId:r.id});
+    addActivity(deal.id, {id:r.activityId, ...recordKey(deal.id), type:'workflow', at:new Date(now), title:`${workflowTitle(dataRef.current, view || w)}${r.ifBranch ? ` · ${r.ifBranch}` : ''}`, body:'', by:null, source:'system', runId:r.id});
     steps.filter(s => !s.delayed).forEach(s => executeStep(r.id, s.id, false));
     settleRun(r.id);
   }
@@ -1336,7 +1533,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   function syncStay(raw){
     const w = normalizeWorkflow(raw);
     if(w.active === false) return;
-    const stays = workflowTriggerViews(w).filter(v => v.trigger === 'stayAtStage' && wfDurationMs(v.triggerConfig));
+    const stays = workflowAllTriggerViews(w).filter(v => v.trigger === 'stayAtStage' && wfDurationMs(v.triggerConfig));   // every branch's
     // Checks whose trigger was removed (or no longer waits), or now points at another stage, end.
     cancelWaiting(r => r.workflowId === w.id && !stays.some(v => v.triggerId === triggerIdOf(r)), 'Trigger changed');
     stays.forEach(v => {
@@ -1344,22 +1541,23 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       cancelWaiting(r => r.workflowId === w.id && triggerIdOf(r) === v.triggerId && (r.stage !== stage || r.pipeline !== pipeline), 'Workflow changed to another stage');
       // Changed to New Records: checks for deals outside the scope end.
       cancelWaiting(r => r.workflowId === w.id && triggerIdOf(r) === v.triggerId && !inTriggerScope(v, getDeal(r.dealId)), 'Outside the trigger scope');
-      dealsRef.current.filter(d => d.pipeline === pipeline && d.stage === stage && inTriggerScope(v, d)).forEach(d => scheduleStay(v, d));
+      seenRecords(v).filter(d => d.pipeline === pipeline && d.stage === stage && inTriggerScope(v, d)).forEach(d => scheduleStay(v, d));
     });
   }
   // The time has passed with the deal still in the stage: the Stay at Stage trigger fires.
   function checkStay(runId){
     const run = getRun(runId);
-    const w = getWorkflow(run.workflowId), deal = getDeal(run.dealId);
+    const w = getWorkflow(run.workflowId), deal = recordSeenIn(getDeal(run.dealId), run.pipeline);   // where the record sits in the run's pipeline
     if(!w || w.active === false){ patchRun(runId, r => ({...r, status:'cancelled', reason:'Workflow turned off'})); return; }
-    const v = workflowTriggerViews(w).find(x => x.triggerId === triggerIdOf(run) && x.trigger === 'stayAtStage');
+    const v = workflowAllTriggerViews(w).find(x => x.triggerId === triggerIdOf(run) && x.trigger === 'stayAtStage');   // in whichever branch it is
     if(!v){ patchRun(runId, r => ({...r, status:'notRun', reason:'Trigger changed'})); return; }
+    const wb = workflowIfBranch(w, v.ifBranchId), branch = hasElseIfs(w) ? {ifBranchId:wb.ifBranchId, ifBranch:ifBranchLabel(wb.ifBranchIndex)} : {};
     if(!deal || deal.stage !== run.stage || deal.stageEnteredAt !== run.entryAt){ patchRun(runId, r => ({...r, status:'notRun', reason:'Left the stage before the time passed'})); return; }
     if(!inTriggerScope(v, deal)){ patchRun(runId, r => ({...r, status:'notRun', reason:'Outside the trigger scope'})); return; }
     // The waiting run is replaced by the run that starts (or doesn't); it fires once per stage entry.
     commit(s => ({...s, runs:s.runs.filter(x => x.id !== runId), stayFired:{...(s.stayFired || {}), [`${w.id}:${v.triggerId}:${deal.id}:${run.entryAt}`]:true}}));
     // A timer starts its own chain: what ran when the deal entered the stage isn't a loop days later.
-    fire(w, [v], deal, () => ({...run, triggerId:v.triggerId, checkAt:null, version:w.version || 1, chain:{id:wfNewId('ch'), depth:0, visited:[]}}));
+    fire(wb, [v], deal, () => ({...run, ...branch, triggerId:v.triggerId, checkAt:null, version:w.version || 1, chain:{id:wfNewId('ch'), depth:0, visited:[]}}));
   }
   function cancelWaiting(match, reason){
     commit(s => ({...s, runs:s.runs.map(r => r.status === 'waiting' && match(r) ? {...r, status:'notRun', reason} : r)}));
@@ -1370,12 +1568,12 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     const run = getRun(runId);
     const step = run && run.steps.find(s => s.id === stepId);
     if(!step || step.status !== 'scheduled') return;
-    const w = getWorkflow(run.workflowId);
+    const w = getWorkflow(run.workflowId, run.ifBranchId);   // the branch that ran (IF / ELSE IF)
     if(!w) return patchStep(runId, stepId, {status:'skipped', result:'Workflow deleted'});
     if(w.active === false) return patchStep(runId, stepId, {status:'cancelled', result:'Workflow turned off'});
     const action = (w.actions || []).find(a => a.id === step.actionId);
     if(!action) return patchStep(runId, stepId, {status:'skipped', result:'Removed from the workflow'});
-    const deal = getDeal(run.dealId);
+    const deal = recordSeenFor(w, getDeal(run.dealId));   // as the workflow's pipeline sees it (a lead in two — 2026-11-27)
     if(!deal) return patchStep(runId, stepId, {status:'failed', result:`The ${recordNoun(run.dealId)} no longer exists`});
     // An identical workflow applies to the record's owner now (they were excluded from this one): what's left is cancelled.
     if(excludedFor(w, deal.owner)) return patchStep(runId, stepId, {status:'cancelled', result:`Another workflow applies to ${userName(dataRef.current, deal.owner) || 'the owner'}`});
@@ -1396,9 +1594,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   /* The Automatic Action card's event, as it was when the action ran: the record, workflow,
      context, expected / current (the deal as the workflow found it) and what was done. */
   function noticeAutomation(w, run, deal, res, blocked){
-    const data = dataRef.current, rule = w.name || workflowTitle(data, w);
+    // The branch that ran is named with it ("… · ELSE IF 1").
+    const data = dataRef.current, rule = `${w.name || workflowTitle(data, w)}${run.ifBranch ? ` · ${run.ifBranch}` : ''}`;
     const event = {id:wfNewId('ev'), kind:'automatic', rule, dealId:deal.id, name:deal.name, context:workflowContextPath(data, w), workflowId:w.id, runId:run.id,
-      actionType:res.actionType || null, summary:res.summary || null, message:res.message || null, blocked:blocked || null, toStage:(getDeal(deal.id) || deal).stage, trace:run.trace || null, move:run.entryAttempt || (run.userMove ? {from:run.userMove.from, to:run.userMove.to} : null),
+      actionType:res.actionType || null, summary:res.summary || null, message:res.message || null, blocked:blocked || null, toStage:(recordSeenIn(getDeal(deal.id), deal.pipeline) || deal).stage, trace:run.trace || null, move:run.entryAttempt || (run.userMove ? {from:run.userMove.from, to:run.userMove.to} : null),
       exp:workflowExpectations(data, w, deal, actsOf(deal.id), !!run.entryAttempt) || {expected:[], current:(run.reasons || []).map(r => r.text), join:'And'}, result:res.result, at:Date.now()};
     // A move straight back out of the stage the user moved the deal to: shown now.
     if(blocked){
@@ -1460,7 +1659,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   function createPrompt(run, step, deal, kind, title, payload){
     const w = getWorkflow(run.workflowId);
     const p = {id:wfNewId('pr'), runId:run.id, stepId:step.id, actionId:step.actionId, dealId:deal.id, dealName:deal.name, userId:deal.owner, kind, title, payload, status:'pending', createdAt:Date.now(),
-      required:true, workflowId:run.workflowId, rule: w ? (w.name || workflowTitle(dataRef.current, w)) : '',
+      required:true, workflowId:run.workflowId, ...(run.ifBranchId ? {ifBranchId:run.ifBranchId, ifBranch:run.ifBranch} : {}), rule: w ? (w.name || workflowTitle(dataRef.current, w)) : '',
       reasons:run.reasons || [], pipeline:run.pipeline, stage:run.stage, ...(run.lifecycle ? {lifecycle:true} : {})};
     commit(s => ({...s, prompts:[p, ...s.prompts]}));
     return p.id;
@@ -1636,15 +1835,20 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     return null;
   };
   const dealCustomer = (dealId) => dealsRef.current.find(r => recordObjectOf(r.id) === 'customers' && (r.dealIds || []).includes(dealId)) || null;
-  function createLinkedRecord(rec, object, values, run){
+  function createLinkedRecord(rec, object, values0, run){
     const data = dataRef.current, from = recordObjectOf(rec.id), fromNoun = recordNoun(rec.id);
+    /* It takes the email and phone of the record it's created from — its own, else its person's
+       (dataModel.jsx withReachFrom, 2026-11-27: every record type alike). */
+    const personRec = from === 'contacts' ? null : dealsRef.current.find(x => recordObjectOf(x.id) === 'contacts' && sameId(x.id, personIdOf(rec)));
+    const values = withReachFrom(values0, rec, personRec);
     if(object === 'contacts'){
       const newContactId = newRecordId('contacts');   // never reused (store.jsx)
       /* Linked to the record when the link allows another (by default a deal or customer has one
          contact, so one that already has one keeps it). Created and linked in one change through
          the engine, so New Record and Associated Record · Is created see it (as any other record created). */
       const linked = canLink(linkRecordsOf(dealsRef.current), from, rec, 'contacts', {id:newContactId});
-      setDealsTracked(ds => [...ds.map(d => linked && d.id === rec.id ? withLinkId(d, 'contactIds', newContactId) : d), contactView(newContactRecord(newContactId, values))], childChain(run));
+      // In Leads' first manual pipeline, where they have one (dataModel.jsx recordEntryStage).
+      setDealsTracked(ds => [...ds.map(d => linked && d.id === rec.id ? withLinkId(d, 'contactIds', newContactId) : d), contactView(newContactRecord(newContactId, {...recordEntryStage(data, 'contacts'), ...values}))], childChain(run));
       recordEffect({kind:'record', object:'contacts', recordId:newContactId});
       return `Lead created: ${values.name || ''}${linked ? ` · linked to this ${fromNoun}` : ` · not linked (the ${fromNoun} already has a lead)`}`;
     }
@@ -1663,7 +1867,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
          in the service pipeline for the deal's pipeline (CUSTOMER_PIPELINE_FOR_DEAL), with its details. */
       const forDeal = from === 'deals' && !values.pipeline ? pipes.find(x => x.id === CUSTOMER_PIPELINE_FOR_DEAL[rec.pipeline]) : null;
       const cpl = forDeal || pl, cstage = forDeal ? ((forDeal.stages.find(st => !isClosedStage(st)) || forDeal.stages[0] || {}).id || '') : stage;
-      const fill = from === 'deals' ? {email:rec.email || '', phone:rec.phone || '', status:'Active'} : {};
+      const fill = from === 'deals' ? {status:'Active'} : {};
       const toDeal = from === 'deals' && canLink(recs, 'deals', rec, 'customers', NEW_RECORD), linked = from === 'deals' ? toDeal : contactIds.length > 0;
       const cust = {id:newRecordId('customers'), ...fill, ...values, pipeline:values.pipeline || (cpl || {}).id || '', ...(cstage ? {stage:cstage} : {}), contactIds, dealIds: toDeal ? [rec.id] : [], created};
       editActivities(m => ({...m, [cust.id]:[]}));
@@ -1729,12 +1933,34 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       (p) => ['done', `${(p.payload.entries || []).map(e => (props.find(x => x.key === e.property) || {}).label).join(', ')} updated`]);
   }
 
+  /* Precedence: during an event, a change a higher-level workflow already made to the same thing on
+     this record wins — this one's is skipped; a change made is claimed for this workflow's level. */
   function performAction(action, deal, run, step, w){
+    const claims = claimsRef.current, keys = claims && w && actionBehavior(action) === 'automatic' ? actionClaims(action) : [];
+    if(keys.length){
+      const rank = workflowLevelRank(w);
+      const held = keys.map(k => claims.get(`${deal.id}:${k}`)).find(x => x && x.workflowId !== w.id && x.rank < rank);
+      if(held) return {status:'skipped', result:`Skipped · \u201c${held.name}\u201d (${WORKFLOW_LEVEL_NAMES[held.rank]}) takes precedence`};
+      const res = performActionNow(action, deal, run, step, w);
+      if(res && res.status === 'done'){ const name = w.name || workflowTitle(dataRef.current, w) || 'Workflow';
+        keys.forEach(k => { const at = claims.get(`${deal.id}:${k}`); if(!at || at.rank >= rank) claims.set(`${deal.id}:${k}`, {workflowId:w.id, rank, name}); }); }
+      return res;
+    }
+    return performActionNow(action, deal, run, step, w);
+  }
+  function performActionNow(action, deal, run, step, w){
     const data = dataRef.current, c = action.config || {};
     /* The action's Behavior: Automatic runs it; Required raises a violation the record owner must
        resolve. */
     const prompt = actionBehavior(action) !== 'automatic';
     const owner = userName(data, deal.owner);
+    /* A Personal or Team workflow (it applies to one person or one team) acts automatically only on
+       records its author could change themselves (2026-12-01, decision 13); a Company-wide one, on any.
+       A Required action is done by a person, under their own permissions (decision 4). */
+    if(!prompt && w && (w.appliesTo || []).length === 1){
+      const author = authorOfWorkflow(data, w);
+      if(author && !accessAs(author, () => authorMay(action, deal, c, data))) return {status:'skipped', result:`Skipped · ${author.name} can't change this ${recordNoun(deal.id)}`};
+    }
     switch(action.type){
       case 'setPropertyValue':
       case 'clearProperty': {
@@ -1803,7 +2029,11 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       }
       // Create Task: Automatic creates the tasks; Required asks the owner to confirm them.
       case 'createTask': {
-        const tasks = (c.tasks || []).filter(t => (t.name || '').trim()).map(t => ({...t, dueAt:taskDueAt(t).getTime(), assigneeName:userName(data, resolvePerson(data, deal, t.assignee)) || owner}));
+        // Assign To with several people: a task each (workflows.jsx assigneeListOf); none, the owner's.
+        const tasks = (c.tasks || []).filter(t => (t.name || '').trim()).flatMap(t => {
+          const names = [...new Set(assigneeListOf(t.assignee).map(v => userName(data, resolvePerson(data, deal, v))).filter(Boolean))];
+          return (names.length ? names : [owner]).map(n => ({...t, dueAt:taskDueAt(t).getTime(), assigneeName:n || owner}));
+        });
         if(!tasks.length) return {status:'skipped', result:'No task named'};
         if(prompt) return prompted([createPrompt(run, step, deal, 'createTask', tasks.length > 1 ? 'Create tasks' : 'Create a task', {tasks})], owner);
         createTasks(deal, tasks, run, w.id);
@@ -1844,7 +2074,8 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         return prompted(ids, owner);
       }
       case 'notify': {
-        const ids = [...new Set([...(c.recipients || []).map(r => resolvePerson(data, deal, r)), ...(c.users || [])].filter(Boolean))];
+        // A team: each of its activated members (workflows.jsx notifyTeamMembers); everyone once.
+        const ids = [...new Set([...(c.recipients || []).map(r => resolvePerson(data, deal, r)), ...notifyTeamMembers(data, c), ...(c.users || [])].filter(Boolean))];
         if(!ids.length) return {status:'skipped', result:'No recipients'};
         const text = (c.message || '').trim() || workflowTitle(data, w);
         const notes = ids.map(u => ({id:wfNewId('nt'), userId:u, dealId:deal.id, dealName:deal.name, text, at:Date.now(), read:false}));
@@ -1871,8 +2102,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       }
       /* Move to Specific Pipeline: into the chosen stage of the pipeline, else its first stage. */
       case 'moveToPipeline': {
-        if(recordObjectOf(deal.id) === 'contacts') return {status:'skipped', result:'A lead moves by its Type of Lead'};
+        // Into one of the record type's manual pipelines — a lead's too (2026-11-27).
         const pl = pipelineById2(data, c.pipeline);
+        if(pl && pl.source === 'property') return {status:'skipped', result:`${pl.label} follows its property`};
         if(!pl) return {status:'skipped', result:'No pipeline chosen'};
         const stage = c.stage && pl.stages.some(st => st.id === c.stage) ? c.stage : ((pl.stages.find(st => !isClosedStage(st)) || pl.stages[0] || {}).id);
         if(!stage) return {status:'skipped', result:`${pl.label} has no stages`};
@@ -1967,16 +2199,18 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         let to = null, how = '';
         if(c.method === 'person') to = active.includes(c.user) ? c.user : null;
         else if(c.method === 'team'){
-          const team = (data.teams || []).find(t => t.id === c.team), pool = (data.users || []).filter(u => u.teamId === c.team && active.includes(u.id)).map(u => u.id);
-          if(!team || !pool.length) return {status:'skipped', result:'No active members in the team'};
-          to = nextInTurn(key, pool, deal.owner); how = ` · in turn within ${team.name}`;
+          // The picked teams' activated members, in turn (a single team saved before is one).
+          const teams = assignTeamsOf(c).map(id => (data.teams || []).find(t => t.id === id)).filter(Boolean), pool = assignRotation(data, {teams:teams.map(t => t.id)}).filter(id => active.includes(id));
+          if(!teams.length || !pool.length) return {status:'skipped', result:`No active members in the ${teams.length > 1 ? 'teams' : 'team'}`};
+          to = nextInTurn(key, pool, deal.owner); how = ` · in turn within ${teams.map(t => t.name).join(', ')}`;
         } else if(c.method === 'roundRobin'){
-          const pool = (c.users || []).filter(id => active.includes(id));
-          if(!pool.length) return {status:'skipped', result:'No active users in the list'};
+          // The picked teams' members, then the picked people — each once, activated only (workflows.jsx assignRotation).
+          const pool = assignRotation(data, c).filter(id => active.includes(id));
+          if(!pool.length) return {status:'skipped', result:'No active users in the rotation'};
           to = nextInTurn(key, pool, deal.owner); how = ' · round-robin';
         } else if(c.method === 'properties'){
-          // Among: everyone, a team's members, or an ordered list — those meeting every condition, in turn.
-          const among = c.pool === 'team' ? (data.users || []).filter(u => u.teamId === c.team).map(u => u.id) : c.pool === 'roundRobin' ? (c.users || []) : active;
+          // Among: everyone, teams' members, or a round-robin — those meeting every condition, in turn.
+          const among = c.pool === 'team' ? assignRotation(data, {teams:assignTeamsOf(c)}) : c.pool === 'roundRobin' ? assignRotation(data, c) : active;
           const pool = among.filter(id => active.includes(id) && (c.rules || []).every(r => ownerRuleHolds(data, id, r)));
           if(!pool.length) return {status:'done', result:`No user matches the owner conditions · ${owner || 'the owner'} stays the owner`};
           to = nextInTurn(key, pool, deal.owner); how = pool.length > 1 ? ` · in turn among ${pool.length} matching users` : ' · the matching user';
@@ -2050,7 +2284,8 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       });
     });
     patchRun(runId, r => ({...r, reverted:{at:Date.now(), by:CURRENT_USER.name, kept}}));
-    const w = getWorkflow(run.workflowId), rule = w ? (w.name || workflowTitle(dataRef.current, w)) : 'Workflow';
+    // The branch that ran is named, as the run's own activity is ("… · ELSE IF 1 · reverted").
+    const w = getWorkflow(run.workflowId), rule = `${w ? (w.name || workflowTitle(dataRef.current, w)) : 'Workflow'}${run.ifBranch ? ` · ${run.ifBranch}` : ''}`;
     if(getDeal(run.dealId)) addActivity(run.dealId, {id:wfNewId('rv'), ...recordKey(run.dealId), type:'workflow', at:new Date(), title:`${rule} · reverted`, body:kept.join('\n'), by:CURRENT_USER.name, source:'you'});
     return {kept};
   }
@@ -2093,7 +2328,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     const run = getRun(p.runId), step = run && run.steps.find(st => st.id === p.stepId);
     const actionId = p.actionId || (step && step.actionId);
     if(!actionId) return null;   // a violation from before actions were recorded on it, whose run is gone: kept
-    const a = (w.actions || []).find(x => x.id === actionId);
+    const a = workflowAllActions(w).find(x => x.id === actionId);   // in any branch
     if(!a) return 'its action was removed';
     return actionBehavior(a) === 'automatic' && a.type !== 'blockEntry' ? 'its workflow now enforces rules' : null;
   }
@@ -2117,6 +2352,8 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     const p = esRef.current.prompts.find(x => x.id === id);
     const deal = p && getDeal(p.dealId);
     if(!p || !deal) return;
+    // Only with the person's own permission for that change (decision 4).
+    if(promptBlockReason(p, deal, dataRef.current)) return;
     const run = getRun(p.runId) || {chain:{id:wfNewId('ch'), depth:0, visited:[]}};
     const data = dataRef.current, props = recordProps(deal), owner = userName(data, deal.owner);
     let outcome = 'Completed', confirmSame = [];
@@ -2235,11 +2472,11 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      (or the record entering the context, if later), with the record still in the context. Fires
      once per quiet period — `quietFired` remembers it until the property changes again. */
   function checkQuietProperties(now){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && ACTIVITY_RECORD_OBJECTS.includes(w.context.object)).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && ACTIVITY_RECORD_OBJECTS.includes(w.context.object)).forEach(w => {
       // Throughout the lifecycle: never changed — once per record, open until it changes.
       workflowTriggerViews(w).filter(v => v.trigger === 'propertyUpdate' && v.triggerConfig.op === 'notChanged' && v.triggerConfig.when === 'lifecycle').forEach(v => {
         // Only the workflow's own Object's records (an Object-wide context matches every pipeline).
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d) && !lastChangedAt(d, v.triggerConfig)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d) && !lastChangedAt(d, v.triggerConfig)).forEach(d => {
           const key = `${w.id}:${v.triggerId}:${d.id}:life`;
           if((esRef.current.quietFired || {})[key]) return;
           commit(s => ({...s, quietFired:{...(s.quietFired || {}), [key]:true}}));
@@ -2248,7 +2485,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       });
       workflowTriggerViews(w).filter(v => v.trigger === 'propertyUpdate' && v.triggerConfig.op === 'notChanged' && !v.triggerConfig.inStage && v.triggerConfig.when !== 'lifecycle' && Number(v.triggerConfig.changeAmount) > 0).forEach(v => {
         const c = v.triggerConfig, ms = wfDurationMs(changeDuration(c));
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
           const since = Math.max(lastChangedAt(d, c), contextEnteredAt(v, d));
           const key = `${w.id}:${v.triggerId}:${d.id}:${since}`;
           if(now < since + ms || (esRef.current.quietFired || {})[key]) return;
@@ -2263,10 +2500,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      context. Once per quiet period: a change starts a new one. */
   const lastRecordChange = (d) => Math.max(createdTime(d), d.stageEnteredAt || 0, ...Object.values(d.changedAt || {}).map(Number).filter(Boolean));
   function checkQuietRecords(now){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
       workflowTriggerViews(w).filter(v => v.trigger === 'recordNotChanged' && wfDurationMs(v.triggerConfig)).forEach(v => {
         const ms = wfDurationMs(v.triggerConfig);
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
           const since = Math.max(lastRecordChange(d), contextEnteredAt(v, d)), key = `${w.id}:${v.triggerId}:${d.id}:${since}`;
           if(!since || now < since + ms || (esRef.current.quietFired || {})[key]) return;
           commit(s => ({...s, quietFired:{...(s.quietFired || {}), [key]:true}}));
@@ -2282,11 +2519,11 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      endAssociatedViolations). Is not changed needs at least one associated record. */
   const associatedQuiet = (v) => v.trigger === 'associatedRecord' && associatedParamTimed((v.triggerConfig || {}).assocParam) && !!(v.triggerConfig || {}).associatedObject;
   function checkAssociatedQuiet(now){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
       workflowTriggerViews(w).filter(associatedQuiet).forEach(v => {
         const c = v.triggerConfig, life = c.when === 'lifecycle', inStage = !life && !!c.inStage && !!v.context.stage, ms = inStage || life ? 0 : wfDurationMs(changeDuration(c));
         if(!inStage && !life && !ms) return;
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
           const linked = associatedRecordsOf(d, c.associatedObject, dealsRef.current), entered = inStage ? (d.stageEnteredAt || 0) : life ? createdTime(d) : contextEnteredAt(v, d);
           if(c.assocParam === 'notCreated' ? linked.length : !linked.length) return;
           const lastChange = c.assocParam === 'notChanged' ? Math.max(0, ...linked.map(lastRecordChange)) : 0;
@@ -2304,14 +2541,14 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      linked: settleAssociatedViolations) / one changing. */
   function endAssociatedViolations(ev){
     const param = ev.type === 'associatedRecordCreated' ? 'notCreated' : 'notChanged';
-    const watching = (p) => { const w = getWorkflow(p.workflowId);
+    const watching = (p) => { const w = getWorkflow(p.workflowId, p.ifBranchId);
       return !!w && workflowTriggerViews(w).some(v => associatedQuiet(v) && v.triggerConfig.assocParam === param && v.triggerConfig.associatedObject === ev.attrs.object); };
     const noun = objectName(dataRef.current, ev.attrs.object).replace(/s$/, '');
     endViolations(p => p.dealId === ev.recordId && watching(p), () => ['cleared', `Associated ${noun} ${param === 'notCreated' ? 'created' : 'changed'}`]);
   }
   function settleAssociatedViolations(){
     esRef.current.prompts.filter(p => p.status === 'pending' && p.required).forEach(p => {
-      const w = getWorkflow(p.workflowId), d = getDeal(p.dealId);
+      const w = getWorkflow(p.workflowId, p.ifBranchId), d = getDeal(p.dealId);
       if(!w || !d) return;
       const v = workflowTriggerViews(w).find(x => associatedQuiet(x) && x.triggerConfig.assocParam === 'notCreated');
       if(v && associatedRecordsOf(d, v.triggerConfig.associatedObject, dealsRef.current).length)
@@ -2321,10 +2558,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   /* Stay in Pipeline: a record in the pipeline for the duration since it entered it (created in it,
      or moved into it) — once per entry. */
   function checkPipelineStays(now){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
       workflowTriggerViews(w).filter(v => v.trigger === 'stayInPipeline' && wfDurationMs(v.triggerConfig)).forEach(v => {
         const pipe = workflowPipeline(v), ms = wfDurationMs(v.triggerConfig);
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && d.pipeline && (!pipe || d.pipeline === pipe) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && d.pipeline && (!pipe || d.pipeline === pipe) && inTriggerScope(v, d)).forEach(d => {
           const since = d.pipelineEnteredAt || createdTime(d), key = `${w.id}:${v.triggerId}:${d.id}:${since}`;
           if(!since || now < since + ms || (esRef.current.quietFired || {})[key]) return;
           commit(s => ({...s, quietFired:{...(s.quietFired || {}), [key]:true}}));
@@ -2335,11 +2572,11 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   }
   /* Email Sent Ago: an email (any, or of the chosen template) sent the set time ago — once per email. */
   function checkEmailsAgo(now){
-    (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
+    (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && w.context.object).forEach(w => {
       workflowTriggerViews(w).filter(v => v.trigger === 'emailEvents' && v.triggerConfig.activityProperty === 'emailSentAgo').forEach(v => {
         const c = v.triggerConfig, ms = wfDurationMs({amount:c.agoAmount, unit:c.agoUnit || 'Days'});
         if(!ms) return;
-        dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
+        seenRecords(v).filter(d => recordObjectOf(d.id) === w.context.object && inContext(v, d) && inTriggerScope(v, d)).forEach(d => {
           actsOf(d.id).filter(a => isSentEmail(a) && (!c.template || a.templateId === c.template)).forEach(a => {
             const key = `${w.id}:${v.triggerId}:${a.id}`, at = new Date(a.at).getTime();
             if(now < at + ms || (esRef.current.quietFired || {})[key]) return;
@@ -2372,13 +2609,16 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   }
   function checkCompanyUsers(){
     const data = dataRef.current;
-    (data.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.triggers.length && !(w.context || {}).object).forEach(w => {
-      const views = workflowTriggerViews(w);
-      if(!views.every(v => v.trigger === 'propertyUpdate' && scopeOf(v.triggerConfig) === 'owner')) return;
-      (data.users || []).filter(u => u.status === 'Activated' && appliesToOwner(w, u.id)).forEach(u => {
-        const held = views.filter(v => !isChangeOp(v.triggerConfig.op) && evalConditionRule(triggerConditionRule(v), {data, user:u.id, deal:null, acts:[]}, scopeFields(data, 'owner')) === true);
-        const ok = triggersMatchAll(w) ? held.length === views.length : held.length > 0;
-        const key = `company:${w.id}:${u.id}`, fired = !!(esRef.current.quietFired || {})[key];
+    /* IF / ELSE IF: for each user the first branch whose triggers hold runs (every branch's
+       triggers must be the owner's User Properties). */
+    (data.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && !(w.context || {}).object).forEach(w0 => {
+      const bs = activeBranches(w0);
+      if(!bs.length || !bs.every(b => workflowTriggerViews(b).every(v => v.trigger === 'propertyUpdate' && scopeOf(v.triggerConfig) === 'owner'))) return;
+      (data.users || []).filter(u => u.status === 'Activated' && appliesToOwner(w0, u.id)).forEach(u => {
+        const heldOf = (b) => workflowTriggerViews(b).filter(v => !isChangeOp(v.triggerConfig.op) && evalConditionRule(triggerConditionRule(v), {data, user:u.id, deal:null, acts:[]}, scopeFields(data, 'owner')) === true);
+        const w = bs.find(b => { const h = heldOf(b), n = workflowTriggerViews(b).length; return triggersMatchAll(b) ? h.length === n : h.length > 0; });
+        const ok = !!w, views = w ? workflowTriggerViews(w) : [], held = w ? heldOf(w) : [];
+        const key = `company:${w0.id}:${u.id}`, fired = !!(esRef.current.quietFired || {})[key];
         if(!ok){ if(fired) commit(s => { const q = {...(s.quietFired || {})}; delete q[key]; return {...s, quietFired:q}; }); return; }
         if(fired) return;
         commit(s => ({...s, quietFired:{...(s.quietFired || {}), [key]:true}}));
@@ -2386,13 +2626,14 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         const steps = (w.actions || []).map(a => {
           const base = {id:wfNewId('st'), actionId:a.id, type:a.type, label:(workflowAction(a.type) || {}).label || a.type, summary:actionSummary(data, a, w.context), ranAt:Date.now()};
           if(a.type !== 'notify') return {...base, status:'skipped', result:'Needs a record — Company-wide workflows can only notify'};
-          const c = a.config || {}, ids = [...new Set([...(c.recipients || []).map(r => resolvePerson(data, subject, r)), ...(c.users || [])].filter(Boolean))];
+          const c = a.config || {}, ids = [...new Set([...(c.recipients || []).map(r => resolvePerson(data, subject, r)), ...notifyTeamMembers(data, c), ...(c.users || [])].filter(Boolean))];
           if(!ids.length) return {...base, status:'skipped', result:'No recipients'};
           const text = `${(c.message || '').trim() || (w.name || workflowTitle(data, w))} · ${u.name}`;
           commit(s => ({...s, notifications:capNotifications([...ids.map(uid => ({id:wfNewId('nt'), userId:uid, dealId:null, dealName:u.name, text, at:Date.now(), read:false})), ...s.notifications])}));
           return {...base, status:'done', result:`Notified ${ids.map(x => userName(data, x)).join(', ')}`};
         });
         addRun({id:wfNewId('run'), workflowId:w.id, version:w.version || 1, trigger:views[0].trigger, triggerId:views[0].triggerId, dealId:null, dealName:u.name, subject:'user',
+          ...(hasElseIfs(w) ? {ifBranchId:w.ifBranchId, ifBranch:ifBranchLabel(w.ifBranchIndex)} : {}),
           createdAt:Date.now(), startedAt:Date.now(), steps, status:runStatusOf(steps), reasons:held.map(v => ({text:triggerSummary(data, v), actual:null}))});
       });
     });
@@ -2414,7 +2655,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
        workflow is on, and the record is still in the stage (stage triggers) or the workflow's context;
        otherwise it's cancelled (it leaves the activity). Emails enrolled by hand always go. */
     const emailStillDue = (dealId, a) => { if(!a.viaWorkflow) return true;
-      const w = getWorkflow(a.viaWorkflow), deal = getDeal(dealId); if(!w || w.active === false || !deal) return false;
+      const w = getWorkflow(a.viaWorkflow), deal = recordSeenFor(w, getDeal(dealId)); if(!w || w.active === false || !deal) return false;
       const run = a.runId && getRun(a.runId);
       if(run && ['stageEntryForward', 'stageEntryBackward', 'stayAtStage'].includes(run.trigger)) return deal.pipeline === run.pipeline && deal.stage === run.stage;
       return inContext(w, deal); };
@@ -2459,7 +2700,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       if(n && p.active !== false && n.active === false) commit(s => { const b = {...(s.backfilled || {})}; delete b[n.id]; return {...s, backfilled:b}; });
       if(!n || (p.active !== false && n.active === false)) cancelWorkflow(p.id, n ? 'Workflow turned off' : 'Workflow deleted');
       else if(n !== p){
-        const shape = (x) => { const w = normalizeWorkflow(x); return JSON.stringify([w.triggers, w.triggerMatch]); };
+        const shape = (x) => { const w = normalizeWorkflow(x); return JSON.stringify([w.triggers, w.triggerMatch, ...w.elseIfs.map(b => [b.id, b.triggers, b.triggerMatch])]); };
         if(shape(n) !== shape(p)) clearProgress(n.id);
       }
     });
@@ -2489,28 +2730,39 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   const heldByExisting = (w, d, data, acts) => workflowTriggerViews(w).filter(v => {
     if(v.trigger === 'stageEntryForward' || v.trigger === 'stageEntryBackward') return d.pipeline === workflowPipeline(v) && d.stage === workflowStage(v);
     if(v.trigger === 'pipelineEntry') return !!d.pipeline && (!workflowPipeline(v) || d.pipeline === workflowPipeline(v));
-    if(v.trigger === 'recordDuplicated') return inContext(v, d) && duplicateStatusOf(d) === (v.triggerConfig || {}).duplicateType;
+    if(v.trigger === 'recordDuplicated') return inContext(v, d) && duplicateTypesOf(v.triggerConfig).includes(duplicateStatusOf(d));
     return isStateTrigger(v) && entryStateHolds(v, d, data, acts);
   });
   function backfillAllRecords(raw){
-    const w = normalizeWorkflow(raw), data = dataRef.current;
-    if(w.active === false || w.triggerScope !== 'all' || !w.context.object || !w.triggers.length) return;
-    const mark = String(w.version || 1);
-    if((esRef.current.backfilled || {})[w.id] === mark) return;
-    commit(s => ({...s, backfilled:{...(s.backfilled || {}), [w.id]:mark}}));
-    /* Block Stage Entry: a record already in the stage is checked as it would be on entering (its
-       Stage Entry triggers hold — it's there), then moved back (the action). */
-    const blocks = (w.actions || []).some(a => a.type === 'blockEntry');
+    const w0 = normalizeWorkflow(raw), data = dataRef.current, bs = activeBranches(w0);
+    if(w0.active === false || w0.triggerScope !== 'all' || !w0.context.object || !bs.length) return;
+    const mark = String(w0.version || 1);
+    if((esRef.current.backfilled || {})[w0.id] === mark) return;
+    commit(s => ({...s, backfilled:{...(s.backfilled || {}), [w0.id]:mark}}));
+    /* Each branch as a one-IF workflow (IF / ELSE IF): for each record, the first branch whose
+       triggers already hold runs. */
     const isEntry = (v) => v.trigger === 'stageEntryForward' || v.trigger === 'stageEntryBackward';
-    const views = workflowTriggerViews(w), applicable = blocks ? views : views.filter(appliesToExisting), all = triggersMatchAll(w);
-    if(!applicable.length || (all && applicable.length !== views.length)) return;   // All: a moment still has to happen
-    const heldFor = (d) => !blocks ? heldByExisting(w, d, data, actsOf(d.id))
-      : views.filter(v => isEntry(v) ? d.pipeline === workflowPipeline(v) && d.stage === workflowStage(v) : blockStateHolds(v, d, data, actsOf(d.id), dealsRef.current, lastChangedAt));
-    dealsRef.current.filter(d => recordObjectOf(d.id) === w.context.object && inContext(w, d) && inTriggerScope(w, d)).forEach(d => {
+    const checks = bs.map(w => {
+      /* Block Stage Entry: a record already in the stage is checked as it would be on entering (its
+         Stage Entry triggers hold — it's there), then moved back (the action). */
+      const blocks = (w.actions || []).some(a => a.type === 'blockEntry');
+      const views = workflowTriggerViews(w), applicable = blocks ? views : views.filter(appliesToExisting), all = triggersMatchAll(w);
+      // All: a moment still has to happen — this branch can't hold for a record already there.
+      const possible = applicable.length > 0 && !(all && applicable.length !== views.length);
+      const heldFor = (d) => !blocks ? heldByExisting(w, d, data, actsOf(d.id))
+        : views.filter(v => isEntry(v) ? d.pipeline === workflowPipeline(v) && d.stage === workflowStage(v) : blockStateHolds(v, d, data, actsOf(d.id), dealsRef.current, lastChangedAt));
+      return {w, views, all, possible, heldFor};
+    });
+    if(!checks.some(c => c.possible)) return;
+    seenRecords(w0).filter(d => recordObjectOf(d.id) === w0.context.object && inContext(w0, d) && inTriggerScope(w0, d)).forEach(d => {
       if(!getDeal(d.id)) return;   // gone meanwhile (merged by this workflow's run on another record)
-      const holding = heldFor(d);
-      if(!holding.length || (all && holding.length !== views.length)) return;
-      fire(w, holding, d, () => ({...baseRun(holding[holding.length - 1], d, {chain:{id:wfNewId('ch'), depth:0, visited:[]}, previousStage:null, change:null}), existingRecord:true}));
+      checks.some(({w, views, all, possible, heldFor}) => {
+        const holding = heldFor(d);
+        if(!holding.length || (all && holding.length !== views.length)) return false;
+        // A branch that holds but can't run for a record already there still decides it (the ones after it don't run).
+        if(!possible) return true;
+        return fire(w, holding, d, () => ({...baseRun(holding[holding.length - 1], d, {chain:{id:wfNewId('ch'), depth:0, visited:[]}, previousStage:null, change:null}), existingRecord:true}), null, {ordered:true});
+      });
     });
   }
   /* A record that was already in a blocked stage (All Records): its violation is resolved once the
@@ -2518,9 +2770,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   function settleEntryViolations(){
     const data = dataRef.current;
     esRef.current.prompts.filter(p => p.status === 'pending' && p.kind === 'blockEntry' && (p.payload || {}).existing).forEach(p => {
-      const d = getDeal(p.dealId), w = getWorkflow(p.workflowId);
+      const w = getWorkflow(p.workflowId, p.ifBranchId), d = recordSeenFor(w, getDeal(p.dealId));
       if(!d || !w || !inContext(w, d)) return;
-      const views = workflowTriggerViews(w), held = heldByExisting(w, d, data, actsOf(d.id));
+      const views = workflowTriggerViews(w), held = heldByExisting(w, d, data, actsOf(d.id));   // its branch's
       if(!(triggersMatchAll(w) ? held.length === views.length : held.length > 0)) resolvePrompt(p.id, 'done', 'Values changed · the block no longer applies');
     });
   }
@@ -2545,7 +2797,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   }
   // All: triggers fired before the workflow was turned off, or before its triggers changed, don't count.
   function clearProgress(workflowId){
-    commit(s => ({...s, triggerProgress:Object.fromEntries(Object.entries(s.triggerProgress || {}).filter(([k]) => !k.startsWith(`${workflowId}:`)))}));
+    commit(s => ({...s, triggerProgress:Object.fromEntries(Object.entries(s.triggerProgress || {}).filter(([k]) => progressWorkflowId(k) !== workflowId))}));
   }
 
   React.useEffect(() => {
@@ -2639,6 +2891,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       if(!was || was === u) return;
       const before = userPropertiesOf({users:prev}, u.id) || {}, after = userPropertiesOf({users:data.users}, u.id) || {};
       const changed = userPropertyFields(data).filter(f => !samePropertyValue(before[f.key], after[f.key]));
+      // Their account status (Activated, Deactivated, Pending): First Owner Status of the records they're the first owner of.
+      const sa = userStatusOf({users:prev}, u.id), sb = userStatusOf({users:data.users}, u.id);
+      if(sa !== sb) dealsRef.current.filter(r => r.owner === u.id).forEach(r => firstOwnerFollowers(r).forEach(id => emitScoped(id, 'owner', FIRST_OWNER_STATUS, sa, sb)));
       if(!changed.length) return;
       dealsRef.current.filter(r => r.owner === u.id).forEach(r => changed.forEach(f => emitScoped(r.id, 'owner', f.key, before[f.key], after[f.key])));
     });
@@ -2650,7 +2905,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   const countAt = (p, deal, snap) => { const keep = WF_LIVE; WF_LIVE = {...WF_LIVE, acts:snap.acts, quotes:snap.quotes};
     try { return countedOf(p, deal, (snap.acts || {})[deal.id] || []).length; } finally { WF_LIVE = keep; } };
   function checkRepeatDecrements(ids, before, after){
-    const views = (dataRef.current.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.context && w.context.object)
+    const views = (dataRef.current.workflows || []).map(normalizeWorkflow).flatMap(activeBranches).filter(w => w.active !== false && w.context && w.context.object)
       .flatMap(w => workflowTriggerViews(w).map(v => ({w, v, c:v.triggerConfig || {}, p:activityTriggerProperty(v.trigger, (v.triggerConfig || {}).activityProperty)})))
       .filter(x => x.p && x.p.counts && !x.p.each && !x.p.template && x.c.repeat && x.c.op === 'lt' && countConditionComplete(x.c));
     if(!views.length) return;
@@ -2772,14 +3027,15 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     /* A blocked move kept pending on the record: what still keeps it out (each workflow and its
        triggers that hold), completing it, or dropping it. */
     blockersFor: (recordId) => {
-      const pm = (esRef.current.pendingMoves || {})[recordId], d = getDeal(recordId);
+      const pm = (esRef.current.pendingMoves || {})[recordId], d = pm && recordSeenIn(getDeal(recordId), pm.toPipeline);   // a lead's Type of Lead move: as it sits there
       if(!pm || !d) return null;
       return entryBlockers(d, {...d, stage:pm.toStage, pipeline:pm.toPipeline || d.pipeline}).map(b => ({workflowId:b.w.id, name:b.w.name || workflowTitle(dataRef.current, b.w), held:b.held.map(v => v.triggerId)}));
     },
     resumeMove: (recordId) => {
       const pm = (esRef.current.pendingMoves || {})[recordId];
       if(!pm) return null;
-      return setDealsTracked(rs => rs.map(r => r.id === recordId ? {...r, stage:pm.toStage, ...(pm.toPipeline ? {pipeline:pm.toPipeline} : {})} : r));
+      // A lead's move in the other pipeline it's in (Type of Lead): its stage there, not its own pipeline (setDealsTracked).
+      return setDealsTracked(rs => rs.map(r => r.id === recordId ? {...r, stage:pm.toStage, ...(pm.toPipeline && !(r.alsoIn || {})[pm.toPipeline] ? {pipeline:pm.toPipeline} : {})} : r));
     },
     dismissMove: (recordId) => commit(s => ({...s, pendingMoves:Object.fromEntries(Object.entries(s.pendingMoves || {}).filter(([id]) => id !== String(recordId)))})),
     // A form submission that created (or matched) a record: Form Submitted.
@@ -2807,12 +3063,13 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
        meeting, report shared, large export): each person's Notification Preset and own settings
        decide whether it goes to them and on which channels; one about a record they may not view
        isn't sent. Without `event` it goes to everyone named, in the bell. */
-    notifyUsers: (userIds, title, text, recordId, tab, event) => {
+    // `extra` (2026-11-30): more to keep on the notification (an office host request's `meetingId`).
+    notifyUsers: (userIds, title, text, recordId, tab, event, extra) => {
       const rec = recordId != null ? dealsRef.current.find(r => String(r.id) === String(recordId)) : null;
       const to = event ? notifDirectRecipients(dataRef.current, userIds || [], event, rec) : (userIds || []).map(userId => ({userId}));
       commit(s => ({...s, notifications:capNotifications([...to.map(r => ({id:wfNewId('nt'), userId:r.userId, dealId:null, dealName:title, text, at:Date.now(), read:false,
         ...(event ? {kind:event, object:'direct', channels:r.channels, by:CURRENT_USER.name} : {}),
-        ...(recordId != null ? {recordId, tab:tab || null} : {})})), ...s.notifications])}));
+        ...(recordId != null ? {recordId, tab:tab || null} : {}), ...(extra || {})})), ...s.notifications])}));
     },
     // Notifications made by the Notification Presets (notifications.jsx NotificationHost): complete, as they're kept.
     addNotifications: (list) => commit(s => ({...s, notifications:capNotifications([...(list || []).map(n => ({id:wfNewId('nt'), at:Date.now(), read:false, ...n})), ...s.notifications])})),
@@ -2883,6 +3140,13 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       const tell = (ids, text) => { const to = [...new Set(ids)].filter(u => u && u !== currentUserId(dataRef.current));
         if(to.length) commit(st => ({...st, notifications:capNotifications([...to.map(userId => ({id:wfNewId('nt'), userId, kind:'handoverAnswer', object:'direct', handoverId:id, recordId:h.recordId, dealName:h.recordName,
           by:me, text, at:Date.now(), read:false, channels:{inApp:true}})), ...st.notifications])})); };
+      /* Who may answer (2026-12-01, the audit): accept or decline — the person it's offered to; cancel —
+         whoever handed it over, the owner it's with, or someone who may assign the record's owner. */
+      const meId = currentUserId(dataRef.current);
+      if(meId && ACCESS.user){
+        if((answer === 'accept' || answer === 'decline') && meId !== h.to) return false;
+        if(answer === 'cancel' && meId !== h.byId && meId !== h.from && !(rec && ownerChangeCan(recordObjectOf(rec.id), recordObjectOf(rec.id) === 'contacts' ? {...rec, id:Number(rec.id)} : rec))) return false;
+      }
       if(answer === 'cancel'){ close('cancelled'); tell([h.to], `${me} cancelled the handover of ${h.recordName}.`); return true; }
       if(answer === 'decline'){ close('declined'); tell([h.byId, h.from], `${me} declined the handover of ${h.recordName}${reason ? `: ${reason}` : '.'}`); return true; }
       if(!rec || userIdOf(rec.owner, us) !== h.from){ close('cancelled'); return false; }
@@ -2921,6 +3185,8 @@ const STATUS_PILLS = {
   Assigned:{label:'Assigned', tone:'success'}, Unassigned:{label:'Unassigned', tone:'neutral'},
   Connected:{label:'Connected', tone:'info'},
   Active:{label:'Active', tone:'success'}, 'On Hold':{label:'On Hold', tone:'warn'}, Closed:{label:'Closed', tone:'neutral'},
+  // Leads' Status (2026-11-27 — the record types' Status pill): New, Contacted, Qualified.
+  New:{label:'New', tone:'info'}, Contacted:{label:'Contacted', tone:'info'}, Qualified:{label:'Qualified', tone:'success'},
 };
 const RUN_STATUS = {
   waiting:{label:'Waiting', tone:'info'}, running:{label:'Scheduled', tone:'info'}, awaiting:{label:'Awaiting user', tone:'warn'},
@@ -3056,7 +3322,9 @@ function WorkflowRuns({workflowId}){
   if(!ctx) return null;
   const runs = ctx.state.runs.filter(r => r.workflowId === workflowId);
   if(!runs.length) return <EmptyState compact title="No runs yet"/>;
-  const btn = (label, onClick) => <StTextAction label={label} onClick={onClick}/>;
+  // Run now, Retry, Cancel change the workflow's runs: Edit on that workflow (2026-12-01, the audit); viewing shows them only.
+  const mayRun = workflowCan('edit', workflowById(workflowId));
+  const btn = (label, onClick) => mayRun ? <StTextAction label={label} onClick={onClick}/> : null;
   return (
     <div style={{padding:'8px 24px 24px', maxWidth:880, margin:'0 auto'}}>
       {runs.map((r, i) => {
@@ -3066,6 +3334,8 @@ function WorkflowRuns({workflowId}){
             <div onClick={()=>setOpen(on ? null : r.id)} style={{display:'flex', alignItems:'center', gap:12, padding:'12px 4px', cursor:'pointer'}}>
               <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform 120ms'}}/>
               <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.dealName}</span>
+              {/* The branch that ran (a workflow with ELSE IFs). */}
+              {r.ifBranch && <span style={{fontSize:11, fontWeight:600, letterSpacing:.4, color:T.gray600, background:T.headerBg, border:`1px solid ${T.border}`, borderRadius:6, padding:'1px 6px', whiteSpace:'nowrap'}}>{r.ifBranch}</span>}
               <span style={{fontSize:12, color:T.gray600, whiteSpace:'nowrap'}}>{r.status === 'waiting' ? `Checks ${fmtWhen(r.checkAt)}` : fmtWhen(r.startedAt || r.createdAt)}</span>
               <span style={{fontSize:12, color:T.gray400, whiteSpace:'nowrap'}}>v{r.version}</span>
               <StatusPill status={r.reverted ? 'reverted' : r.status} map={RUN_STATUS}/>
@@ -3166,7 +3436,7 @@ function triggerExpectation(data, v, deal, acts, attempt){
   }
   if(v.trigger === 'stageExit') return {expected:`Stay in “${stageName}”`, current:`Left “${stageName}”`};
   if(v.trigger === 'recordCreated') return {expected:'—', current:'Record created'};
-  if(v.trigger === 'recordDuplicated') return {expected:'—', current:`Record is a ${c.duplicateType || 'duplicate'}`};
+  if(v.trigger === 'recordDuplicated') return {expected:'—', current:`Record is a ${duplicateStatusOf(deal) || duplicateTypesOf(c).join(' or ') || 'duplicate'}`};
   if(v.trigger === 'associatedRecord'){
     const x = objectName(data, c.associatedObject || '').replace(/s$/, ''), when = whenPhrase(c, v.context) || '';
     if(c.assocParam === 'notCreated') return {expected:`Associated ${x} created ${when}`, current:`No associated ${x}`};
@@ -3284,11 +3554,61 @@ function workflowExpectations(data, w, deal, acts, attempt){
   if(!rows.length) return null;
   return {expected:rows.map(r => r.expected).filter(Boolean), current:rows.map(r => r.current).filter(Boolean), join: triggersMatchAll(w) ? 'Or' : 'And'};
 }
+/* Who made a workflow (its `createdBy`: a name or an id), as a user; none known — no limit. */
+const authorOfWorkflow = (data, w) => { const by = w && w.createdBy; if(!by || by === 'System') return null;
+  return ((data && data.users) || []).find(u => u.id === by || u.name === by) || null; };
+/* May the acting user (accessAs: the workflow's author) do this automatic action on the record themselves? */
+const authorMay = (action, deal, c, data) => {
+  const object = recordObjectOf(deal.id), rec = object === 'contacts' ? {...deal, id:Number(deal.id)} : deal;
+  const propOf = (k) => (objectProperties(data || {}, object) || []).find(x => x.key === k) || {key:k};
+  switch(action.type){
+    case 'setPropertyValue': case 'clearProperty': return ((c.properties || []).filter(e => e.property)).every(e => fieldEditCan(object, rec, propOf(e.property)));
+    case 'moveStageForward': case 'moveStageBackward': case 'moveToStage': return stageMoveCan(object, rec, c.pipeline || deal.pipeline);
+    case 'moveToPipeline': return pipelineMoveCan(object, rec);
+    case 'assignOwner': return ownerChangeCan(object, rec);
+    case 'deleteRecord': return canDeleteRecord(deal);
+    case 'mergeRecord': return recordCan(object, rec, 'merge');
+    case 'createAssociatedObject': return associatedCreateCan(object, rec);
+    case 'updateAssociatedRecord': case 'promptClearProperty': case 'promptUpdateProperty': case 'exitEmailSequence': return recordEditable(object, rec);
+    case 'createTask': return canAdd(object, rec, 'task');
+    case 'addNote': return canAdd(object, rec, 'note');
+    case 'scheduleEmail': case 'createEmailActivity': return canAdd(object, rec, 'email');
+    case 'scheduleMeeting': case 'createMeeting': return canAdd(object, rec, 'Schedule Meeting');
+    case 'addCallLog': return canAdd(object, rec, 'Log Call');
+    default: return true;   // Notify, Block Entry, Classify …: no change of the record by its author
+  }
+};
 /* Deleting a record: the signed-in user's Delete permission on its Object, as its page checks it. */
 const canDeleteRecord = (rec) => {
   if(!rec || !ACCESS.user || !ACCESS.perms) return true;
   const object = recordObjectOf(rec.id), p = ACCESS.perms[object];
   return !!(p && p.enabled && permissionCovers(p.delete, object, object === 'contacts' ? {...rec, id:Number(rec.id)} : rec));
+};
+/* A workflow's prompt (a violation's required action, a proposed owner, Edit <property>, Move to
+   <stage> …) is done only by someone whose OWN permissions allow that change (2026-12-01, decision 4 —
+   as Delete Record always was). → '' when they may, else why not. `data`: the branch's settings. */
+const promptBlockReason = (p, deal, data) => {
+  if(!p || !deal || !ACCESS.user || !ACCESS.perms) return '';
+  const object = recordObjectOf(deal.id), rec = object === 'contacts' ? {...deal, id:Number(deal.id)} : deal;
+  const propOf = (k) => (objectProperties(data || ACCESS.data || {}, object) || []).find(x => x.key === k) || {key:k};
+  const no = "You don't have permission to do this";
+  switch(p.kind){
+    case 'setProperty': case 'promptUpdateProperty': return (((p.payload || {}).entries) || []).every(e => fieldEditCan(object, rec, propOf(e.property))) ? '' : no;
+    case 'clearProperty': return (((p.payload || {}).keys) || []).every(k => fieldEditCan(object, rec, propOf(k))) ? '' : no;
+    case 'assignOwner': return ownerChangeCan(object, rec) ? '' : no;
+    case 'moveStage': { const pipe = (p.payload || {}).pipeline || deal.pipeline;
+      return stageMoveCan(object, rec, pipe) && (pipe === deal.pipeline || pipelineMoveCan(object, rec)) ? '' : no; }
+    case 'sendEmail': return canAdd(object, rec, 'email') ? '' : no;
+    case 'addNote': return canAdd(object, rec, 'note') ? '' : no;
+    case 'createTask': return canAdd(object, rec, 'task') ? '' : no;
+    case 'scheduleMeeting': case 'logMeeting': return canAdd(object, rec, 'Schedule Meeting') ? '' : no;
+    case 'logCall': return canAdd(object, rec, 'Log Call') ? '' : no;
+    case 'initiateCall': return canAdd(object, rec, 'call') ? '' : no;
+    case 'deleteRecord': return canDeleteRecord(deal) ? '' : no;
+    case 'createRecord': { const o = (p.payload || {}).object;
+      return ['contacts', 'deals', 'customers'].includes(o) ? (associatedCreateCan(object, rec) ? '' : no) : recordCreateCan(o) ? '' : no; }
+    default: return '';
+  }
 };
 /* ── Prompts ── */
 const pendingPrompts = (ctx, match) => ctx ? ctx.state.prompts.filter(p => p.status === 'pending' && match(p)) : [];
@@ -3307,17 +3627,23 @@ const dealViolations = (ctx, object = 'deals', pipelines) => openViolations(ctx,
    in that Object (or company-wide), with a trigger, and in one of those pipelines — or in none
    (then every pipeline of the Object). Objects workflows don't run on have none. */
 const applicableWorkflows = (data, object, pipelines) => !WORKFLOW_OBJECTS.includes(object) ? []
-  : (data.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && w.triggers.length
+  : (data.workflows || []).map(normalizeWorkflow).filter(w => w.active !== false && workflowAllTriggerViews(w).length
     && (!w.context.object || w.context.object === object) && (!w.context.pipeline || (pipelines || []).includes(w.context.pipeline)));
 /* A Workflow Violation names its workflow as it's called now (it keeps the name it had when raised
    if the workflow is gone), and the requirement it violates: its conditions as they held then
    (the run's reasons — e.g. "Close Date is not changed in this stage"). */
-const violationRule = (data, p) => { const raw = data && (data.workflows || []).find(x => x.id === p.workflowId), w = raw && normalizeWorkflow(raw); return (w && (w.name || workflowTitle(data, w))) || p.rule; };
+/* The branch (IF / ELSE IF) a violation, prompt or run came from — its own triggers and actions
+   (`ifBranchId` on it, else the branch holding its action, else the IF). */
+const wfBranchOf = (data, x) => { const raw = x && ((data && data.workflows) || []).find(w => w.id === x.workflowId);
+  if(!raw) return null;
+  const id = x.ifBranchId || (x.actionId && (workflowBranchOfAction(raw, x.actionId) || {}).ifBranchId);
+  return workflowIfBranch(raw, id); };
+const violationRule = (data, p) => { const raw = data && (data.workflows || []).find(x => x.id === p.workflowId), w = raw && normalizeWorkflow(raw); const base = (w && (w.name || workflowTitle(data, w))) || p.rule; return base && p.ifBranch ? `${base} · ${p.ifBranch}` : base; };
 /* A violation in one line, from its workflow: the condition that was violated (a property's value,
    a property not updated, a count), else what's required and where — "Expected Close Date was not
    updated at this stage.", "A customer must be created at the Payment Made stage." */
 function violationExplanation(data, p){
-  const raw = (data.workflows || []).find(x => x.id === p.workflowId), w = raw ? normalizeWorkflow(raw) : null;
+  const w = wfBranchOf(data, p);
   const object = recordObjectOf(p.dealId), single = (o) => objectName(data, o).replace(/s$/, '');
   const stage = p.stage ? stageLabelOf(data, p.pipeline, p.stage) : '', at = stage ? ` at the ${stage} stage` : '';
   const sentence = (t) => t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : '';
@@ -3391,7 +3717,7 @@ function violationTargets(data, p){
   if(p.kind === 'createRecord' && pay.object) tabs.add(pay.object);
   if(VIOLATION_TABS[p.kind]) tabs.add(VIOLATION_TABS[p.kind]);
   // Nothing required of its own (a condition violated, a blocked entry): the condition that fired.
-  const raw = !VIOLATION_OWN_TARGET.includes(p.kind) && (data.workflows || []).find(x => x.id === p.workflowId), w = raw ? normalizeWorkflow(raw) : null;
+  const w = !VIOLATION_OWN_TARGET.includes(p.kind) ? wfBranchOf(data, p) : null;
   if(w){
     const views = workflowTriggerViews(w), texts = (p.reasons || []).map(r => r.text);
     const fired = views.filter(v => texts.includes(triggerSummary(data, v)));
@@ -3468,14 +3794,17 @@ function ViolationNotice(){
     const deal = ctx.deals.find(d => d.id === p.dealId), editProp = p.kind === 'blockEntry' && deal ? violationEditProperty(ctx.data, p) : null;
     const run = p.kind === 'blockEntry' ? (editProp ? () => setEditing({deal, prop:editProp, violation:p}) : () => ctx.openViolation(v.object, p.id))
       : p.kind === 'initiateCall' ? () => startViolationCall(ctx, p) : PROMPT_NEEDS_INPUT.includes(p.kind) ? () => ctx.openPrompt(p.id, {direct:true}) : () => ctx.api.completePrompt(p.id, {});
-    return {p, run, label: p.kind !== 'blockEntry' ? p.title : editProp ? `Edit ${editProp.label}` : 'Change Values', why:`${violationExplanation(ctx.data, p)}\n${violationRule(ctx.data, p)}`};
+    // Not theirs to do (decision 4): shown, but it does nothing and says why.
+    const blocked = p.kind === 'blockEntry' ? (editProp && deal && !fieldEditCan(recordObjectOf(deal.id), recordObjectOf(deal.id) === 'contacts' ? {...deal, id:Number(deal.id)} : deal, editProp) ? "You don't have permission to do this" : '') : promptBlockReason(p, deal, ctx.data);
+    return {p, run: blocked ? () => {} : run, blocked, label: p.kind !== 'blockEntry' ? p.title : editProp ? `Edit ${editProp.label}` : 'Change Values',
+      why: blocked || `${violationExplanation(ctx.data, p)}\n${violationRule(ctx.data, p)}`};
   });
   const shown = items.slice(0, 2), rest = items.slice(2);
   const red = {border:'1px solid #FECDCA', background:'#FEF3F2', color:'#B42318'};
   return (
     <div role="alert" style={{display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, marginBottom:14, minWidth:0}}>
       {shown.map(it => (
-        <button key={it.p.id} type="button" title={it.why} onClick={it.run} style={{...RECORD_NOTICE_PILL, ...red}}>
+        <button key={it.p.id} type="button" title={it.why} onClick={it.run} aria-disabled={it.blocked ? 'true' : undefined} style={{...RECORD_NOTICE_PILL, ...red, ...(it.blocked ? {opacity:.55, cursor:'not-allowed'} : {})}}>
           <Icon name={PROMPT_ICON[it.p.kind] || 'warningCircle'} size={13} color={VIOLATION_RED}/>
           <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{it.label}</span>
         </button>
@@ -3502,19 +3831,21 @@ const recordAutomations = (ctx, recordId) => !ctx || recordId == null ? [] : ctx
   .sort((a, b) => (b.startedAt || b.createdAt || 0) - (a.startedAt || a.createdAt || 0));
 const automationRevertible = (r) => automationSteps(r).some(st => st.effects.some(e => ['property', 'record', 'notification', 'activityRemoved', 'merge'].includes(e.kind) || (e.kind === 'activity' && !(e.type === 'email' && e.status !== 'scheduled'))));
 const automationLine = (data, r) => { const raw = (data.workflows || []).find(x => x.id === r.workflowId), w = raw && normalizeWorkflow(raw);
-  return `${(w && (w.name || workflowTitle(data, w))) || 'Workflow'} · ${automationSteps(r).map(st => st.result).filter(Boolean).join(' · ')}`; };
+  return `${(w && (w.name || workflowTitle(data, w))) || 'Workflow'}${r.ifBranch ? ` · ${r.ifBranch}` : ''} · ${automationSteps(r).map(st => st.result).filter(Boolean).join(' · ')}`; };
 function AutomationNotice({recordId}){
   const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
   const [more, setMore] = React.useState(false);
   const list = recordAutomations(ctx, recordId);
   if(!list.length) return null;
-  const may = workflowCan('revert');
+  // Revert, by the workflow's section (Edit Permissions → Workflows, 2026-11-26).
+  const may = (r) => workflowCan('revert', workflowById(r.workflowId));
   const revert = (r) => { ctx.api.revertRun(r.id); if(hub) hub.toast('Workflow reverted'); };
-  const revertBtn = (r) => may && automationRevertible(r) && (
+  const revertBtn = (r) => may(r) && automationRevertible(r) && (
     <button type="button" onClick={(e)=>{ e.stopPropagation(); revert(r); }} className={LINK_CLASS} style={{flexShrink:0, border:'none', background:'transparent', padding:0, fontSize:12.5, fontWeight:600, color:T.attioText, cursor:'pointer',
       fontFamily:'inherit'}}>Revert</button>
   );
-  const hideBtn = (r) => (
+  // Hide takes the line away for everyone: with Revert on that workflow, as Revert (2026-12-01, the audit).
+  const hideBtn = (r) => may(r) && (
     <button type="button" title="Hide" aria-label="Hide" onClick={(e)=>{ e.stopPropagation(); ctx.api.hideAutomation(r.id); }}
       style={{flexShrink:0, width:20, height:20, borderRadius:6, border:'none', background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0}}>
       <Icon name="close" size={11} color={T.gray600}/>
@@ -3618,7 +3949,7 @@ const eventBtnLocked = {background:'#F5F5F5', color:T.gray400, border:`1px solid
    remedies sit beside the workflow's own action — Create … / Associate an existing …; the violation
    resolves once one is linked. */
 const violationAssociatedRemedy = (ctx, p) => {
-  const w = ctx && getWorkflowFrom(ctx.data, p.workflowId), d = ctx && ctx.deals.find(x => x.id === p.dealId);
+  const w = ctx && wfBranchOf(ctx.data, p), d = ctx && ctx.deals.find(x => x.id === p.dealId);
   const v = w && d && workflowTriggerViews(w).find(x => x.trigger === 'associatedRecord' && x.triggerConfig.assocParam === 'notCreated' && x.triggerConfig.associatedObject);
   return v && !associatedRecordsOf(d, v.triggerConfig.associatedObject, ctx.deals).length ? {deal:d, object:v.triggerConfig.associatedObject} : null;
 };
@@ -3727,8 +4058,8 @@ function WorkflowEventModal({title, tone, facts, name, rule, sectionTitle, child
    can't be told ('unknown'). */
 function eventFacts(ctx, {dealId, workflowId, runId, trace, stepId, actionId}){
   const run = runId ? ctx.state.runs.find(r => r.id === runId) : null;
-  const raw = (ctx.data.workflows || []).find(x => x.id === (workflowId || (run && run.workflowId)));
-  const w = raw ? normalizeWorkflow(raw) : null;
+  // The branch that ran (IF / ELSE IF), else the one holding the action.
+  const w = wfBranchOf(ctx.data, {workflowId:workflowId || (run && run.workflowId), ifBranchId:run && run.ifBranchId, actionId});
   const deal = ctx.deals.find(d => d.id === dealId) || null;
   const acts = deal ? ((ctx.activities || {})[deal.id] || []) : [];
   let shown = trace || (run && run.trace) || null;
@@ -3948,16 +4279,21 @@ function remedyLabel(rm, name){
 /* Create … / Associate an existing … — the remedy for a missing associated record: a new one in its
    own form (linked to the record, as Create Associated Record does), or an existing one free to link. */
 function AssociatedRecordForm({deal, object, link, onClose}){
-  const ctx = useWorkflowEngineCtx();
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
   const [pick, setPick] = React.useState('');
-  if(!ctx) return null;
+  /* The person's own permission (decision 4): a new associated record — Create Associated Record on this
+     record (decision 1); an existing one linked — Edit on this record (decision 2). */
+  const recObj = recordObjectOf(deal.id), rec = recObj === 'contacts' ? {...deal, id:Number(deal.id)} : deal;
+  const denied = link ? !recordEditable(recObj, rec) : !associatedCreateCan(recObj, rec);
+  React.useEffect(() => { if(denied){ if(hub) hub.toast("You don't have permission to do this"); onClose(); } }, [denied]);
+  if(!ctx || denied) return null;
   const data = ctx.data, noun = objectName(data, object).replace(/s$/, '');
   if(!link) return ReactDOM.createPortal(
     <ContactFormModal mode="add" initial={{name:deal.name || '', owner:deal.owner || ''}} properties={objectFormProperties(data, object)} owners={ownerUserOptions(data.users)}
-      stages={CONTACT_TYPE_STAGES.map(s => s.value)} optionsFor={['deals', 'customers'].includes(object) ? pipelineFormOptions(data, object) : undefined}
-      adjust={['deals', 'customers'].includes(object) ? pipelineFormAdjust(data, object) : undefined}
+      stages={CONTACT_TYPE_STAGES.map(s => s.value)} optionsFor={RECORD_OBJECTS.includes(object) ? pipelineFormOptions(data, object) : undefined}
+      adjust={RECORD_OBJECTS.includes(object) ? pipelineFormAdjust(data, object) : undefined}
       noun={noun.toLowerCase()} zIndex={210} onCancel={onClose} onSave={(vals)=>{ ctx.api.createAssociated(deal.id, object, vals); onClose(); }}/>, document.body);
-  const options = linkableRecords(deal, object, ctx.deals).map(r => recordOption(r, {value:String(r.id), label:r.name || String(r.id)}));
+  const options = linkableRecords(deal, object, ctx.deals).filter(r => recordSeen(object, r.id)).map(r => recordOption(r, {value:String(r.id), label:r.name || String(r.id)}));   // only records they may see
   return ReactDOM.createPortal(
     <div style={{position:'relative', zIndex:210}}>
       <StModal title={`Associate ${noun.toLowerCase()}`} primary="Associate" canSubmit={!!pick} onCancel={onClose} onSubmit={()=>{ ctx.api.associateExisting(deal.id, pick); onClose(); }}>
@@ -4124,7 +4460,7 @@ const promptDealName = (name) => <div style={{fontSize:15, fontWeight:600, color
    not changed in this stage"): the watched property of its Property Update trigger, if a person can
    edit it here. */
 const violationEditProperty = (data, p) => {
-  const w = (data.workflows || []).find(x => x.id === p.workflowId);
+  const w = wfBranchOf(data, p);
   const v = w && workflowTriggerViews(w).find(x => x.trigger === 'propertyUpdate' && x.triggerConfig.property);
   const prop = v && objectProperties(data, recordObjectOf(p.dealId)).find(x => x.key === v.triggerConfig.property);
   return prop && !prop.auto && !['Pipeline', 'Pipeline stage'].includes(prop.type) ? prop : null;
@@ -4135,7 +4471,7 @@ const violationEditProperty = (data, p) => {
    and the violation is cleared with the confirmation recorded. */
 /* `confirmable`: the condition is about the property being updated (Is changed / Is not changed) —
    "the same" can be confirmed (a violation's: from its workflow). */
-const watchesPropertyChange = (data, p, key) => { const raw = ((data && data.workflows) || []).find(w => w.id === p.workflowId);
+const watchesPropertyChange = (data, p, key) => { const raw = wfBranchOf(data, p);
   return !!raw && workflowTriggerViews(raw).some(v => v.trigger === 'propertyUpdate' && v.triggerConfig.property === key && isChangeOp(v.triggerConfig.op)); };
 function EditPropertyModal({deal, prop, violation, onClose, confirmable: confirmableProp}){
   const ctx = useWorkflowEngineCtx();
@@ -4144,6 +4480,8 @@ function EditPropertyModal({deal, prop, violation, onClose, confirmable: confirm
   const [value, setValue] = React.useState(current);
   const [sameValue, setSameValue] = React.useState(false);
   const save = () => {
+    // The person's own permission for this value (decision 4): a stage through Pipelines, the owner through Assign Owner, a value through Edit.
+    { const object = recordObjectOf(deal.id); if(!fieldEditCan(object, object === 'contacts' ? {...deal, id:Number(deal.id)} : deal, prop)){ onClose(); return; } }
     if(sameValue){ if(violation) ctx.api.confirmUnchanged(violation.id, prop.key); else ctx.api.confirmPropertySame(deal.id, prop.key); onClose(); return; }
     const err = validatePropertyValue(prop, value);
     if(err) return;
@@ -4164,13 +4502,13 @@ function EditPropertyModal({deal, prop, violation, onClose, confirmable: confirm
       )}
     </StModal>, document.body);
 }
-/* A deal's marker, on its board card and beside its name in the table: its violations (red), with
+/* A record's marker (Leads, Deals, Customers alike), on its board card and beside its name in the table: its violations (red), with
    their count. One opens its modal; several list first. The list floats (fixed, portalled — like ActionsMenu) so the board column can't clip it. */
 function DealPromptMarker({dealId}){
   const ctx = useWorkflowEngineCtx();
   const [menu, setMenu] = React.useState(null);   // {top, left}
   const violationBtn = React.useRef(null), menuRef = React.useRef(null);
-  const violations = openViolations(ctx, p => p.dealId === dealId);
+  const violations = openViolations(ctx, p => sameId(p.dealId, dealId));   // a lead's id is a number, kept as written
   const list = menu ? violations : [];
   React.useEffect(() => {
     if(!menu) return;
@@ -4180,7 +4518,7 @@ function DealPromptMarker({dealId}){
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
   }, [menu]);
   React.useEffect(() => { if(menu && !list.length) setMenu(null); }, [list.length]);
-  const pending = ctx && (ctx.state.pendingMoves || {})[dealId];
+  const pending = ctx && (ctx.state.pendingMoves || {})[String(dealId)];
   if(!violations.length && !pending) return null;
   const W = 300, t = VIOLATION_TONE;
   /* View: the violation's workflow diagram, its conflict highlighted (the Violations panel's diagram,
@@ -4270,7 +4608,7 @@ function ViolationsButton({active, onClick, object = 'deals', pipelines}){
    opens their table (OwnerAssignmentsPanel). Selecting a card shows how its workflow evaluated the record on the
    left, over the page (ViolationTracePane); selecting it again, or closing, returns to the page. */
 function ViolationPanel({onClose, object = 'deals', pipelines}){
-  const ctx = useWorkflowEngineCtx();
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
   const focus = ctx && ctx.violationFocus;
   /* `selected`: the card chosen — its record is highlighted where the page shows it (Board card or
      table row). `viewing`: the violation whose workflow diagram is open (View on the record's
@@ -4293,7 +4631,8 @@ function ViolationPanel({onClose, object = 'deals', pipelines}){
   const every = dealViolations(ctx, object, pipelines).sort((a, b) => b.createdAt - a.createdAt);
   // Proposed owners (Assign Record Owner · Track Violations) are one card — Owner Assignments — not one each.
   const owners = every.filter(p => p.kind === 'assignOwner'), list = every.filter(p => p.kind !== 'assignOwner');
-  const resolve = (p) => p.kind === 'initiateCall' ? startViolationCall(ctx, p) : PROMPT_NEEDS_INPUT.includes(p.kind) ? ctx.openPrompt(p.id, {direct:true}) : ctx.api.completePrompt(p.id, {});
+  const resolve = (p) => { const why = promptBlockReason(p, ctx.deals.find(d => d.id === p.dealId), ctx.data); if(why) return hub && hub.toast && hub.toast(why);
+    return p.kind === 'initiateCall' ? startViolationCall(ctx, p) : PROMPT_NEEDS_INPUT.includes(p.kind) ? ctx.openPrompt(p.id, {direct:true}) : ctx.api.completePrompt(p.id, {}); };
   const current = list.find(p => p.id === viewing) || null;
   // Choosing a card: its record is pointed out on the page (the diagram, if open, closes so the page shows).
   const select = (id) => { setViewing(null); setSelected(s => s === id ? null : id); };
@@ -4345,13 +4684,15 @@ function OwnerAssignmentsPanel({violations, object, onClose}){
   const users = [...new Set(violations.map(p => p.payload.to))].map(id => ({value:id, label:nameOf(id)})).sort((a, b) => a.label.localeCompare(b.label));
   const rows = violations.filter(p => !user || p.payload.to === user);
   const noun = typeSingular(object, 'Record'), plural = typePlural(object, 'Records');
-  const approve = () => { const n = rows.length; rows.forEach(p => ctx.api.completePrompt(p.id, {}));
-    if(hub) hub.toast(`Owners assigned · ${n} ${(n === 1 ? noun : plural).toLowerCase()}`);
+  // Approve assigns only the records whose owner the person may assign (Assign <Record> Owner — decision 4); the others are left as proposed.
+  const approve = () => { const may = rows.filter(p => !promptBlockReason(p, ctx.deals.find(d => d.id === p.dealId), ctx.data)), n = may.length, skipped = rows.length - n;
+    may.forEach(p => ctx.api.completePrompt(p.id, {}));
+    if(hub) hub.toast(`Owners assigned · ${n} ${(n === 1 ? noun : plural).toLowerCase()}${skipped ? ` · ${skipped} skipped (no permission)` : ''}`);
     if(n === violations.length) onClose(); else setUser(''); };
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title="Owner Assignments" onClose={onClose} placement="fixed" width="min(640px, calc(100vw - 72px))" zIndex={95}
+    <CreatePanelFrame title="Owner Assignments" onClose={onClose} placement="fixed" zIndex={95}
       actions={<StCta label="Approve" disabled={!rows.length} onClick={approve}/>}>
       <div style={{display:'flex', flexDirection:'column', gap:12}}>
         <div style={{width:240}}><FormSelect value={user || 'all'} options={[{value:'all', label:'All Users'}, ...users]} ariaLabel="Filter by owner" onChange={(v)=>setUser(!v || v === 'all' ? '' : v)}/></div>
@@ -4451,8 +4792,8 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
     const initial = Object.fromEntries(Object.entries(p.payload.values || {}).map(([k, v]) => [k, ['recordOwner', 'ownerTeamLead'].includes(v) ? resolvePerson(data, deal, v) || '' : v]));
     return ReactDOM.createPortal(
       <ContactFormModal mode="add" initial={initial} properties={objectFormProperties(data, objectId)} owners={owners} stages={CONTACT_TYPE_STAGES.map(s => s.value)}
-        optionsFor={['deals', 'customers'].includes(objectId) ? pipelineFormOptions(data, objectId) : undefined}
-        adjust={['deals', 'customers'].includes(objectId) ? pipelineFormAdjust(data, objectId) : undefined}
+        optionsFor={RECORD_OBJECTS.includes(objectId) ? pipelineFormOptions(data, objectId) : undefined}
+        adjust={RECORD_OBJECTS.includes(objectId) ? pipelineFormAdjust(data, objectId) : undefined}
         noun={objectName(data, objectId).replace(/s$/, '').toLowerCase()} zIndex={210} onCancel={direct ? onClose : ()=>setCreating(false)} onSave={(vals)=>done({values:vals})}/>, document.body);
   };
   if(p.kind === 'createRecord' && direct) return recordForm();
@@ -4525,11 +4866,12 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
       <div><label style={fieldLabel}>Notes</label><textarea rows={4} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Optional — saved as a note linked to this meeting" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/></div>
     </>);
   } else if(p.kind === 'logCall'){
-    primary = 'Log Call'; can = !!callOutcome && (callOutcome !== CALL_BACK_OUTCOME || callBackReady(callBack)) && (callOutcome !== CALL_NOT_QUALIFIED_OUTCOME || !!notQualifiedReason);
+    const asksReason = callOutcome === CALL_NOT_QUALIFIED_OUTCOME && notQualifiedAsked(data);   // Not Qualified Reason switched on (2026-11-27)
+    primary = 'Log Call'; can = !!callOutcome && (callOutcome !== CALL_BACK_OUTCOME || callBackReady(callBack)) && (!asksReason || !!notQualifiedReason);
     content = (<>
       <div><label style={fieldLabel}>Call Outcome<Req/></label><FormSelect value={callOutcome} placeholder="Select outcome" options={LOG_CALL_OUTCOMES} onChange={setCallOutcome}/></div>
       {callOutcome === CALL_BACK_OUTCOME && <CallBackFields value={callBack} onChange={setCallBack}/>}
-      {callOutcome === CALL_NOT_QUALIFIED_OUTCOME && <NotQualifiedReasonField value={notQualifiedReason} onChange={setNotQualifiedReason} data={data}/>}
+      {asksReason && <NotQualifiedReasonField value={notQualifiedReason} onChange={setNotQualifiedReason} data={data}/>}
       <div><label style={fieldLabel}>Note</label><textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Optional — saved as a note linked to this call" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/></div>
     </>);
   } else if(p.kind === 'deleteRecord' && !deletable){
@@ -4563,7 +4905,7 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
 
 /* The header bell — the notification centre: the signed-in user's violations and notifications.
    Since 2026-11-23 (notifications.jsx) each notification is unread until it's clicked (a blue dot),
-   Mark All as Read reads them all, and Notification Settings opens the person's own settings; a
+   Mark All as Read reads them all, and Notification Settings opens Settings → Notifications; a
    notification's row, its actions (Open, Undo) and the panel it opens are NotificationRow and
    NotificationPanel. One a preset sent on push or email only isn't listed here. */
 function WorkflowBell(){
@@ -4607,7 +4949,7 @@ function WorkflowBell(){
           ) : <NotificationRow key={it.n.id} n={it.n} close={()=>setOpen(false)} onDetail={()=>{ setOpen(false); setDetail(it.n.id); }}/>)}
         </div>
         {hub && hub.openPage && <div style={{borderTop:`1px solid ${T.border}`, margin:'4px 2px 0', padding:'8px 8px 4px'}}>
-          <button className={LINK_CLASS} onClick={()=>{ setOpen(false); hub.openPage('settings.notifications'); }} style={{border:'none', background:'transparent', padding:0, fontSize:12.5, fontFamily:'inherit', cursor:'pointer'}}>Notification Settings</button>
+          <button className={LINK_CLASS} onClick={()=>{ setOpen(false); openSettingsPage('settings.notifications'); }} style={{border:'none', background:'transparent', padding:0, fontSize:12.5, fontFamily:'inherit', cursor:'pointer'}}>Notification Settings</button>
         </div>}
       </MenuShell>
       {detail && <NotificationPanel id={detail} onClose={()=>setDetail(null)}/>}

@@ -63,8 +63,8 @@ const serviceRow = (s) => ({...s, createdBy:creatorOf(s), price:servicePrice(s),
 /* A side panel over the page (a service, a quote, an activity on the Tools pages): the Contact
    side panel's header — its title only, no subtitle (panels carry none) — its content scrolling
    below. `divided`: a separator under the header. Escape closes it. */
-// One width for every detail panel (DETAIL_SIDE_W).
-const DETAIL_SIDE_W = 560;
+// One width for every detail panel (DETAIL_SIDE_W): the small side panel, 2/3 of the screen (2026-11-27).
+const DETAIL_SIDE_W = PANEL_SMALL;
 function PageSidePanel({title, onClose, menuItems, children, width = DETAIL_SIDE_W, divided}){
   useEscapeClose(onClose);
   return (
@@ -151,7 +151,7 @@ function ServiceFormPanel({initial, onCancel, onSave, zIndex}){
   return (
     <CreatePanelFrame title={initial ? 'Edit Service' : 'Add Service'} onClose={onCancel} zIndex={zIndex} actions={<>
       <StSecondary label="Cancel" onClick={onCancel}/>
-      <StCta label="Save" disabled={!ok} onClick={()=>ok && save()}/>
+      <StCta label="Publish Service" disabled={!ok} onClick={()=>ok && save()}/>
     </>}>
       {stack(<>
         <Field label="Name" required><input autoFocus value={s.name} onChange={e=>set({name:e.target.value})} placeholder="e.g. US NIW Petition" style={fieldText}/></Field>
@@ -201,9 +201,11 @@ function ServiceDetail({service: raw}){
 
 const SERVICE_COLUMNS = [
   {key:'name', label:'Service Name', width:240}, {key:'priceText', label:'Price', width:150, money:true}, {key:'milestoneCount', label:'Milestones', width:120},
-  {key:'description', label:'Description', width:360}, {key:'created', label:'Created', width:140}, {key:'createdBy', label:'Created By', width:170},
+  {key:'description', label:'Description', width:320}, {key:'publishedFor', label:'Published For', width:160}, {key:'owner', label:'Owner', width:160},
+  {key:'createdBy', label:'Created By', width:160}, {key:'canUse', label:'Can Use', width:110}, {key:'created', label:'Created', width:140},
 ];
-function ServicesPage(){
+// `flushTop`: first on its page (no tabs row above) — the view row starts where every Settings page does.
+function ServicesPage({flushTop}){
   const hub = useRecordHub();
   const services = hub.services, setServices = hub.setServices;
   const [form, setForm] = React.useState(null);        // {initial?}
@@ -211,6 +213,11 @@ function ServicesPage(){
   const [deleting, setDeleting] = React.useState(null);
   const can = (action, s) => templateCan('services', action, s);
   const shown = services.filter(s => can('view', s));
+  // Publish (Publish For) and Can Use (2026-11-26 — templates.jsx).
+  const [publish, publishModal] = usePublishTemplate('services', 'Service');
+  const [canUseCell, canUseModal] = useCanUse('services');
+  const [scope, setScope] = React.useState('all');   // All / My / Team / Company-wide (2026-11-27)
+  const rows = shown.filter(s => inTemplateScope(scope, s)).map(s => ({...serviceRow(s), ...templateAccessRow('services', s, hub.data)}));
   const open = shown.find(s => s.id === openId) || null;
   const quotedIn = (id) => hub.quotes.filter(q => (q.items || []).some(it => it.serviceId === id)).length;
   // Bulk Actions: Delete (as a service's Delete).
@@ -218,33 +225,37 @@ function ServicesPage(){
     remove:(ids) => { setServices(ss => ss.filter(s => !ids.includes(s.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'service')} deleted`)});
   const schema = {
     properties:SERVICE_COLUMNS, noun:'service', searchKeys:['name', 'description'], canCreateProperty:false, bulkActions:serviceBulk.bulkActions,
-    filterProps:[{key:'name', label:'Service Name', type:'text'}, {key:'price', label:'Price', type:'number'}, {key:'milestoneCount', label:'Milestones', type:'number'}],
-    selectValues:{},
+    filterProps:[{key:'name', label:'Service Name', type:'text'}, {key:'price', label:'Price', type:'number'}, {key:'milestoneCount', label:'Milestones', type:'number'},
+      {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
+    selectValues:{createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))], owner:[...new Set(rows.map(r => r.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(r => r.publishedFor))]},
     // Its name opens the editor straight away (a person who can't edit it sees its details).
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} style={{fontSize:'inherit', fontWeight:500}}
-      onOpen={()=>{ const s = shown.find(x => x.id === r.id); if(can('edit', s)){ setOpenId(null); setForm({initial:s}); } else setOpenId(r.id); }}/> : undefined,
+      onOpen={()=>{ const s = shown.find(x => x.id === r.id); if(can('edit', s)){ setOpenId(null); setForm({initial:s}); } else setOpenId(r.id); }}/>
+      : key === 'canUse' ? canUseCell(shown.find(x => x.id === r.id), r.canUse) : undefined,
     renderActions:(r) => { const s = services.find(x => x.id === r.id);
       return <RowActionsMenu title="Service Actions" width={MENU_W} items={[
         {label:'View Service', onClick:()=>setOpenId(r.id)}, ...(can('edit', s) ? [{label:'Edit Service', onClick:()=>setForm({initial:s})}] : []),
         ...(can('delete', s) ? [{label:'Delete Service', danger:true, onClick:()=>setDeleting(s)}] : [])]}/>; },
   };
-  const save = (vals) => {
-    if(form.initial) setServices(ss => ss.map(s => s.id === form.initial.id ? {...s, ...vals} : s));
-    else { const rec = newServiceRecord(vals); setServices(ss => [...ss, rec]); setOpenId(rec.id); }
-    setForm(null);
-    hub.toast(form.initial ? 'Service saved' : 'Service created');
-  };
+  const save = (vals) => { const initial = form.initial;
+    publish(initial, (where) => {
+      if(initial) setServices(ss => ss.map(s => s.id === initial.id ? {...s, ...vals, ...where} : s));
+      else { const rec = {...newServiceRecord(vals), ...where}; setServices(ss => [...ss, rec]); }
+      setForm(null);
+      hub.toast('Service published');
+    }); };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <RecordViewsModule schema={schema} rows={shown.map(serviceRow)} columns={SERVICE_COLUMNS.map(c => c.key)}
+      <RecordViewsModule flushTop={flushTop} schema={schema} rows={rows} columns={SERVICE_COLUMNS.map(c => c.key)}
         defaultViews={[{id:'svcv-all', name:'All Services', sort:{key:'name', dir:'asc'}}]}
+        scopeTabs={{items:templateScopeTabs('services', 'Services'), active:scope, onSelect:setScope}}
         actions={() => can('create') && <NewButton label="New Service" onClick={()=>{ setOpenId(null); setForm({}); }}/>}
         overlay={form ? <ServiceFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} onCancel={()=>setForm(null)} onSave={save}/>
           : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)}
           menuItems={[...(can('edit', open) ? [{label:'Edit Service', onClick:()=>setForm({initial:open})}] : []), ...(can('delete', open) ? [{label:'Delete Service', danger:true, onClick:()=>setDeleting(open)}] : [])]}>
           <ServiceDetail service={open}/>
         </DetailPanel>}/>
-      {serviceBulk.bulkModal}
+      {serviceBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Service" primary="Delete Service" danger onCancel={()=>setDeleting(null)}
         onSubmit={()=>{ setServices(ss => ss.filter(s => s.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); hub.toast('Service deleted'); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>

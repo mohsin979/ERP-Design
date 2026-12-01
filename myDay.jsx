@@ -131,8 +131,12 @@ function myDayLists(hub, me){
   const now = Date.now(), days = (t) => Math.floor((now - t) / MYDAY_DAY);
   const hasOpenTask = (acts) => acts.some(a => a.type === 'task' && isTaskOpen(a));
 
+  /* Spring's order, its "Strong fit" reasons, its reminders and signals are Spring features (2026-12-01,
+     decision 16): with Spring off for the person, To Contact is newest first with no reasons, and
+     Follow-ups is their tasks only. */
+  const spring = springCan();
   // To Contact
-  const profile = springProfile(R.contacts, R.customers);
+  const profile = spring ? springProfile(R.contacts, R.customers) : null;
   const fresh = [], unanswered = [], reached = [];
   leads.forEach(l => {
     const acts = actsOf('contacts', l.id), touch = latestTouch(acts);
@@ -140,6 +144,7 @@ function myDayLists(hub, me){
     const tries = leadTries(acts), created = new Date(l.createdAt || l.created).getTime() || 0;
     if(tries >= MYDAY_TRIES) return unanswered.push({key:`l${l.id}`, object:'contacts', record:l, group:'unanswered', sub:`${tries} tries`, created,
       lastTry:Math.max(0, ...acts.filter(a => a.type === 'call').map(a => new Date(a.at).getTime() || 0))});
+    if(!spring) return fresh.push({key:`l${l.id}`, object:'contacts', record:l, created, score:0, rank:0, fit:null, lead:'', sub:''});
     const incomplete = leadFormIncomplete(l), fit = springFit(profile, l);
     fresh.push({key:`l${l.id}`, object:'contacts', record:l, created, score:fit.score, rank: incomplete ? 3 : fit.level === 'strong' ? 0 : fit.level === 'good' ? 1 : 2,
       fit: incomplete ? null : fit.level, lead: incomplete || !fit.level ? '' : fit.level === 'strong' ? 'Strong fit' : 'Good fit', sub: incomplete ? 'Form incomplete' : fit.why.join(', ')});
@@ -197,6 +202,7 @@ function myDayLists(hub, me){
     if(r && d >= MYDAY_SIGNAL_DAYS && d <= MYDAY_STALE_DAYS && (myDayLast(actsOf(q.object, r.id)) || 0) <= t + 3600000) signal(q.object, r, {signal:'quoteQuiet', lead:'Quote not answered', sub:`Sent ${d} days ago`, quote:q, at:t}); });
   const signalRows = [...signals.values()].sort((a, b) => b.at - a.at);
   // Today's tasks, then the signals (they're about now), then the overdue tasks, then the reminders.
+  if(!spring) return {toContact, followUps:[...tasks.filter(x => !x.overdue), ...tasks.filter(x => x.overdue)], contacted};
   return {toContact, followUps:[...tasks.filter(x => !x.overdue), ...signalRows, ...tasks.filter(x => x.overdue), ...reminders.filter(x => !signals.has(`${x.object}:${x.record.id}`))], contacted};
 }
 
@@ -218,8 +224,9 @@ function myDayCounts(hub, me){
              calls made; Qualified, out of the connected.
      Deals:  Quotes Sent, out of the qualified; Deals Won, out of the quotes sent.
    A number with nothing before it yet stands alone. Then, where the person chose them (Layout
-   Settings), any of their own dashboard KPIs read for today — up to MYDAY_KPI_MAX numbers in all. */
-const MYDAY_KPI_MAX = 6;
+   Settings), any of their own dashboard KPIs read for today. Since 2026-11-26 the row is the Work Trail
+   widget (the five numbers, always together) and KPIs are cards (myDayConfig below). */
+const MYDAY_KPI_MAX = 5;   // KPI cards on My Day (2026-11-26: five; it was six numbers)
 const MYDAY_GROUPS = [{id:'leads', label:'Leads', ids:['calls', 'connected', 'qualified']}, {id:'deals', label:'Deals', ids:['quotes', 'won']}];
 const MYDAY_OUT_OF = {connected:'calls', qualified:'connected', quotes:'qualified', won:'quotes'};   // each number's "of": the step before it
 // Each number's mark (2026-11-23): its icon in its own colour — the coloured mark the widgets carry; a KPI of the person's own gets the grey gauge.
@@ -299,7 +306,7 @@ function MyDayBrief({hub, me, row, onClose}){
   const draft = () => { onClose(); hub.composeEmail({object, id:record.id, ...(row.signal === 'replied' && row.email ? {replyTo:row.email} : {}), draft:myDayDraft(row, me)}); };
   const section = (label, children) => <div style={{display:'flex', flexDirection:'column', gap:6}}><span style={settingsSectionLabel}>{label}</span>{children}</div>;
   return (
-    <PageSidePanel title="Brief" onClose={onClose} divided>
+    <PageSidePanel width={560} title="Brief" onClose={onClose} divided>
       <div style={{flex:1, overflowY:'auto', padding:'18px 20px 24px', display:'flex', flexDirection:'column', gap:22}}>
         {/* Spring's brief: the person on Spring's slight orange ground, its mark at the right (2026-11-23). */}
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'12px 14px', borderRadius:12, background:SPRING.tint, border:`1px solid ${SPRING.line}`}}>
@@ -369,7 +376,7 @@ function MyDayRow({order, avatar, name, onOpen, lead, leadTone, sub, right, righ
         {right && <span style={{fontSize:12.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:'100%'}}>{right}</span>}
         {rightSub && <span style={{fontSize:12, color:T.attioMuted, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{rightSub}</span>}
       </div>}
-      {(actions || []).map(a => <MyDayAction key={a.label} {...a}/>)}
+      {(actions || []).filter(Boolean).map(a => <MyDayAction key={a.label} {...a}/>)}
     </div>
   );
 }
@@ -383,8 +390,10 @@ function MyDayWidget({hub, title = 'My Day'}){
   const page = useDashList(items, (x) => x.kind === 'task' ? `${x.name} ${x.sub}` : `${x.name || (x.record && x.record.name) || ''} ${x.sub || ''}`, tab);
   const open = (x) => hub.openRecord(x.object, x.record.id);
   const call = (x) => ({icon:'call', label:'Call', onClick:() => hub.startCall({object:x.object, id:x.record.id})});
-  const briefOf = (x) => ({spring:true, label:'Brief', onClick:() => setBrief(x)});   // Spring's brief, with its Draft Email
-  const addTask = (x) => { hub.add(x.object, x.record.id, {type:'task', source:'you', by:CURRENT_USER.name, title:`Follow up with ${x.record.name}`, description:'', status:'notStarted', taskType:'To-do',
+  // Spring's brief, with its Draft Email — only with Spring → My Day Brief & Draft Email (Edit Permissions).
+  const briefOf = (x) => springCan('myDay') ? {spring:true, label:'Brief', onClick:() => setBrief(x)} : null;
+  const addTask = (x) => { if(!canAdd(x.object, x.record, 'task')) return hub.toast("You can't add a task on this record");   // Tools → Tasks → Create (2026-12-01)
+    hub.add(x.object, x.record.id, {type:'task', source:'you', by:CURRENT_USER.name, title:`Follow up with ${x.record.name}`, description:'', status:'notStarted', taskType:'To-do',
     assignee:me.name, ...taskDueValue(ymdOf(new Date()), '')}); hub.toast('Task added'); };
   const face = (x) => <RecordAvatar name={x.record.name} photo={x.record.photo} size={34}/>;
   const taskMark = (x) => <span aria-hidden="true" style={{width:34, height:34, borderRadius:9999, background: x.overdue ? '#FEF3F2' : T.headerBg, display:'inline-flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
@@ -459,6 +468,7 @@ function myDayPayments(hub, me){
   const by = ymdOf(end), today = ymdOf(new Date());
   return (hub.accounting || []).filter(s => !s.frozen).flatMap(s => { const record = ((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId));
     if(!record || record.owner !== me.id || recordStageType(s.object, record) === 'lost') return [];   // a lost record isn't chased for payment here
+    if(!paymentTermsCan('view', s.object, record)) return [];   // only plans they may view (2026-12-01, the audit)
     return livePayments(s).filter(i => i.dueDate && i.dueDate <= by && installmentState(s, i).status !== 'paid')
       .map(i => ({key:`${s.id}:${i.id}`, object:s.object, record, due:i.dueDate, overdue:i.dueDate < today, amount:installmentState(s, i).outstanding, currency:scheduleCurrency(s), description:i.description || ''})); })
     .sort((a, b) => (b.overdue - a.overdue) || a.due.localeCompare(b.due));
@@ -638,7 +648,7 @@ function MyDayNoResponse({hub, me}){
   const items = React.useMemo(() => myDayNoResponse(hub, me), [hub.activities, hub.records, me.id]);
   return <MyDayList title="No Response" icon={MYDAY_ICONS.noResponse} items={items} textOf={(x) => `${x.record.name} ${x.lead}`} empty="Everyone has answered"
     row={(x) => <MyDayRow key={x.key} avatar={<RecordAvatar name={x.record.name} photo={x.record.photo} size={34}/>} name={x.record.name} onOpen={()=>hub.openRecord(x.object, x.record.id)}
-      lead={x.lead} sub={x.sub} actions={[{spring:true, label:'Brief', onClick:()=>setBrief({...x, kind:'reminder'})}, {icon:'call', label:'Call', onClick:()=>hub.startCall({object:x.object, id:x.record.id})}]}/>}>
+      lead={x.lead} sub={x.sub} actions={[...(springCan('myDay') ? [{spring:true, label:'Brief', onClick:()=>setBrief({...x, kind:'reminder'})}] : []), {icon:'call', label:'Call', onClick:()=>hub.startCall({object:x.object, id:x.record.id})}]}/>}>
     {brief && <MyDayBrief hub={hub} me={me} row={brief} onClose={()=>setBrief(null)}/>}
   </MyDayList>;
 }
@@ -678,39 +688,58 @@ function MyDayCallNext({hub}){
   );
 }
 
-/* ── My Day, the page: its layout (2026-11-20) ── each person's own, set in Layout Settings (kept with
-   their dashboard: overviewSettings.userMyDay[<user ID>]): which numbers show in the top row — the
-   day numbers and any of their own KPIs, up to MYDAY_KPI_MAX — and which widgets, in what order
-   (dragged in the list). My Calendar lists the meetings, so Meetings Today starts hidden. */
+/* ── My Day's own widgets (2026-11-20) ── in Layout Settings with Work Trail and the Personal dashboard
+   widgets (myDayWidgetCatalog). My Calendar lists the meetings, so Meetings Today starts hidden. */
 const MYDAY_WIDGETS = [{id:'timeClock', label:'Time Clock', width:1}, {id:'myDay', label:'My Day', width:2}, {id:'calendar', label:'My Calendar', width:1}, {id:'commission', label:'Commission', width:1, money:true},
   {id:'noResponse', label:'No Response', width:1}, {id:'payments', label:'Payments Due', width:1, money:true}, {id:'meetings', label:'Meetings Today', width:1, hidden:true},
   {id:'taggedNotes', label:'Tagged Notes', width:1, hidden:true}];   // Tagged Notes shows itself while there's a tag to open (MyDayPage)
-const myDayKpiOffer = () => dashOffer().kpis.filter(sl => dashSlotOf(sl).level === 'personal').map(sl => `kpi:${dashSlotOf(sl).id}`);
-function myDayConfig(raw, kpiOffer){
-  const all = [...MYDAY_METRICS.map(m => `day:${m.id}`), ...kpiOffer];
-  const kpis = raw && Array.isArray(raw.kpis) ? raw.kpis.filter((id, i, list) => all.includes(id) && list.indexOf(id) === i).slice(0, MYDAY_KPI_MAX) : MYDAY_METRICS.map(m => `day:${m.id}`);
-  const saved = ((raw && raw.widgets) || []).filter(w => MYDAY_WIDGETS.some(d => d.id === w.id)).map(w => ({id:w.id, hidden:!!w.hidden, ...(w.hiddenAt ? {hiddenAt:w.hiddenAt} : {})}));
-  return {kpis, widgets:[...saved, ...MYDAY_WIDGETS.filter(d => !saved.some(w => w.id === d.id)).map(d => ({id:d.id, hidden:!!d.hidden}))]};
+/* ── My Day's layout (2026-11-26, Mohsin) ── My Day stays as it was, and its Layout Settings also offer
+   everything Analytics had (the Analytics page is gone):
+     KPIs    — the dashboard's KPI cards at the Personal level (the big blue one first, then grey),
+               up to MYDAY_KPI_MAX, read over the period picked above them, with the cards / graph switch;
+     Widgets — Work Trail (the day's numbers — Calls, Connected, Qualified · Quotes Sent, Deals Won —
+               one widget, the whole width), My Day's own (Time Clock, My Day, My Calendar …) and every
+               Personal dashboard widget (My Goals, My Velocity, Deal Won, Deal Lost, My Tasks …).
+   By default only what My Day had shows (Work Trail first); the rest is there, unticked. What's on
+   offer is the person's My Day permissions (Edit Permissions → My Day). Kept per person
+   (overviewSettings.userMyDay[<user ID>], `v` 2); a layout saved before — its numbers and own KPIs
+   in one list — is read in once: Work Trail shown if it had day numbers, its KPIs as cards. */
+const MYDAY_WORK_TRAIL = {id:'workTrail', label:'Work Trail', width:3};
+// Every KPI card My Day can have: the Personal level's (dashboard.jsx DASH_KPI_DEFS) — slot keys "personal/<id>".
+const myDayKpiCatalog = () => DASH_KPI_DEFS.filter(k => dashLevelsOf(k).includes('personal') && dashKpiHere(k) && dashKpiVisible(k)).map(k => ({id:dashSlot('personal', k.id), label:dashLabel(k, 'personal'), group:k.group}));
+// Every widget My Day can have: Work Trail, its own, the Personal dashboard widgets ("dash:<id>"; the Time Clock and My Day are its own already).
+const myDayWidgetCatalog = () => [MYDAY_WORK_TRAIL, ...MYDAY_WIDGETS,
+  ...DASH_WIDGET_DEFS.filter(w => dashLevelsOf(w).includes('personal') && !['timeClock', 'myDay'].includes(w.id) && dashWidgetVisible(w)).map(w => ({id:`dash:${w.id}`, label:dashLabel(w, 'personal'), width:w.width, hidden:true}))];
+const myDayKpiOffer = () => myDayKpiCatalog().map(k => k.id).filter(id => myDayKpiCan(id));
+function myDayConfig(raw, kpiOffer, widgetOffer){
+  const old = raw && raw.v !== 2 && Array.isArray(raw.kpis) ? raw.kpis : null;
+  const kpis = (old ? old.filter(id => id.startsWith('kpi:')).map(id => dashSlot('personal', id.slice(4))) : (raw && Array.isArray(raw.kpis) ? raw.kpis : []))
+    .filter((id, i, list) => kpiOffer.includes(id) && list.indexOf(id) === i).slice(0, MYDAY_KPI_MAX);
+  const savedW = ((raw && raw.widgets) || []).filter(w => widgetOffer.some(d => d.id === w.id)).map(w => ({id:w.id, hidden:!!w.hidden, ...(w.hiddenAt ? {hiddenAt:w.hiddenAt} : {})}));
+  // Work Trail: first, shown — unless a layout from before had none of the day's numbers.
+  const trail = savedW.some(w => w.id === MYDAY_WORK_TRAIL.id) ? [] : widgetOffer.some(d => d.id === MYDAY_WORK_TRAIL.id) ? [{id:MYDAY_WORK_TRAIL.id, hidden: !!old && !old.some(id => id.startsWith('day:'))}] : [];
+  const rest = widgetOffer.filter(d => d.id !== MYDAY_WORK_TRAIL.id && !savedW.some(w => w.id === d.id)).map(d => ({id:d.id, hidden:!!d.hidden}));
+  return {v:2, kpis, widgets:[...trail, ...savedW, ...rest]};
 }
-function MyDaySettingsModal({config, kpiOffer, widgetOk, onApply, onClose}){
+function MyDaySettingsModal({config, kpiOffer, widgetOffer, widgetOk, onApply, onClose}){
   const [section, setSection] = React.useState('kpis');
   const [draft, setDraft] = React.useState(config);
   const toggleKpi = (id) => setDraft(d => d.kpis.includes(id) ? {...d, kpis:d.kpis.filter(x => x !== id)} : d.kpis.length >= MYDAY_KPI_MAX ? d : {...d, kpis:[...d.kpis, id]});
   const widgets = draft.widgets.filter(w => widgetOk(w.id));
   const drag = useDragReorder((from, to) => setDraft(d => { const ids = moveItem(widgets.map(w => w.id), from, to); let k = 0;
     return {...d, widgets:d.widgets.map(w => widgetOk(w.id) ? d.widgets.find(x => x.id === ids[k++]) : w)}; }));
-  const group = (label, ids, labelOf) => !!ids.length && (
+  const catalog = myDayKpiCatalog();
+  const group = (label, ids) => !!ids.length && (
     <div key={label} style={{display:'flex', flexDirection:'column', gap:2, marginTop:6}}>
       <div style={{...settingsSectionLabel, padding:'8px 6px 4px'}}>{label}</div>
-      {ids.map(id => <SettingsCheckRow key={id} label={labelOf(id)} checked={draft.kpis.includes(id)} onToggle={()=>toggleKpi(id)}/>)}
+      {ids.map(id => <SettingsCheckRow key={id} label={(catalog.find(k => k.id === id) || {}).label || id} checked={draft.kpis.includes(id)} onToggle={()=>toggleKpi(id)}/>)}
     </div>);
   return (
     <SettingsModalShell title="Layout Settings" sections={{kpis:'KPIs', widgets:'Widgets'}} order={[]} onReorder={()=>{}} fixed={['kpis', 'widgets']} section={section} onSection={setSection}
       onClose={onClose} onApply={()=>onApply(draft)}
       toolbar={section === 'kpis' ? <div style={{padding:'0 20px 10px', fontSize:12.5, color:T.attioMuted}}>{draft.kpis.length} of {MYDAY_KPI_MAX} selected</div> : null}>
-      {section === 'kpis' ? [group('Today', MYDAY_METRICS.map(m => `day:${m.id}`), (id) => MYDAY_METRICS.find(m => m.id === id.slice(4)).label),
-          ...DASH_KPI_GROUPS.map(g => group(g, kpiOffer.filter(id => (dashKpiDef(id.slice(4)) || {}).group === g), (id) => dashLabel(dashKpiDef(id.slice(4)), 'personal')))]
-        : widgets.map((w, i) => { const d = MYDAY_WIDGETS.find(x => x.id === w.id);
+      {section === 'kpis' ? DASH_KPI_GROUPS.map(g => group(g, kpiOffer.filter(id => (catalog.find(k => k.id === id) || {}).group === g)))
+        : widgets.map((w, i) => { const d = widgetOffer.find(x => x.id === w.id);
           return <SettingsCheckRow key={w.id} label={d.label} checked={!w.hidden} drag={drag.props(i)} dragOver={drag.over === i}
             onToggle={()=>setDraft(c => ({...c, widgets:c.widgets.map(x => x.id === w.id ? {...x, hidden:!x.hidden} : x)}))}
             right={<span style={{fontSize:12, color:T.attioMuted, flexShrink:0}}>{dashColumns(d.width)}</span>}/>; })}
@@ -741,15 +770,19 @@ function MyDayTaggedNotes({hub, me, items}){
     row={(x) => <MyDayRow key={x.key} avatar={<RecordAvatar name={x.by || x.record.name} size={34}/>} name={x.record.name} onOpen={()=>openTaggedNote(hub, me, x)}
       lead={`${x.by || 'Someone'} tagged you${x.reply ? ' in a reply' : ''}`} sub={x.text} actions={[{icon:'notepad', label:'Open', onClick:()=>openTaggedNote(hub, me, x)}]}/>}/>;
 }
-function MyDayPage({hub}){
+/* `renderKpis(slots)`: the KPI cards block, with its period and switch; `renderDashWidget(id)`: a Personal
+   dashboard widget — both from DashboardPage, which holds the dashboard's figures. */
+function MyDayPage({hub, renderKpis, renderDashWidget}){
   const me = accessUser() || (hub.data.users || []).find(u => u.name === CURRENT_USER.name) || null;
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   if(!me) return null;
   const money = typeof accountingViewAny !== 'function' || accountingViewAny();
   const hasCommission = typeof commissionSlabs === 'function' && commissionSlabs(hub.data).length > 0;
-  const widgetOk = (id) => { const d = MYDAY_WIDGETS.find(x => x.id === id); return !!d && (!d.money || money) && (id !== 'commission' || hasCommission); };
+  // What the person's My Day permissions offer (Edit Permissions → My Day).
+  const widgetOffer = myDayWidgetCatalog().filter(d => myDayWidgetCan(d.id));
+  const widgetOk = (id) => { const d = widgetOffer.find(x => x.id === id); return !!d && (!d.money || money) && (id !== 'commission' || hasCommission); };
   const kpiOffer = myDayKpiOffer(), key = dashUserKey(me);
-  const saved = myDayConfig((((hub.overviewSettings || {}).userMyDay) || {})[key], kpiOffer);
+  const saved = myDayConfig((((hub.overviewSettings || {}).userMyDay) || {})[key], kpiOffer, widgetOffer);
   /* Tagged Notes shows itself: while there's a tag to open — unless the person hid it since the
      latest one (`hiddenAt`). Layout Settings sees it as it is on the page. */
   const tagged = React.useMemo(() => myTaggedNotes(hub, me), [hub.activities, hub.records, me.id]);
@@ -759,17 +792,20 @@ function MyDayPage({hub}){
     widgets:c.widgets.map(w => w.id !== 'taggedNotes' ? w : w.hidden ? {...w, hiddenAt: tagShown ? Date.now() : (tagRow.hiddenAt || 0)} : {id:w.id, hidden:false})}}}));
   const render = {timeClock:() => <DashTimeClock hub={hub}/>, myDay:() => <MyDayWidget hub={hub}/>, calendar:() => <MyDayCalendar hub={hub} me={me}/>, commission:() => <MyDayCommission hub={hub} me={me}/>,
     noResponse:() => <MyDayNoResponse hub={hub} me={me}/>, payments:() => <MyDayPayments hub={hub} me={me}/>, meetings:() => <MyDayMeetings hub={hub} me={me}/>,
-    taggedNotes:() => <MyDayTaggedNotes hub={hub} me={me} items={tagged}/>};
-  const items = config.widgets.filter(w => !w.hidden && widgetOk(w.id)).map(w => { const d = MYDAY_WIDGETS.find(x => x.id === w.id); return {id:d.id, width:d.width, label:d.label, render:render[d.id]}; });
+    taggedNotes:() => <MyDayTaggedNotes hub={hub} me={me} items={tagged}/>,
+    // Work Trail: the day's five numbers, together (they were My Day's top row).
+    workTrail:() => <MyDayCounts hub={hub} me={me} shown={MYDAY_METRICS.map(m => `day:${m.id}`)}/>};
+  const items = config.widgets.filter(w => !w.hidden && widgetOk(w.id)).map(w => { const d = widgetOffer.find(x => x.id === w.id);
+    return {id:d.id, width:d.width, label:d.label, render: d.id.startsWith('dash:') ? () => renderDashWidget && renderDashWidget(d.id.slice(5)) : render[d.id]}; });
   return (<>
     <div style={{display:'flex', alignItems:'center', gap:10}}>
       <span style={{flex:1, fontSize:13, color:T.attioMuted}}>{new Date().toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}</span>
       <ViewSettingsButton onClick={()=>setSettingsOpen(true)}/>
     </div>
-    <MyDayCounts hub={hub} me={me} shown={config.kpis}/>
+    {config.kpis.length > 0 && renderKpis && renderKpis(config.kpis)}
     <DashWidgetGrid items={items} ctx={{}}/>
-    {settingsOpen && <MyDaySettingsModal config={config} kpiOffer={kpiOffer} widgetOk={widgetOk} onClose={()=>setSettingsOpen(false)} onApply={(c)=>{ save(c); setSettingsOpen(false); }}/>}
+    {settingsOpen && <MyDaySettingsModal config={config} kpiOffer={kpiOffer} widgetOffer={widgetOffer} widgetOk={widgetOk} onClose={()=>setSettingsOpen(false)} onApply={(c)=>{ save(c); setSettingsOpen(false); }}/>}
   </>);
 }
 
-Object.assign(window, {myDaySampleLeads, leadStageByReach, leadTries, springProfile, springFit, leadFormIncomplete, myDayLists, MyDayWidget, MyDayPage, MyDayCallNext, myTaggedNotes, myDayCounts, myDayPayments, myDayDraft, myDayAgenda, myDayNoResponse, myDayConfig});
+Object.assign(window, {MYDAY_WORK_TRAIL, myDayKpiCatalog, myDayWidgetCatalog, myDaySampleLeads, leadStageByReach, leadTries, springProfile, springFit, leadFormIncomplete, myDayLists, MyDayWidget, MyDayPage, MyDayCallNext, myTaggedNotes, myDayCounts, myDayPayments, myDayDraft, myDayAgenda, myDayNoResponse, myDayConfig});

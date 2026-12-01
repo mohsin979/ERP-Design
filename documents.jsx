@@ -36,9 +36,15 @@
    Payment Plan on its record (plansFromDocument — on the record that holds its plans, dated from
    the signing, "From DOC-…"); a document without a record makes none. Documents saved before (sections of blocks) open as one body
    (upgradeDocument); their Assignable recipient and Signable flag are no longer used. Permissions:
-   the record type's Tools → Documents (Users & Teams). */
+   the record type's Tools → Documents (Users & Teams).
+   Tools → Documents' head (2026-11-27), as Tools → Quotes' (quotes.jsx ToolStatusHead): the record
+   types as main tabs (All Documents, Lead Documents …) with New Document at their right, then the
+   statuses as filled tabs — Sent (to start with), Signed, Draft; no All, and no Expired (a
+   document doesn't expire) — then search and Filters. Signed carries a green check and Draft a
+   grey dot (greyed) on its tab and its Status tag (DOCUMENT_STATUS `mark`); Sent none. The views
+   that only picked a status (Drafts, Sent) were dropped from saved views. */
 
-const DOCUMENT_STATUS = {draft:{label:'Draft', tone:'neutral'}, sent:{label:'Sent', tone:'info'}, signed:{label:'Signed', tone:'success'}};
+const DOCUMENT_STATUS = {draft:{label:'Draft', tone:'neutral', mark:'grey'}, sent:{label:'Sent', tone:'info'}, signed:{label:'Signed', tone:'success', mark:'check'}};
 const docId = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 // Numbers from a counter that only goes up (store.jsx `ids.documents`), never below one used; `preview`: the next, not taken.
 const documentNumber = (docs, preview) => {
@@ -46,7 +52,7 @@ const documentNumber = (docs, preview) => {
   const n = preview ? Math.max(peekRecordId('documents'), quoteSeqFloor(docs)) : newRecordId('documents');
   return `DOC-${new Date().getFullYear()}-${String(n).padStart(4, '0')}`;
 };
-const DocumentStatusPill = ({status}) => <StatusPill status={status} map={DOCUMENT_STATUS}/>;
+const DocumentStatusPill = ({status}) => <StatusTag status={status} map={DOCUMENT_STATUS}/>;
 const docEmailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
 const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -233,7 +239,17 @@ function SendDocumentModal({doc, initial, onCancel, onSend}){
     </StModal>, document.body);
 }
 // A document's actions, wherever it's shown: each waiting signer's link (sent), Edit and Send — Send Document (drafts), Delete (not signed).
-function documentActions(hub, d, {onDelete, onEdit, onSend} = {}){
+/* What a person may do with a document (2026-12-01, the permissions audit — Tools → Documents checked
+   nothing): by Tools → Documents on the record it's on, a record they may see. View lists and opens it;
+   Edit — Edit, Send and the signing links; Delete — Delete; Create — a new one (checked when saved). A
+   document on no record follows the tick on any record type. */
+const documentCan = (hub, d, action) => { if(!d) return false; const r = docRecordOf(hub, d);
+  return r ? recordSeen(d.object, r.id) && toolCan(d.object, r, 'documents', action)
+    : !ACCESS.user || !ACCESS.perms || PERMISSION_OBJECTS.some(({key}) => { const p = ACCESS.perms[key], t = p && p.enabled && p.tools && p.tools.enabled && p.tools.documents; return !!(t && t[action] && t[action].on); }); };
+function documentActions(hub, d, handlers){
+  return documentActionsAll(hub, d, handlers).filter(it => /^Delete/.test(it.label) ? documentCan(hub, d, 'delete') : /^(Edit|Send|Copy Link)/.test(it.label) ? documentCan(hub, d, 'edit') : true);
+}
+function documentActionsAll(hub, d, {onDelete, onEdit, onSend} = {}){
   const waiting = d.status === 'sent' ? documentSigners(d).filter(s => !s.signedAt) : [];
   return [
     ...waiting.map(s => ({label:`Copy Link for ${s.name}`, onClick:()=>copyText(signLink(d, s.id)).then(ok => hub.toast(ok ? 'Signing link copied' : 'Copy failed'))})),
@@ -288,7 +304,7 @@ function RecordInfoModal({defaultRecord, onCancel, onSave}){
   const fields = React.useMemo(() => record ? recordInfoFields(hub, rec.object, record) : [], [rec && rec.object, rec && rec.id]);
   const chosen = keys || fields.filter(recordInfoStarts).map(f => f.key);
   // Each option keeps its record's own id (a contact's is a number).
-  const options = React.useMemo(() => hubObjects().flatMap(o => ((hub.records || {})[o] || []).map(r => recordOption(r, {value:`${o}~${r.id}`, section:typePlural(o, DOC_PLURAL[o]), rec:{object:o, id:r.id}}))), [hub.records]);
+  const options = React.useMemo(() => hubObjects().filter(recordTypeCan).flatMap(o => (hubSeen(hub)[o] || []).map(r => recordOption(r, {value:`${o}~${r.id}`, section:typePlural(o, DOC_PLURAL[o]), rec:{object:o, id:r.id}}))), [hub.records]);
   const ok = !!record && fields.some(f => chosen.includes(f.key));
   const toggle = (k) => setKeys(chosen.includes(k) ? chosen.filter(x => x !== k) : [...chosen, k]);
   return ReactDOM.createPortal(
@@ -314,7 +330,7 @@ function RecordInfoModal({defaultRecord, onCancel, onSave}){
    above it. `mode` 'new' (`object` / `id`: the record it's for, when started from one) or 'edit'
    (`id`: the document). `onClose(saved)`: the saved document, or nothing (cancelled). Send Document
    saves it, then asks whom to send it to. */
-const DOC_PAGE_W = 880, DOC_PANEL_W = 1360;
+const DOC_PAGE_W = 880, DOC_PANEL_W = PANEL_LARGE;   // the large side panel (2026-11-27); the page narrows within it
 function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
   const hub = useRecordHub();
   const existing = mode === 'edit' ? hub.documents.find(d => d.id === id) : null;
@@ -340,6 +356,9 @@ function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
   // `recipients`: sent at once, to them (Send Document).
   const save = (recipients) => {
     let saved;
+    // On a record whose Tools → Documents covers it: Create for a new document, Edit for a draft's changes (2026-12-01).
+    { const d0 = draft(), need = existing ? 'edit' : 'create', rec = d0.recordId != null && d0.object ? (hub.records[d0.object] || []).find(r => String(r.id) === String(d0.recordId)) || null : null;
+      if(rec && !toolCan(d0.object, rec, 'documents', need)) return hub.toast(`You can't ${need === 'edit' ? 'edit a document' : 'add a document'} on this ${(HUB_NOUN[d0.object] || 'record').toLowerCase()}`); }
     if(existing){ saved = {...existing, ...draft()}; hub.setDocuments(ds => ds.map(x => x.id === existing.id ? saved : x)); }
     else {
       saved = {...draft(), id:docId('doc'), number:documentNumber(hub.documents), status:'draft', createdAt:new Date(), createdBy:CURRENT_USER.name};
@@ -429,7 +448,8 @@ function RecordDocumentsTab({contact}){
   const hub = useRecordHub(), ra = useRecordAccess();
   const object = ra ? ra.object : 'contacts', record = ra ? ra.record : contact;
   const can = (action) => !ra || toolCan(object, record, 'documents', action);
-  const list = (hub.documents || []).filter(d => d.object === object && String(d.recordId) === String(record.id)).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  // Listed only with Tools → Documents → View on this record (2026-12-01).
+  const list = !can('view') ? [] : (hub.documents || []).filter(d => d.object === object && String(d.recordId) === String(record.id)).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const [selectedId, setSelectedId] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);
   const [builder, setBuilder] = React.useState(null);   // {mode:'new'} | {mode:'edit', id}: the builder over this tab
@@ -452,7 +472,7 @@ function RecordDocumentsTab({contact}){
           {selected && (
             <DetailFrame head={<span style={{fontSize:13, color:T.attioMuted}}>{documentHeadText(selected)}</span>}
               actions={<>{selected.status === 'draft' && can('edit') && headerBtn('Edit', ()=>setBuilder({mode:'edit', id:selected.id}))}
-                {selected.status === 'draft' && <button onClick={()=>setSending(selected)} style={btnPrimarySm()}>Send</button>}
+                {selected.status === 'draft' && can('edit') && <button onClick={()=>setSending(selected)} style={btnPrimarySm()}>Send</button>}
                 {actions.some(it => !/^(Edit|Send)/.test(it.label)) && <DetailMoreMenu items={actions.filter(it => !/^(Edit|Send)/.test(it.label))}/>}</>}>
               <DocumentView doc={selected}/>
             </DetailFrame>
@@ -490,15 +510,22 @@ function DocumentsPage(){
   const [builder, setBuilder] = React.useState(null);   // {mode:'new'} | {mode:'edit', id}
   const [deleting, setDeleting] = React.useState(null);
   const [sending, setSending] = React.useState(null);   // the draft being sent (Send Document)
-  const docs = hub.documents || [];
-  const rows = docs.map(d => { const r = docRecordOf(hub, d); return {...d, recordName:r ? r.name : '—', objectLabel:d.object ? HUB_NOUN[d.object] : '',
+  // Only the documents they may view: Tools → Documents → View on the document's record (2026-12-01).
+  const docs = React.useMemo(() => (hub.documents || []).filter(d => documentCan(hub, d, 'view')), [hub.documents, hub.records, hub.visible]);
+  const [scope, setScope] = React.useState('all');      // the record type (main tabs)
+  const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Signed, Draft
+  // A document saved from the builder: its status's tab, so it's in the list beside its panel.
+  const [follow, setFollow] = React.useState(null);
+  React.useEffect(() => { const d = follow && docs.find(x => x.id === follow); if(d){ setStatus(d.status); setFollow(null); } }, [follow, docs]);
+  const rows = docs.filter(d => (scope === 'all' || d.object === scope) && d.status === status).map(d => { const r = docRecordOf(hub, d); return {...d, recordName:r ? r.name : '—', objectLabel:d.object ? HUB_NOUN[d.object] : '',
     recipientName:(d.recipients || []).map(r => r.name).join(', ') || (d.recipient ? d.recipient.name : ''), statusLabel:DOCUMENT_STATUS[d.status].label, createdText:fmtQuoteDate(d.createdAt)}; });
   const open = docs.find(d => d.id === openId) || null;
   const edit = (did) => { setOpenId(null); setBuilder({mode:'edit', id:did}); };
   // Bulk Actions: Delete (as a document's Delete).
-  const docBulk = useTableBulkDelete({rows:docs, noun:'document', canDelete:(d) => d.status !== 'signed', skipNote:'already signed',
+  const docBulk = useTableBulkDelete({rows:docs, noun:'document', canDelete:(d) => d.status !== 'signed' && documentCan(hub, d, 'delete'), skipNote:'already signed or not yours to delete',
     remove:(ids) => { hub.setDocuments(ds => ds.filter(d => !ids.includes(d.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'document')} deleted`)});
   const schema = {
+    emptyTitle: docs.length ? `No ${DOCUMENT_STATUS[status].label.toLowerCase()} documents` : undefined,   // an empty status tab: "No signed documents"
     properties:DOCUMENT_COLUMNS, noun:'document', searchKeys:['number', 'title', 'recordName', 'recipientName'], canCreateProperty:false, bulkActions:docBulk.bulkActions,
     filterProps:[{key:'statusLabel', label:'Status', type:'select'}, {key:'objectLabel', label:'Record Type', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
     selectValues:{statusLabel:['Draft', 'Sent', 'Signed'], objectLabel:['Lead', 'Deal', 'Customer'], createdBy:[...new Set(docs.map(d => d.createdBy).filter(Boolean))]},
@@ -509,12 +536,12 @@ function DocumentsPage(){
   };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <RecordViewsModule inset="page" schema={schema} rows={rows} columns={DOCUMENT_COLUMNS.map(c => c.key)}
-        defaultViews={[{id:'docv-all', name:'All Documents', sort:{key:'number', dir:'desc'}},
-          {id:'docv-draft', name:'Drafts', filters:{nodes:[{id:'f-docd', kind:'row', joinOp:'AND', prop:'statusLabel', op:'is', value:'Draft', value2:'', values:[]}]}},
-          {id:'docv-sent', name:'Sent', filters:{nodes:[{id:'f-docs', kind:'row', joinOp:'AND', prop:'statusLabel', op:'is', value:'Sent', value2:'', values:[]}]}}]}
-        actions={() => <NewButton label="New Document" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}
-        overlay={builder ? <DocumentBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved) setOpenId(saved.id); }}/>
+      <ToolStatusHead plural="Documents" scope={scope} onScope={setScope} statuses={['sent', 'signed', 'draft']} map={DOCUMENT_STATUS} status={status} onStatus={setStatus}
+        right={canAddAny('document') && <NewButton label="New Document" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}/>
+      <RecordViewsModule inset="page" searchOnly schema={schema} rows={rows} columns={DOCUMENT_COLUMNS.map(c => c.key)} storeKey="views:docv-all"
+        defaultViews={[{id:'docv-all', name:'All Documents', sort:{key:'number', dir:'desc'}}]}
+        adaptSaved={withoutStatusViews(['docv-draft', 'docv-sent'], {id:'docv-all', name:'All Documents'})}
+        overlay={builder ? <DocumentBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); setFollow(saved.id); } }}/>
           : open && <PageSidePanel title={open.number} onClose={()=>setOpenId(null)} menuItems={documentActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSend:setSending})}>
             <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView doc={open}/></div>
           </PageSidePanel>}/>

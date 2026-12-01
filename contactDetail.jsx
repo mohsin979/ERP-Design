@@ -15,6 +15,9 @@
    and a Customer — ReferralsTab) lists the records created from this one with Create Referral
    Lead / Deal; Lead Properties show Referred By, the record this lead was created from (a link).
 
+   The open workspace tab is in the address on the full page (router.jsx useRouteRecordTab,
+   2026-11-30: #/crm/<branch>/leads/<id>/full?tab=emails); the record lists keep the open record.
+
    The body (header, quick actions, Summary/activity section, Contact Properties) is a single
    component rendered in both, so the two can't drift apart. Layout follows the Attio record
    page; styling is the product's own. */
@@ -169,7 +172,7 @@ function DetailHeader({contact, onStub, onCopied, onCall, withName=true, subtitl
 
 /* Quick actions, in the order and selection set in Layout Settings — the shared set (contactActions.jsx),
    each running what its ⋯ menu item runs. */
-const contactQuickHandlers = (contact, actions, onStub, onCall) => ({onStub,
+const contactQuickHandlers = (contact, actions, onStub, onCall) => ({onStub, goTo:(t) => goToLinked('contacts', contact, t),
   onTool: actions && actions.onTool ? (k) => actions.onTool(k, contact) : (k) => k === 'call' && onCall ? onCall(contact) : onStub(quickActionLabel('contacts', k)),
   onOwner: actions && actions.onOwner && (() => actions.onOwner(contact)),
   onCreateDeal: actions && actions.onCreateRecord && (() => actions.onCreateRecord('Create Deal', contact)),
@@ -219,7 +222,8 @@ function ownerDates(contact, acts){
   // History holds user IDs (older entries: names); `contact.owner` is the name shown.
   const toCurrent = changes.find(a => userLabel(a.to) === userLabel(contact.owner));
   return {
-    assigned: !contact.owner ? '' : toCurrent ? fmtInfoDate(toCurrent.at) : (contact.created || ''),
+    // The Create Date as a day (a lead's is a date and time since 2026-11-27, as a deal's).
+    assigned: !contact.owner ? '' : toCurrent ? fmtInfoDate(toCurrent.at) : String(contact.created || '').split(', ').slice(0, 2).join(', '),
     assignedBy: !contact.owner ? '' : toCurrent ? (toCurrent.by || '') : (contact.ownerSetBy || ''),
     changed:  lastChange ? fmtInfoDate(lastChange.at) : '',
   };
@@ -228,12 +232,13 @@ function ownerDates(contact, acts){
 /* Record Owner in a record's side panel: the owner's name opens their profile (OwnerLink); the
    edit icon — the one other properties have — reassigns it in the Edit Owner window (the searchable
    user list). The change goes through the record's own update (hub.updateRecord), so it's kept in
-   the owner history. Shown to people who may edit the record. */
+   the owner history. Shown to people who may assign the record's owner (Records → Administrative →
+   Assign <Record> Owner — ownerChangeCan; it was Edit until 2026-12-01). */
 function OwnerValue({object, record, name}){
   const hub = useRecordHub();
   const [editing, setEditing] = React.useState(false);
   const raw = hub && ((hub.records || {})[object] || []).find(r => String(r.id) === String(record.id));
-  const can = !!raw && recordCan(object, raw, 'edit');
+  const can = !!raw && ownerChangeCan(object, raw);
   const noun = HUB_NOUN[object] || 'Record';
   const engineCtx = useWorkflowEngineCtx(), handover = raw && engineCtx ? pendingHandover(engineCtx, object, raw.id) : null;
   return (
@@ -245,7 +250,7 @@ function OwnerValue({object, record, name}){
         style={{border:'none', background:'transparent', padding:2, cursor:'pointer', display:'flex', alignSelf:'center', flexShrink:0}}>
         <Icon name="edit" size={12} color={T.gray600}/>
       </button>}
-      {editing && <ChangeOwnerModal record={raw} noun={noun} users={((hub.data || {}).users || []).filter(u => u.status === 'Activated')} ownerName={userLabel}
+      {editing && <ChangeOwnerModal record={raw} noun={noun} users={assignableUsers((hub.data || {}).users, hub.data)} ownerName={userLabel}
         onClose={()=>setEditing(false)} onSave={(owner)=>{ hub.updateRecord(object, raw.id, {owner}); setEditing(false); }}/>}
     </span>
   );
@@ -280,12 +285,12 @@ function ContactInfo({contact, acts, onStub, keys, onOpenDeals, onOpenCustomers,
   const owner = ownerDates(contact, acts);
   const hub = useRecordHub();
   const listsMe = (r) => contactIdsOf(r).some(id => sameId(id, contact.id));
-  const contactDeals = ((hub && hub.records && hub.records.deals) || []).filter(listsMe);
+  const contactDeals = (hubSeen(hub).deals || []).filter(listsMe);   // those they may see (Records → View)
   const openDeal = (d) => onOpenDeals ? onOpenDeals(contact, d.id) : onStub(`Deal · ${d.name}`);
-  const contactCustomers = ((hub && hub.records && hub.records.customers) || []).filter(listsMe);
+  const contactCustomers = (hubSeen(hub).customers || []).filter(listsMe);
   const openCustomer = (c) => onOpenCustomers ? onOpenCustomers(contact, c.id) : onStub(`Customer · ${c.name}`);
   // Referred By: the record this lead was created from (Create Referral Lead) — its name opens it.
-  const referrer = hub ? referrerOf(hub.records, contact) : null;
+  const referrer = hub ? referrerOf(hubSeen(hub), contact) : null;
 
   /* Values that point at another record open it. Neither a user profile nor Deal records are
      defined yet, so they open the standard placeholder named after the record. An editable
@@ -300,6 +305,10 @@ function ContactInfo({contact, acts, onStub, keys, onOpenDeals, onOpenCustomers,
     deals:         {value: contactDeals.length ? String(contactDeals.length) : '', deals:contactDeals},
     customers:     {value: contactCustomers.length ? String(contactCustomers.length) : '', customers:contactCustomers},
     referrer:      {value: referrer ? referrer.record.name || '' : '', open:() => hub.openRecord(referrer.object, referrer.record.id, 'full')},
+    // Lead Pipeline / Lead Stage by name (the lead keeps ids); Next Activity Date from its activity (2026-11-27).
+    pipeline:      {value: pipelineValueText('contacts', 'pipeline', contact) || ''},
+    stage:         {value: pipelineValueText('contacts', 'stage', contact) || ''},
+    nextActivity:  {value: nextActivityDate(acts)},
   };
   const rows = (panelProperties || contactPanelProperties()).map(p => ({key:p.key, label:p.label,
     ...(special[p.key] || {value: contact[p.key] == null ? '' : String(formatValue(contact[p.key]))})}));
@@ -317,6 +326,7 @@ function ContactInfo({contact, acts, onStub, keys, onOpenDeals, onOpenCustomers,
           {/* A label longer than the column truncates (full label on hover). */}
           <PropertyRowLabel k={r.key} label={r.label}/>
           {r.key === 'profileType' ? <ProfileTypeValue contactId={contact.id}/>
+          : r.key === 'mergeStatus' && r.value ? <span style={{fontSize:13, color:T.attioText, minWidth:0}}><MergeStatusValue object="contacts" id={contact.id} value={r.value}/></span>
           : panelEditSpec(hub, 'contacts', contact, r.key) ? <PanelEditableValue spec={panelEditSpec(hub, 'contacts', contact, r.key)} display={r.value}/>
           : r.ownerLink ? <OwnerValue object="contacts" record={contact} name={r.value}/>
           : !r.value ? (
@@ -330,7 +340,7 @@ function ContactInfo({contact, acts, onStub, keys, onOpenDeals, onOpenCustomers,
           ) : r.open ? (
             <button onClick={()=>r.open(r.value)} className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:13, color:T.attioText, textAlign:'left', fontFamily:'inherit'}}>{r.value}</button>
           ) : (
-            <span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{dateShown(r.value)}</span>
+            <PanelPlainValue object="contacts" k={r.key} value={r.value}/>
           )}
         </div>
       ))}
@@ -458,7 +468,7 @@ const REFERRAL_COLUMNS = [{key:'name', label:'Name', width:'1.4fr'}, {key:'type'
 function ReferralsTab({object, record, q}){
   const hub = useRecordHub();
   const data = (hub && hub.data) || {};
-  const rows = referralsOf(hub && hub.records, object, record && record.id).map(({object:o, record:r}) => ({id:`${o}:${r.id}`, object:o, recordId:r.id, name:r.name, type:HUB_NOUN[o],
+  const rows = referralsOf(hubSeen(hub), object, record && record.id).map(({object:o, record:r}) => ({id:`${o}:${r.id}`, object:o, recordId:r.id, name:r.name, type:HUB_NOUN[o],
     owner:userLabel(r.owner), stage: o === 'contacts' ? r.contactType || '' : stageLabelIn(data, r.pipeline, r.stage) || '', created:dateOnly(r.created)}));
   if(!rows.length) return <EmptyState compact title="No referrals yet"/>;
   return <AssociatedRecords columns={REFERRAL_COLUMNS} rows={rows} q={q} empty="No referrals yet" onOpen={(r)=>hub.openRecord(r.object, r.recordId, 'full')}/>;
@@ -542,7 +552,7 @@ function WorkspaceTabBar({tabs, activeId, onPick}){
 /* `activityViews` ({store, names, sources, schemaFor(tabId)}): the activity tabs get saved views,
    search and filters (ActivityViewsArea, activityViews.jsx) over the record's own and associated
    activity; without it they list the record's own activity, as before. */
-function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profiles, requestedTab, team, onUpdateActivity, onAddActivity, onReassignOwner, tabs:allTabs = CONTACT_TABS, renderTab, activityViews}){
+function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profiles, requestedTab, team, onUpdateActivity, onAddActivity, onReassignOwner, tabs:allTabs = recordWorkspaceTabs('contacts'), renderTab, activityViews}){
   const hub = useRecordHub(), ra = useRecordAccess();
   // The tabs in the order Layout Settings → Tab Settings gives the record type, hidden ones left out.
   const tabs = arrangeRecordTabs(allTabs, (((hub && hub.overviewSettings) || {})[ra ? ra.object : 'contacts'] || {}).tabs);
@@ -550,13 +560,14 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
   const [q, setQ] = React.useState('');
   // A hidden tab opened from elsewhere (a violation, a saved Customer Profile) still opens, and shows in the bar while open.
   const tab = allTabs.find(t => t.id === tabId) || tabs[0];
+  // The open tab is in the address on the full page (router.jsx).
+  useRouteRecordTab(ra && ra.record ? ra.object : null, ra && ra.record ? String(ra.record.id) : null, tab.id);
   const barTabs = tabs.some(t => t.id === tab.id) ? tabs : [...tabs, tab];
   // Activity tabs: the item being added (Note, Log Call, Task), if any, and what its form starts with.
   const [adding, setAdding] = React.useState(null);
   const [prefill, setPrefill] = React.useState(null);
   // Tasks tab: the board or the table (TaskStatusBoard / TaskTable, tools.jsx).
   const [taskView, setTaskView] = React.useState('board');
-  const [officeRequest, setOfficeRequest] = React.useState(false);   // Request Office Meeting open
   /* Overview: the record's Highlights, then its activity (what the Activity tab held — the full
      history, search, filters, views, Add). A request for the old Activity tab opens Overview. */
   const overview = tab.id === 'overview';
@@ -568,7 +579,6 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
     // Email: the composer as this tab's creation panel (emails.jsx); elsewhere at the CRM's right edge.
     if(o === 'Email' && !isActivityTab) return hub && ra ? hub.composeEmail({object:ra.object, id:ra.record.id}) : onStub('Email');
     if(o === 'Start Meeting') return onStub(o);   // a live meeting from the record: not defined yet
-    if(o === 'Request Office Meeting') return setOfficeRequest(true);   // activityCards.jsx OfficeMeetingRequestModal
     setAdding(o); setPrefill(start || null);
   };
   /* Opening straight to a tab (e.g. Customer Profile right after saving one) — with a form open
@@ -584,11 +594,10 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
   return (
     <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
       <WorkspaceTabBar tabs={barTabs} activeId={tab.id} onPick={setTabId}/>
-      {officeRequest && ra && <OfficeMeetingRequestModal object={ra.object} record={ra.record} onClose={()=>setOfficeRequest(false)}/>}
       {overview && (
         <div style={{padding:'20px 24px 16px', flexShrink:0, borderBottom:`1px solid ${T.border}`}}>
           <RecordHighlights object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact} view={contact} acts={acts}
-            contact={ra && ra.object !== 'contacts' ? ((hub && hub.records.contacts) || []).find(c => sameId(c.id, personIdOf(ra.record))) || null : contact}/>
+            contact={ra && ra.object !== 'contacts' ? (hubSeen(hub).contacts || []).find(c => sameId(c.id, personIdOf(ra.record))) || null : contact}/>
           {/* Smart Summary (2026-11-23): on the Overview, under Highlights — off in Layout Settings. */}
           <RecordSmartSummary object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact} view={contact} acts={acts}/>
         </div>
@@ -672,8 +681,8 @@ const DETAIL_MS = 320;
    are the user's own (Settings → Users & Teams); a user who hasn't set one shows a value fixed per
    user (seeded from their name) until HRMS provides it. The statistics are calculated from the
    CRM's records (USER_STATS, dashboard.jsx). */
-const OWNER_DESIGNATIONS = {'Super Admin':'Head of Sales', 'Admin':'Sales Manager', 'Team Lead':'Sales Team Lead', 'Sales Professional':'Sales Consultant',
-  'Case Manager':'Case Manager', 'Petition Writer':'Petition Writer', 'Compliance':'Compliance Officer', 'Viewer':'Sales Associate'};
+const OWNER_DESIGNATIONS = {'Super Admin':'Head of Sales', 'Admin':'Sales Manager', 'Team Lead':'Sales Team Lead', 'Team Lead SP':'Sales Team Lead', 'Head SP':'Head of Sales', 'Head CM':'Head of Case Management', 'Sales Professional':'Sales Consultant',
+  'Case Manager':'Case Manager', 'Petition Writer':'Petition Writer', 'Compliance':'Compliance Officer', 'Viewer':'Sales Associate', 'Visitor':'Visitor'};
 // A language each to start with (a Language property holds one or more), in the same five places so the draws don't move.
 const OWNER_LANGUAGES = ['Urdu', 'Arabic', 'Punjabi', 'Hindi', 'English'];
 const OWNER_COUNTRIES = ['Pakistan', 'United Arab Emirates', 'Pakistan', 'Canada', 'United Kingdom'];
@@ -700,7 +709,9 @@ const SAVES_ON_PICK = ['Country', 'Single Selection', 'User', 'Boolean'];
 /* `pencil`: an edit icon beside the value opens the editor — 'always' shown, or on 'hover' of the
    row (record side panels) — instead of clicking the value. `options`: labelled choices for the
    input ({value, label}; the property's `options` hold the values). `display`: the value as shown. */
-function OwnerEditableValue({prop, value, onSave, options, display, pencil, align, valueStyle}){
+function OwnerEditableValue({prop, value, onSave, options, display, pencil:pencilIn, align, valueStyle}){
+  // A URL that is a web address shows as the "Click here to access" button (propertyTypes.jsx UrlButton), edited from its pencil (2026-11-30).
+  const href = urlProp(prop) ? urlHref(value) : null, pencil = pencilIn || (href ? 'always' : null);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState('');
   const [hover, setHover] = React.useState(false);
@@ -761,7 +772,8 @@ function OwnerEditableValue({prop, value, onSave, options, display, pencil, alig
   const open = () => { setDraft(inputPropertyValue(prop, value)); setEditing(true); };
   if(pencil) return (
     <span onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} style={{flex:1, minWidth:0, display:'flex', alignItems:'baseline', gap:6, justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
-      <span style={{minWidth:0, fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', textAlign: align === 'right' ? 'right' : 'left', ...(valueStyle || {})}}>{shown || '—'}</span>
+      {href ? <span style={{minWidth:0, alignSelf:'center'}}><UrlButton href={href} small/></span>
+        : <span style={{minWidth:0, fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', textAlign: align === 'right' ? 'right' : 'left', ...(valueStyle || {})}}>{shown || '—'}</span>}
       <button onClick={open} title={`Edit ${label}`} aria-label={`Edit ${label}`}
         style={{border:'none', background:'transparent', padding:2, cursor:'pointer', display:'flex', alignSelf:'center', flexShrink:0,
           opacity: pencil === 'always' || hover ? 1 : 0, transition:'opacity 120ms'}}>
@@ -779,8 +791,9 @@ function OwnerEditableValue({prop, value, onSave, options, display, pencil, alig
    editable property of the record type — not the name and owner (they have their own flows), not
    one the system sets, and only where the signed-in user may edit it (Records → Edit, its stage
    moves and property values). Pipeline and Stage pick from the record's pipelines and that pipeline's
-   stages (a new pipeline starts at its first stage). Saves through the record hub — a deal moved
-   into a Lost stage once its Lost Reason is chosen (board.jsx withLostReason). → {prop,
+   stages (a new pipeline starts at its first stage). Saves through the record hub — a lead, deal or
+   customer moved into a Lost stage (Type of Lead too) once its Lost Reason is chosen (board.jsx
+   withLostReason). → {prop,
    options, value, save} or null. */
 function panelEditSpec(hub, object, record, key){
   if(!hub || !hub.updateRecord || !record) return null;
@@ -789,10 +802,8 @@ function panelEditSpec(hub, object, record, key){
   // The signed-in user's Records → Edit: the record, its stages, this property's value.
   if(!fieldEditCan(object, record, prop)) return null;
   const t = propertyTypeId(prop.type);
-  // A deal moved into a Lost stage here (its Deal Stage or Pipeline) asks for its Lost Reason first (board.jsx withLostReason).
-  const save = (patch) => object === 'deals' && ('stage' in patch || 'pipeline' in patch)
-    ? withLostReason(hub.data, record, patch, (extra) => hub.updateRecord(object, record.id, {...patch, ...extra}))
-    : hub.updateRecord(object, record.id, patch);
+  // A record moved into a Lost stage here (its Stage, Pipeline or a property-based pipeline's value) asks for its Lost Reason first (board.jsx withLostReason).
+  const save = (patch) => withLostReason(hub.data, record, patch, (extra) => hub.updateRecord(object, record.id, {...patch, ...extra}), undefined, object);
   if(t === 'Pipeline'){
     const pls = recordPipelines(hub.data, object);
     return {prop:{...prop, type:'Single Selection', options:pls.map(p => p.id)}, options:pls.map(p => ({value:p.id, label:p.label})), value:record.pipeline,
@@ -807,6 +818,15 @@ function panelEditSpec(hub, object, record, key){
   if(ck) return {prop:{...prop, type:'Currency'}, value:record[key] === '' || record[key] == null ? '' : {currency:record[ck] || LEGACY_CURRENCY, amount:record[key]},
     save:(v) => { const m = ptMoney(v); save({[key]:m.amount === '' ? '' : Number(m.amount), [ck]:m.currency || defaultCurrency()}); }};
   return {prop, value:record[key], save:(v) => save({[key]:v})};
+}
+/* A side panel row's value, read-only: as text — or, a URL property's web address, the "Click here
+   to access" button (propertyTypes.jsx UrlButton, 2026-11-30). */
+function PanelPlainValue({object, k, value}){
+  const hub = useRecordHub();
+  const prop = hub && (hub.data.properties || []).find(p => p.objectId === object && p.key === k && !p.archived);
+  const href = urlProp(prop) ? urlHref(value) : null;
+  return href ? <span style={{minWidth:0}}><UrlButton href={href} small/></span>
+    : <span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{dateShown(String(value))}</span>;
 }
 // The row's value, editable in place when panelEditSpec allows it (`display`: as the panel shows it).
 function PanelEditableValue({spec, display}){
@@ -844,7 +864,8 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
   const person = userStatPerson(data, user ? user.id : name);
   return (
     <div role="dialog" aria-label={`${name} profile`} style={{
-      position: fixed ? 'fixed' : 'absolute', top:0, right:0, bottom:0, zIndex: fixed ? 90 : 5, width:DETAIL_PANEL_W, maxWidth:'100%',
+      // Opened on its own (`fixed`): the small side panel, under the app header (2026-11-27); over a record panel: that panel's width.
+      position: fixed ? 'fixed' : 'absolute', top: fixed ? APP_HEADER_H : 0, right:0, bottom:0, zIndex: fixed ? 90 : 5, width: fixed ? PANEL_SMALL : DETAIL_PANEL_W, maxWidth:'100%',
       transform: entered ? 'none' : 'translateX(100%)', transition:`transform ${DETAIL_MS}ms ${DETAIL_EASE}`,
       background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-12px 0 32px rgba(16,24,40,.10)', display:'flex', flexDirection:'column',
     }}>
@@ -865,7 +886,11 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
                   : <span style={{fontSize:13, color: shown[p.key] ? T.attioText : T.attioFaint, minWidth:0, overflowWrap:'anywhere'}}>{shown[p.key] || '—'}</span>}
               </div>
             ))}
-            <UserStatistics person={person} userId={user ? user.id : name} filter={filter} setFilter={setFilter} properties={props} values={shown} onTrend={setTrend}/>
+            {/* A colleague's figures follow the Dashboard levels (2026-12-01, the audit): one's own always; a
+                team-mate's with a Team level; anyone's with the Company level. */}
+            {(() => { const me = accessUser(), d = ACCESS.perms && ACCESS.perms.dashboard;
+              const mayStats = !me || !ACCESS.perms || (user && user.id === me.id) || (user && me.teamId && user.teamId === me.teamId && dashLevelAny(d, 'team')) || dashLevelAny(d, 'company');
+              return mayStats && <UserStatistics person={person} userId={user ? user.id : name} filter={filter} setFilter={setFilter} properties={props} values={shown} onTrend={setTrend}/>; })()}
           </>}
       </div>
     </div>

@@ -87,10 +87,12 @@ const viewSettingsItem = (onViewSettings) => onViewSettings && {label:'Side Pane
 
 /* ── The record ⋯ menu ── one structure for Contacts, Deals and Customers, named for the record:
      Tools          Call, Email, Meeting, Task, Note, File, Quote (by tool permission)
-     Create         Create Deal, Create Customer (only where the Object can create them), then Create
+     Create         Create Deal, Create Customer (only where the Object can create them and the link's
+                    type lets the record take another — quickActionAvailable), then Create
                     Referral Lead (a lead's and a customer's) / Create Referral Deal (a deal's) —
                     2026-11-23, a menu item only (not a quick action), for whoever may create that
-                    record type (recordCreateCan); `onCreateReferral` opens its form
+                    record type (recordCreateCan); `onCreateReferral` opens its form; then Go to
+                    <Type> for each type the record has linked records of (goToLinked, 2026-11-27)
      Record         Copy Email, Edit <Record>, Edit <Record> Owner, Copy Phone Number, Copy <Record>, Enrich <Record>,
                     Split <Record> (a record others were merged into, with the Merge permission — merge.jsx)
      Layout Settings  (only where the menu opens from the record)
@@ -111,26 +113,31 @@ function StandardRecordMenu({object, record, noun, email, phone, copyText:copied
   return (<>
     <RecordActionsMenu title={`${noun} actions`} visible={visible} groups={[
       onTool ? RECORD_TOOLS.filter(([k]) => canAdd(object, record, k)).map(([k, label]) => ({label, onClick:()=>onTool(k)})) : [],
-      [onCreateDeal && workspaceHasType('deals') && {label:quickActionLabel(object, 'createDeal'), disabled:!!createDealDisabled, onClick:onCreateDeal},
-       onCreateCustomer && workspaceHasType('customers') && {label:quickActionLabel(object, 'createCustomer'), onClick:onCreateCustomer},
+      /* What a person may do with this record decides what the menu offers (2026-12-01, the permissions audit —
+         the items showed for everyone and Delete went through unchecked): Create Deal / Customer —
+         Create Associated Record covering this record (quickActionAvailable — decision 1); Edit — Edit on this record; Delete — Delete on it. */
+      [onCreateDeal && workspaceHasType('deals') && quickActionAvailable(object, 'createDeal', record) && {label:quickActionLabel(object, 'createDeal'), disabled:!!createDealDisabled, onClick:onCreateDeal},
+       onCreateCustomer && workspaceHasType('customers') && quickActionAvailable(object, 'createCustomer', record) && {label:quickActionLabel(object, 'createCustomer'), onClick:onCreateCustomer},
        onCreateReferral && workspaceHasType(referralTypeOf(object)) && recordCreateCan(referralTypeOf(object)) && {label:createReferralLabel(object), onClick:onCreateReferral},
-       onGoToDeal && workspaceHasType('deals') && {label:quickActionLabel(object, 'goToDeal'), onClick:onGoToDeal}],
+       // Go to <Type> for each linked type the record has (2026-11-27; `onGoToDeal` is no longer needed).
+       ...RECORD_OBJECTS.filter(t => t !== object && workspaceHasType(t) && quickActionAvailable(object, GO_TO_KEY[t], record))
+         .map(t => ({label:quickActionLabel(object, GO_TO_KEY[t]), onClick:()=>goToLinked(object, record, t)}))],
       [{label:'Copy Email', onClick:copyAction(email, 'email', onCopied)},
-       onEdit && {label:`Edit ${noun}`, onClick:onEdit},
-       onOwner && {label:`Edit ${noun} Owner`, onClick:onOwner},
+       onEdit && (!record || recordCan(object, record, 'edit')) && {label:`Edit ${noun}`, onClick:onEdit},
+       onOwner && (!record || ownerChangeCan(object, record)) && {label:`Edit ${noun} Owner`, onClick:onOwner},   // Administrative → Assign <Record> Owner (2026-12-01)
        {label:'Copy Phone Number', onClick:copyAction(phone, 'phone number', onCopied)},
        {label:`Copy ${noun}`, onClick:copyAction(copied, noun.toLowerCase(), onCopied)},
        onEnrich && {label:`Enrich ${noun}`, onClick:onEnrich},
        merged && {label:`Split ${noun}`, onClick:()=>setSplitting(merged)}],
       [viewSettingsItem(onViewSettings)],
-      [onDelete && {label:`Delete ${noun}`, danger:true, onClick:onDelete}],
+      [onDelete && (!record || recordCan(object, record, 'delete')) && {label:`Delete ${noun}`, danger:true, onClick:onDelete}],
     ]}/>
     {splitting && <SplitRecordPanel object={object} entry={splitting} onClose={()=>setSplitting(null)}/>}
   </>);
 }
 function ContactActionsMenu({contact, onEdit, onDelete, onEnrich, onCopied, onTool, onOwner, onCreateRecord, onCreateReferral, onViewSettings, visible=true}){
   return (
-    <StandardRecordMenu object="contacts" record={contact} noun="Lead" email={contact.email} phone={contact.phone} copyText={contactCopyText(contact)}
+    <StandardRecordMenu object="contacts" record={contact} noun={typeSingular('contacts', 'Lead')} email={contact.email} phone={contact.phone} copyText={contactCopyText(contact)}
       onTool={onTool && ((k) => onTool(k, contact))}
       onCreateDeal={onCreateRecord && (() => onCreateRecord('Create deal', contact))}
       onCreateCustomer={onCreateRecord && (() => onCreateRecord('Create customer', contact))}
@@ -152,28 +159,63 @@ const QUICK_ACTION_DEFS = {
   createDeal:{get label(){ return `Create ${typeSingular('deals', 'Deal')}`; }, icon:'deals', needs:'deals'},
   createCustomer:{get label(){ return `Create ${typeSingular('customers', 'Customer')}`; }, icon:'customers', needs:'customers'},
   goToContact:{get label(){ return `Go to ${typeSingular('contacts', 'Lead')}`; }, icon:'contacts', needs:'contacts'},
-  // A customer's parent deal; it takes Create Deal's place once the customer has one (switched on as Create Deal is).
+  // Go to Deal / Customer: shown once the record has one; switched on as Create Deal / Customer is (it takes its place once the limit is reached).
   goToDeal:{get label(){ return `Go to ${typeSingular('deals', 'Deal')}`; }, icon:'deals', inherits:'createDeal', needs:'deals'},
+  goToCustomer:{get label(){ return `Go to ${typeSingular('customers', 'Customer')}`; }, icon:'customers', inherits:'createCustomer', needs:'customers'},
 };
 const QUICK_TOOL_KEYS = ['call', 'email', 'meeting', 'task', 'note', 'file', 'quote'];
+/* Go to and Create, every record type alike (2026-11-27): each record has Go to <Type> for every
+   linked type it has records of (one opens it; several, a menu of them — goToLinked), and Create Deal
+   / Create Customer while the link's type lets it take another (dataModel.jsx canLink) — in its
+   quick actions and its ⋯ menu. Leads have no Create Lead (a deal makes its lead on its forms). */
 const OBJECT_QUICK_ACTIONS = {
-  contacts:  [...QUICK_TOOL_KEYS, 'owner', 'createDeal', 'createCustomer'],
-  deals:     [...QUICK_TOOL_KEYS, 'owner', 'goToContact', 'createCustomer'],
-  customers: [...QUICK_TOOL_KEYS, 'owner', 'createDeal', 'goToDeal'],
+  contacts:  [...QUICK_TOOL_KEYS, 'owner', 'createDeal', 'createCustomer', 'goToDeal', 'goToCustomer'],
+  deals:     [...QUICK_TOOL_KEYS, 'owner', 'goToContact', 'createCustomer', 'goToCustomer'],
+  customers: [...QUICK_TOOL_KEYS, 'owner', 'createDeal', 'goToDeal', 'goToContact'],
 };
-/* Deals → Customers is a parent–child relation. Create Deal shows while the customer can take
-   another deal (the link's type: by default it has one); Go to Deal (its first deal) once it has one. */
-const customerHasDeal = (c) => !!(c && (c.dealIds || []).length);
-const customerTakesDeal = (c) => !!c && (c.dealIds || []).length < linkRuleLimit('customers', 'deals');
-const QUICK_ACTION_AVAILABLE = {customers:{createDeal:(r) => customerTakesDeal(r), goToDeal:(r) => customerHasDeal(r)}};
-const quickActionAvailable = (object, key, record) => { const f = (QUICK_ACTION_AVAILABLE[object] || {})[key]; return !f || !record || f(record); };
+const GO_TO_KEY = {contacts:'goToContact', deals:'goToDeal', customers:'goToCustomer'};
+const CREATE_KEY = {deals:'createDeal', customers:'createCustomer'};
+/* The records as the engine has them now (workflowEngine.jsx WF_LIVE.records), by type and id —
+   what a record's links are read from (a list row may not carry its link fields). */
+let QUICK_LINK_CACHE = {src:null, by:{contacts:[], deals:[], customers:[]}, ids:new Map()};
+const quickLinkRecords = () => {
+  const src = (typeof WF_LIVE !== 'undefined' && WF_LIVE && WF_LIVE.records) || [];
+  if(QUICK_LINK_CACHE.src !== src){
+    const by = {contacts:[], deals:[], customers:[]}, ids = new Map();
+    src.forEach(r => { const o = recordObjectOf(r.id); if(by[o]){ by[o].push(r); ids.set(`${o}|${r.id}`, r); } });
+    QUICK_LINK_CACHE = {src, by, ids};
+  }
+  return QUICK_LINK_CACHE;
+};
+const liveLinkRecord = (object, record) => (record && quickLinkRecords().ids.get(`${object}|${record.id}`)) || record;
+// A record's linked records of one type, and whether it may take one more (a new one).
+const linkedRecordsOf = (object, record, type) => record ? linkedOf(quickLinkRecords().by, object, liveLinkRecord(object, record), type) : [];
+// …those the person may see (Records → View): what Go to offers. The link rules above count them all.
+const seenLinkedOf = (object, record, type) => linkedRecordsOf(object, record, type).filter(r => recordSeen(type, r.id));
+const canCreateLinked = (object, record, type) => !record || canLink(quickLinkRecords().by, object, liveLinkRecord(object, record), type, NEW_RECORD);
+/* Go to <Type>: one linked record opens on its page; several, a menu of them where the click was
+   (recordHub.jsx GoToMenuHost). */
+const goToLinked = (object, record, type) => { const list = seenLinkedOf(object, record, type); if(!list.length) return;
+  window.dispatchEvent(new CustomEvent('hof-go-to', {detail:{object:type, records:list.map(r => ({id:r.id, name:r.name}))}})); };
+// Kept for the customer's own checks (customers.jsx): the same rules.
+const customerHasDeal = (c) => linkedRecordsOf('customers', c, 'deals').length > 0;
+const customerTakesDeal = (c) => !!c && canCreateLinked('customers', c, 'deals');
+const quickActionAvailable = (object, key, record) => {
+  if(!record) return true;
+  if(key === 'owner') return ownerChangeCan(object, record);   // Administrative → Assign <Record> Owner (2026-12-01)
+  const go = Object.keys(GO_TO_KEY).find(t => GO_TO_KEY[t] === key), make = Object.keys(CREATE_KEY).find(t => CREATE_KEY[t] === key);
+  if(go) return go !== object && seenLinkedOf(object, record, go).length > 0;
+  // Create Deal / Customer: Create Associated Record on this record (decision 1) — and a record type they have at all (not switched off for them).
+  if(make) return make !== object && associatedCreateCan(object, record) && recordTypeCan(make) && canCreateLinked(object, record, make);
+  return true;
+};
 const OBJECT_NOUNS = {get contacts(){ return typeSingular('contacts', 'Lead'); }, get deals(){ return typeSingular('deals', 'Deal'); }, get customers(){ return typeSingular('customers', 'Customer'); }};
 // The Object's quick actions in the open workspace: none that goes to or creates a record type it doesn't have.
 const objectQuickActions = (object) => (OBJECT_QUICK_ACTIONS[object] || []).filter(k => !(QUICK_ACTION_DEFS[k] || {}).needs || workspaceHasType(QUICK_ACTION_DEFS[k].needs));
 const quickActionLabel = (object, key) => { const d = QUICK_ACTION_DEFS[key]; return !d ? key : typeof d.label === 'function' ? d.label(OBJECT_NOUNS[object]) : d.label; };
 /* The name under a side panel's quick action icon (2026-11-18): just what it is — Call,
    Email, Task, Note, Owner, Contact, Deal — and "Create …" only where it creates a deal or customer. */
-const QUICK_SHORT = {owner:'Owner', get goToContact(){ return typeSingular('contacts', 'Lead'); }, get goToDeal(){ return typeSingular('deals', 'Deal'); }};
+const QUICK_SHORT = {owner:'Owner', get goToContact(){ return typeSingular('contacts', 'Lead'); }, get goToDeal(){ return typeSingular('deals', 'Deal'); }, get goToCustomer(){ return typeSingular('customers', 'Customer'); }};
 const quickActionShort = (object, key) => QUICK_SHORT[key] || quickActionLabel(object, key);
 const quickActionLabels = (object) => Object.fromEntries(objectQuickActions(object).map(k => [k, quickActionLabel(object, k)]));
 // Saved before Quote replaced Send Quote.
@@ -206,10 +248,12 @@ const DEFAULT_PRIMARY_ACTION = {contacts:'createDeal', deals:'createCustomer', c
 const withPrimaryAction = (settings, object) => { const key = DEFAULT_PRIMARY_ACTION[object];
   if(!settings || settings.primaryAction !== undefined || !key || !objectQuickActions(object).includes(key)) return settings;
   return {...settings, primaryAction:key, quickActions:normalizeQuickActions(settings.quickActions, object).map(x => x.key === key ? {...x, enabled:true} : x)}; };
-/* `h`: the record's handlers — onTool(key), onOwner, onCreateDeal, onCreateCustomer, onGoToContact, onGoToDeal;
-   one that's missing falls back to `onStub(label)`. */
+/* `h`: the record's handlers — onTool(key), onOwner, onCreateDeal, onCreateCustomer, goTo(type)
+   (goToLinked — else onGoToContact, onGoToDeal); one that's missing falls back to `onStub(label)`. */
 const runQuickAction = (key, h, label) => {
+  const goType = Object.keys(GO_TO_KEY).find(t => GO_TO_KEY[t] === key);
   const run = QUICK_TOOL_KEYS.includes(key) ? h.onTool && (() => h.onTool(key))
+    : goType && h.goTo ? () => h.goTo(goType)
     : ({owner:h.onOwner, createDeal:h.onCreateDeal, createCustomer:h.onCreateCustomer, goToContact:h.onGoToContact, goToDeal:h.onGoToDeal})[key];
   return run ? run() : h.onStub && h.onStub(label || key);
 };
@@ -286,6 +330,14 @@ const sentenceCase = (t) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase()
 const formErrors = (fields, v) => Object.fromEntries(fields.map(p => [p.key, propertyValueError(p, v[p.key], p.required)]).filter(([, e]) => e));
 const formMissing = formErrors;
 const GROUPED_INPUT_TYPES = ['Phone Number', 'Currency', 'Location', 'Date Range', 'Custom Range'];
+/* A new record's owner (2026-12-01, Mohsin: "Only themselves"): without Records → Administrative →
+   Assign <Record> Owner, whoever creates a record is its owner — the owner field shows them, fixed
+   (`fixed`: RecordFields greys it and takes no input); with it, anyone. On every creation form (Add,
+   Create Deal / Customer, Create Referral, a new associated record, a workflow's create prompt) and
+   an import's owner column. A form without the owner field creates the record with no owner, as before. */
+const newRecordOwner = (object) => ACCESS.user && ACCESS.perms && object && !ownerChangeAny(object) ? ACCESS.user.id : null;
+const withFixedOwner = (fields, object) => newRecordOwner(object) ? fields.map(p => p.key === 'owner' ? {...p, fixed:true} : p) : fields;
+const withOwnOwner = (fields, object, initial) => { const me = newRecordOwner(object); return me && fields.some(p => p.key === 'owner') ? {...(initial || {}), owner:me} : initial; };
 function RecordFields({fields, values, set, optionsFor, tried, autoFocus}){
   const errors = formErrors(fields, values);
   return fields.map((p, i) => {
@@ -302,7 +354,7 @@ function RecordFields({fields, values, set, optionsFor, tried, autoFocus}){
           // An amount with its currency (Deal Amount): the Currency input, the two kept on their own keys.
           ? <PropertyInput prop={{...p, type:'Currency'}} value={{currency:values[amountCurrencyKey(p)] || defaultCurrency(), amount:values[p.key]}} invalid={err} autoFocus={autoFocus && i === 0}
               onChange={m=>set({[p.key]:m.amount, [amountCurrencyKey(p)]:m.currency})}/>
-          : <div style={toggle ? {paddingTop:7} : undefined}><PropertyInput prop={p} value={values[p.key]} onChange={val=>set({[p.key]:val})} options={optionsFor(p)} invalid={err} autoFocus={autoFocus && i === 0}
+          : <div aria-disabled={p.fixed ? 'true' : undefined} style={p.fixed ? {pointerEvents:'none', opacity:.6} : toggle ? {paddingTop:7} : undefined}><PropertyInput prop={p} value={values[p.key]} onChange={val=>!p.fixed && set({[p.key]:val})} options={optionsFor(p)} invalid={err} autoFocus={autoFocus && i === 0 && !p.fixed}
               {...(avatarProp(p) ? {photo:values.photo || null, onPhoto:(url)=>set({photo:url})} : {})}/></div>}
         {err && <div style={{fontSize:12, color:T.red, marginTop:4}}>{err}</div>}
         </div>
@@ -349,7 +401,7 @@ function AssociatedCreation({options, value, onChange, tried, onPull}){
         </button>
         <MenuShell open={menu} onClose={()=>setMenu(false)} width={220}>
           {left.map(o => <MenuItem key={o.object} label={sentenceCase(o.noun)} onClick={()=>{ setMenu(false);
-            onChange([...list, {object:o.object, mode: o.existingOnly || o.existing.length ? 'existing' : 'new', id:'', values:emptyValues(o.fields || [])}]); }}/>)}
+            onChange([...list, {object:o.object, mode: o.existingOnly || o.existing.length ? 'existing' : 'new', id:'', values:emptyValues(o.fields || [], withOwnOwner(o.fields || [], o.object, null))}]); }}/>)}
         </MenuShell>
       </div>
     )}
@@ -410,12 +462,16 @@ const associationMissing = (options, list) => (list || []).some(a => {
    then a picker for one more. Every link is optional. */
 function RecordLinkField({link, value, onChange}){
   const label = `Associated ${sentenceCase(link.noun)}${link.multiple ? 's' : ''}`;
+  /* None left to link (each already at its limit — e.g. every deal has its lead): the picker stays,
+     empty and greyed, saying so (2026-11-27, every type pair alike). */
+  const noneLeft = `No ${typePlural(link.key, link.noun + 's').toLowerCase()} can be linked`;
   if(!link.multiple) return (
     <div style={{gridColumn:'1 / -1', minWidth:0, display:'flex', alignItems:'flex-start', gap:12}}>
       <label style={{...actFieldLabel, paddingTop:9}}>{label}</label>
       <div style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:6}}>
         <div style={{flex:1, minWidth:0}}>
-          <SearchableSelect value={value || ''} options={link.options} onChange={onChange} placeholder={`Select ${link.noun}`} searchPlaceholder={`Search ${link.noun}s`}/>
+          <SearchableSelect value={value || ''} options={link.options} onChange={onChange} disabled={!value && !link.options.length}
+            placeholder={!link.options.length ? noneLeft : `Select ${link.noun}`} searchPlaceholder={`Search ${link.noun}s`}/>
         </div>
         {value && <button type="button" title={`Remove ${link.noun}`} onClick={()=>onChange(null)} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
           <Icon name="close" size={13} color={T.gray600}/></button>}
@@ -440,7 +496,8 @@ function RecordLinkField({link, value, onChange}){
           ))}
         </div>
       )}
-      {rest.length > 0 && <SearchableSelect value="" options={rest} onChange={(id)=>onChange([...ids, id])} placeholder={`Add ${link.noun}`} searchPlaceholder={`Search ${link.noun}s`}/>}
+      <SearchableSelect value="" options={rest} onChange={(id)=>onChange([...ids, id])} disabled={!rest.length}
+        placeholder={rest.length ? `Add ${link.noun}` : noneLeft} searchPlaceholder={`Search ${link.noun}s`}/>
       </div>
     </div>
   );
@@ -460,6 +517,32 @@ function recordLinkFields(records, object, self, others){
     return {key:o, noun:typeNoun(o, o === 'contacts' ? 'lead' : o.replace(/s$/, '')), multiple:rule.perX > 1, options};
   });
 }
+/* The Add and Edit forms' links (2026-11-27 — Leads, Deals and Customers alike; App saves them:
+   hub.recordForms). Edit: a field for each of the other two record types (recordLinkFields), starting
+   at the record's links (recordFormLinkIds). Add: "Add Associated Record" → each other record type —
+   an existing one that can take another link of this type (canLink), or a new one created with it
+   from its own creation form (unless the person may not create that type: existing only). Picking an
+   existing one fills the form's empty email and phone from it (a deal's empty name, from a lead —
+   as Add Deal did). `records`: {contacts, deals, customers}. */
+const RECORD_FORM_NOUN = {contacts:'lead', deals:'deal', customers:'customer'};
+const recordFormOthers = (object) => RECORD_OBJECTS.filter(o => o !== object && workspaceHasType(o) && linkRule(object, o) && linkStoreOf(object, o));
+const recordFormLinkFields = (records, object, record) => recordLinkFields(records, object, record || NEW_RECORD, recordFormOthers(object));
+const recordFormLinkIds = (records, object, record) => Object.fromEntries(recordFormOthers(object).map(o => [o, record ? linkedOf(records, object, record, o).map(r => r.id) : []]));
+function recordFormAssociation(data, records, object){
+  if(!data) return [];
+  const recs = {contacts:(records && records.contacts) || [], deals:(records && records.deals) || [], customers:(records && records.customers) || []};
+  const ownerOptions = ownerUserOptions(data.users);
+  // A new associated record created with this one: Create Associated Record, as on an existing record (decision 1) — the new record is the creator's.
+  const mayCreateWith = associatedCreateCan(object, ACCESS.user ? {owner:ACCESS.user.id} : null);
+  return recordFormOthers(object).map(o => ({object:o, noun:typeNoun(o, RECORD_FORM_NOUN[o]), existingOnly:!mayCreateWith,
+    existing:recs[o].filter(r => canLink(recs, o, r, object, NEW_RECORD)).map(r => { if(o !== 'deals') return recordOption(r);
+      const row = dealRowOf(data, r); return recordOption(r, {label:`${r.name} · ${row.pipeline} · ${row.stage}`}); }),
+    pull:(id) => { const r = recs[o].find(x => sameId(x.id, id)) || {};
+      return {email:r.email || '', phone:r.phone || '', ...(object === 'deals' && o === 'contacts' ? {name:r.name || ''} : {})}; },
+    fields:withFixedOwner(objectFormProperties(data, o).filter(p => p.onCreate), o),   // a new one's owner: its creator, without Assign <Record> Owner
+    optionsFor:(p, v) => (o === 'contacts' ? leadFormOptions(data, ownerOptions) : pipelineFormOptions(data, o))(p, v || {}) || p.options || [],
+    adjust:pipelineFormAdjust(data, o)}));
+}
 // A record's links as the fields' values, and the fields' values back as id lists ({[type]: ids}).
 const linkFieldValues = (fields, ids) => Object.fromEntries(fields.map(f => { const v = ids[f.key] || []; return [f.key, f.multiple ? v : v[0] ?? null]; }));
 const linkFieldIds = (fields, values) => Object.fromEntries(fields.map(f => { const v = values[f.key]; return [f.key, f.multiple ? v || [] : v != null && v !== '' ? [v] : []]; }));
@@ -478,14 +561,18 @@ const linkFieldIds = (fields, values) => Object.fromEntries(fields.map(f => { co
    form under another name (Create Referral Lead / Deal — the same form). */
 /* `canEditField(p)`: editing, the fields the signed-in user may change (Records → Edit — its stage
    moves and property values); the others aren't offered, and keep their values. */
-function ContactFormModal({mode, initial, properties, owners, stages, onCancel, onSave, noun = 'lead', optionsFor: optionsForProp, adjust, association, links, initialLinks, zIndex, canEditField, title:titleProp}){
-  const fields = (properties || []).filter(p => mode === 'edit' ? !p.auto && (!canEditField || canEditField(p)) : p.onCreate)
-    .map(p => mode === 'edit' ? {...p, required:!!p.mandatory} : p);
-  const [v, setV] = React.useState(() => emptyValues(fields, initial));
+/* `initialAssoc` (Add): associated records it starts with ([{object, id}] — Create Customer on a lead or a deal). */
+function ContactFormModal({mode, initial, properties, owners, stages, onCancel, onSave, noun = 'lead', optionsFor: optionsForProp, adjust, association, initialAssoc, links, initialLinks, zIndex, canEditField, title:titleProp}){
+  // Adding: the record type the form creates (its properties'), for the new record's owner (newRecordOwner).
+  const formObject = mode === 'add' ? ((properties || []).find(p => p.objectId) || {}).objectId : null;
+  const fields = withFixedOwner((properties || []).filter(p => mode === 'edit' ? !p.auto && (!canEditField || canEditField(p)) : p.onCreate)
+    .map(p => mode === 'edit' ? {...p, required:!!p.mandatory} : p), formObject);
+  const [v, setV] = React.useState(() => emptyValues(fields, withOwnOwner(fields, formObject, initial)));
   // Choices come from the property (Settings); owners (users, by ID) and the pipeline's stages from the caller.
   const optionsFor = (p) => optionsForProp ? optionsForProp(p, v) || p.options || [] : ({owner:owners, contactType:stages})[p.key] || p.options || [];
   const [tried, setTried] = React.useState(false);
-  const [assoc, setAssoc] = React.useState([]);
+  const [assoc, setAssoc] = React.useState(() => (initialAssoc || []).map(a => { const o = (association || []).find(x => x.object === a.object);
+    return o && o.existing.some(x => sameId(x.value, a.id)) ? {object:a.object, mode:'existing', id:a.id, values:emptyValues(o.fields || [], withOwnOwner(o.fields || [], a.object, null))} : null; }).filter(Boolean));
   const [linked, setLinked] = React.useState(() => Object.fromEntries((links || []).map(l => [l.key, (initialLinks || {})[l.key] ?? (l.multiple ? [] : null)])));
   const [query, setQuery] = React.useState('');   // Edit: the field search
   const assocOptions = mode === 'add' && association && association.length ? association : null;
@@ -516,7 +603,9 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
     </>}>
       <div style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr)', gap:16}}>
         <RecordFields fields={shown} values={v} set={set} optionsFor={optionsFor} tried={tried} autoFocus={mode === 'add'}/>
-        {assocOptions && <AssociatedCreation options={assocOptions} value={assoc} onChange={setAssoc} tried={tried} onPull={set}/>}
+        {/* An existing associated record picked: its email and phone fill the form's empty ones. */}
+        {assocOptions && <AssociatedCreation options={assocOptions} value={assoc} onChange={setAssoc} tried={tried}
+          onPull={(patch)=>{ const blank = (k) => !v[k] || (k === 'phone' && !ptPhone(v[k]).number); const fill = Object.fromEntries(Object.entries(patch).filter(([k, x]) => x && blank(k))); if(Object.keys(fill).length) set(fill); }}/>}
         {linksShown.map(l => <RecordLinkField key={l.key} link={l} value={linked[l.key]} onChange={(val)=>setLinked(s => ({...s, [l.key]:val}))}/>)}
         {q && !shown.length && !linksShown.length && <div style={{fontSize:13, color:T.attioMuted}}>No fields match "{query.trim()}"</div>}
       </div>
@@ -524,4 +613,4 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
   );
 }
 
-Object.assign(window, {recordCreateCan, createReferralLabel, quickActionShort, TOAST_MS, TOAST_ACTION_MS, customerHasDeal, customerTakesDeal, quickActionAvailable, RecordFields, AssociatedCreation, RecordLinkField, recordLinkFields, linkFieldValues, linkFieldIds, RecordActionsMenu, StandardRecordMenu, RECORD_TOOLS, ChangeOwnerModal, associatedNote, QUICK_ACTION_DEFS, QUICK_TOOL_KEYS, OBJECT_QUICK_ACTIONS, objectQuickActions, OBJECT_NOUNS, quickActionLabel, quickActionLabels, normalizeQuickActions, defaultQuickActions, shownQuickActions, splitQuickActions, runQuickAction, copyAction, viewSettingsItem, contactCopyText, ContactActionsMenu, ContactFormModal, CopyToast, copyText, todayLabel});
+Object.assign(window, {RECORD_FORM_NOUN, recordFormOthers, recordFormLinkFields, recordFormLinkIds, recordFormAssociation, recordCreateCan, createReferralLabel, quickActionShort, TOAST_MS, TOAST_ACTION_MS, customerHasDeal, customerTakesDeal, quickActionAvailable, GO_TO_KEY, linkedRecordsOf, canCreateLinked, goToLinked, RecordFields, AssociatedCreation, RecordLinkField, recordLinkFields, linkFieldValues, linkFieldIds, RecordActionsMenu, StandardRecordMenu, RECORD_TOOLS, ChangeOwnerModal, associatedNote, QUICK_ACTION_DEFS, QUICK_TOOL_KEYS, OBJECT_QUICK_ACTIONS, objectQuickActions, OBJECT_NOUNS, quickActionLabel, quickActionLabels, normalizeQuickActions, defaultQuickActions, shownQuickActions, splitQuickActions, runQuickAction, copyAction, viewSettingsItem, contactCopyText, ContactActionsMenu, ContactFormModal, CopyToast, copyText, todayLabel});

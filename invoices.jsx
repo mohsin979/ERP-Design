@@ -26,17 +26,22 @@
    Invoices saved before this (the payment terms' installments) were issued once, quietly — no
    emails — for every payment whose invoice date had passed, numbered in date order; paid ones Paid.
 
-   Tools → Invoices: the Quotes table (views, search, filters, columns) with four views — Sent,
-   Outstanding, Paid, Archived — and the invoice in a side panel (InvoiceDocument: the Digital
+   Tools → Invoices: the Quotes table (views, search, filters, columns) and its head (2026-11-27,
+   quotes.jsx ToolStatusHead): the record types as main tabs (All Invoices, Lead Invoices …; no New
+   — invoices are issued, not made), then the statuses as filled tabs — Sent (to start with),
+   Outstanding, Paid, Archived; no All — each with its mark on its tab and its Status tag
+   (INVOICE_STATUS `mark`): Paid a green check, Outstanding an orange dot, Archived a grey dot, Sent
+   none. The four status views of before became one, All Invoices (withoutStatusViews: the first
+   one's table settings). The invoice in a side panel (InvoiceDocument: the Digital
    Letterhead, the payment, the plan's payments with this one marked; no services). Each is also
    on its record's Accounting tab, under its plan. Permissions: the record type's Tools → Invoices
    (Users & Teams). */
 
-const INVOICE_STATUS = {sent:{label:'Sent', tone:'info'}, outstanding:{label:'Outstanding', tone:'warn'}, paid:{label:'Paid', tone:'success'}, archived:{label:'Archived', tone:'neutral'}};
+const INVOICE_STATUS = {sent:{label:'Sent', tone:'info'}, outstanding:{label:'Outstanding', tone:'warn', mark:'orange'}, paid:{label:'Paid', tone:'success', mark:'check'}, archived:{label:'Archived', tone:'neutral', mark:'grey'}};
 const invoiceToday = () => ymdOf(new Date());
 // Sent until its due date has passed unpaid (Outstanding); Paid once reconciled; Archived once superseded.
 const invoiceStatusOf = (inv, today = invoiceToday()) => inv.status === 'archived' ? 'archived' : inv.status === 'paid' ? 'paid' : inv.dueDate && inv.dueDate < today ? 'outstanding' : 'sent';
-const InvoiceStatusPill = ({invoice}) => <StatusPill status={invoiceStatusOf(invoice)} map={INVOICE_STATUS}/>;
+const InvoiceStatusPill = ({invoice}) => <StatusTag status={invoiceStatusOf(invoice)} map={INVOICE_STATUS}/>;
 // The next number: from a counter that only goes up (store.jsx `ids.invoices`), never below one used.
 const invoiceNumber = (list, year) => {
   ensureIdFloor('invoices', quoteSeqFloor(list));
@@ -195,7 +200,7 @@ function InvoiceDocument({invoice}){
               <div style={{textAlign:'right'}}>
                 <div style={muted}>Amount due</div>
                 <div style={{...money, fontSize:22, fontWeight:700, color:T.attioText}}>{fmtMoney(invoice.amount, cur)}</div>
-                <div style={{marginTop:4}}><StatusPill status={status} map={INVOICE_STATUS}/></div>
+                <div style={{marginTop:4}}><StatusTag status={status} map={INVOICE_STATUS}/></div>
               </div>
             </div>
           </div>
@@ -248,7 +253,6 @@ const INVOICE_COLUMNS = [
   {key:'planNumber', label:'Payment Plan', width:150}, {key:'description', label:'Payment', width:170}, {key:'amountText', label:'Amount', width:140, money:true},
   {key:'currency', label:'Currency', width:110}, {key:'issueText', label:'Issue Date', width:130}, {key:'dueText', label:'Due Date', width:130}, {key:'statusLabel', label:'Status', width:130},
 ];
-const invoiceView = (id, name, status) => ({id, name, sort:{key:'number', dir:'desc'}, filters:{nodes:[{id:`f-${id}`, kind:'row', joinOp:'AND', prop:'statusLabel', op:'is', value:status, value2:'', values:[]}]}});
 function InvoicesPage(){
   const hub = useRecordHub();
   const [openId, setOpenId] = React.useState(null);
@@ -256,7 +260,9 @@ function InvoicesPage(){
   const today = invoiceToday();
   const can = (v, action) => { const r = hubRecord(hub, v.object, v.recordId); return !r || toolCan(v.object, r, 'invoices', action); };
   const visible = (hub.invoices || []).filter(v => can(v, 'view'));
-  const rows = visible.map(v => { const r = hubRecord(hub, v.object, v.recordId); return {...v, recordName:r ? r.name : '—', objectLabel:HUB_NOUN[v.object],
+  const [scope, setScope] = React.useState('all');      // the record type (main tabs)
+  const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Outstanding, Paid, Archived
+  const rows = visible.filter(v => (scope === 'all' || v.object === scope) && invoiceStatusOf(v, today) === status).map(v => { const r = hubRecord(hub, v.object, v.recordId); return {...v, recordName:r ? r.name : '—', objectLabel:HUB_NOUN[v.object],
     amountValue:toDefaultCurrency(v.amount, v.currency), amountText:fmtMoney(v.amount, v.currency), issueText:fmtQuoteDate(v.issueDate), dueText:fmtQuoteDate(v.dueDate),
     statusLabel:INVOICE_STATUS[invoiceStatusOf(v, today)].label}; });
   const open = visible.find(v => v.id === openId) || null;
@@ -266,20 +272,23 @@ function InvoicesPage(){
     remove:(ids) => { hub.setInvoices(list => list.filter(v => !(ids.includes(v.id) && v.status === 'archived'))); if(ids.includes(openId)) setOpenId(null); },
     onDone:(n) => hub.toast(`${bulkPlural(n, 'invoice')} deleted`)});
   const schema = {
+    emptyTitle: visible.length ? `No ${INVOICE_STATUS[status].label.toLowerCase()} invoices` : undefined,   // an empty status tab: "No paid invoices"
     properties:INVOICE_COLUMNS, noun:'invoice', searchKeys:['number', 'recordName', 'planNumber', 'description'], canCreateProperty:false, bulkActions:bulk.bulkActions,
     filterProps:[{key:'statusLabel', label:'Status', type:'select'}, {key:'objectLabel', label:'Record Type', type:'select'}, {key:'currency', label:'Currency', type:'select'},
       {key:'amountValue', label:'Amount', type:'number'}],
     selectValues:{statusLabel:Object.values(INVOICE_STATUS).map(s => s.label), objectLabel:['Lead', 'Deal', 'Customer'], currency:[...new Set(visible.map(v => v.currency))]},
     renderCell:(key, r) => key === 'number' ? <ContactName name={r.number} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
       : key === 'recordName' && r.recordName !== '—' ? <HubRecordLink object={r.object} id={r.recordId} name={r.recordName}/>
-      : key === 'statusLabel' ? <StatusPill status={invoiceStatusOf(r, today)} map={INVOICE_STATUS}/> : undefined,
+      : key === 'statusLabel' ? <StatusTag status={invoiceStatusOf(r, today)} map={INVOICE_STATUS}/> : undefined,
     renderActions:(r) => <RowActionsMenu title="Invoice Actions" width={MENU_W} items={[{label:'View Invoice', onClick:()=>setOpenId(r.id)},
       ...(deletable(r) ? [{label:'Delete Invoice', danger:true, onClick:()=>setDeleting(visible.find(v => v.id === r.id))}] : [])]}/>,
   };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <RecordViewsModule inset="page" schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
-        defaultViews={[invoiceView('iv-sent', 'Sent', 'Sent'), invoiceView('iv-outstanding', 'Outstanding', 'Outstanding'), invoiceView('iv-paid', 'Paid', 'Paid'), invoiceView('iv-archived', 'Archived', 'Archived')]}
+      <ToolStatusHead plural="Invoices" scope={scope} onScope={setScope} statuses={['sent', 'outstanding', 'paid', 'archived']} map={INVOICE_STATUS} status={status} onStatus={setStatus}/>
+      <RecordViewsModule inset="page" searchOnly schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
+        defaultViews={[{id:'iv-all', name:'All Invoices', sort:{key:'number', dir:'desc'}}]}
+        adaptSaved={withoutStatusViews(['iv-sent', 'iv-outstanding', 'iv-paid', 'iv-archived'], {id:'iv-all', name:'All Invoices'})}
         overlay={open && <InvoicePanel invoice={open} onClose={()=>setOpenId(null)} onDelete={deletable(open) ? setDeleting : null}/>}/>
       {bulk.bulkModal}
       {deleting && <DeleteInvoiceModal invoice={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ if(openId === deleting.id) setOpenId(null); setDeleting(null); }}/>}

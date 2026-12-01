@@ -40,6 +40,9 @@ const PANEL_PROPERTIES = [
   {key:'ownerAssignedBy', label:'Owner Assigned By'},
   {key:'ownerChanged',  label:'Owner Change Date'},
   {key:'contactType',   label:'Type of Lead'},
+  // The lead's manual pipeline and stage (2026-11-27) — while Leads have one, as on a deal's panel.
+  {key:'pipeline',      label:'Lead Pipeline'},
+  {key:'stage',         label:'Lead Stage'},
   {key:'profileType',   label:'Customer Profile Type'},
   {key:'created',       label:'Created Date'},
   {key:'lastContacted', label:'Last Contacted'},
@@ -75,7 +78,8 @@ const withAddedPanelProperties = (list, added) => {
 const withContactPanelProperties = (saved, props) => {
   const settings = withPrimaryAction(saved, 'contacts');
   const known = settings.contactProperties.map(p => p.key);
-  const added = contactPanelProperties(props).filter(p => !known.includes(p.key)).map(p => ({key:p.key, enabled:!p.system}));
+  // Lead Pipeline / Lead Stage join shown, as a deal's Pipeline and Stage are (2026-11-27).
+  const added = contactPanelProperties(props).filter(p => !known.includes(p.key)).map(p => ({key:p.key, enabled:!p.system || ['pipeline', 'stage'].includes(p.key)}));
   return added.length ? {...settings, contactProperties:withAddedPanelProperties(settings.contactProperties, added)} : settings;
 };
 

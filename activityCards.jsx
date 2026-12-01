@@ -37,6 +37,10 @@
               meeting logged by hand: organiser, platform, title, link). Read-only: title,
               platform, transcript (Read / Add transcript), time stamp, link (the organiser is in
               the header); then its Notes (ActivityNotes: Notes linked to the meeting).
+              A Google Meet meeting that is a real Google Calendar event (2026-11-30, booking.jsx)
+              also shows, once Google has them after the meeting, Attendance (who was in it, for
+              how long) and Recording (a link), and "From Google Meet" beside a transcript Google
+              wrote; one that couldn't be put on Google Calendar says why under its details.
    Overview, Calls, Notes, Emails and Meetings (2026-11-18): the activity is a time trail
    (ActivityTrail) — Upcoming, then each month; time and date left of a rail; its one action on the
    right (trailAction — the stakeholder's rules of 2026-11-23: only the latest call and emails carry
@@ -125,17 +129,25 @@ function PersonPicker({value, team, contact, placeholder = 'Select person', onCh
    marked External and keep their address. Kept on the meeting as {kind:'user', name} /
    {kind:'external', email} — an outside person is never made a user. */
 const ATTENDEE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-function AttendeesField({value = [], team, contact, onChange}){
+/* `locked` ([{name, tag}], 2026-11-30): attendees that always attend — the record's person and the
+   Organizer — shown first, without a remove button. */
+function AttendeesField({value = [], team, contact, onChange, locked = []}){
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
   const text = q.trim(), lower = text.toLowerCase();
-  const users = team.filter(n => !value.some(x => x.kind === 'user' && x.name === n) && n.toLowerCase().includes(lower));
+  const users = team.filter(n => !value.some(x => x.kind === 'user' && x.name === n) && !locked.some(x => x.name === n) && n.toLowerCase().includes(lower));
   const email = ATTENDEE_EMAIL_RE.test(text) && !value.some(x => x.kind === 'external' && x.email.toLowerCase() === lower) ? text : null;
   const add = (a) => { onChange([...value, a]); setQ(''); };
   const remove = (i) => onChange(value.filter((_, j) => j !== i));
   return (
     <div style={{display:'flex', flexDirection:'column', gap:8}}>
-      {value.length > 0 && <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
+      {(value.length > 0 || locked.length > 0) && <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
+        {locked.map(x => (
+          <span key={`locked:${x.tag}:${x.name}`} style={{display:'inline-flex', alignItems:'center', gap:6, padding:'3px 8px', borderRadius:9999, border:`1px solid ${T.border}`, background:T.headerBg, fontSize:12.5, color:T.attioText, maxWidth:'100%'}}>
+            <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={x.name}>{x.name}</span>
+            <span style={{fontSize:11, color:T.attioMuted}}>{x.tag}</span>
+          </span>
+        ))}
         {value.map((x, i) => (
           <span key={`${x.kind}:${x.name || x.email}`} style={{display:'inline-flex', alignItems:'center', gap:6, padding:'3px 6px 3px 8px', borderRadius:9999, border:`1px solid ${T.border}`, fontSize:12.5, color:T.attioText, maxWidth:'100%'}}>
             <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={x.email || x.name}>{x.kind === 'user' ? x.name : x.email}</span>
@@ -281,7 +293,8 @@ const editBar = (onEdit, menu) => (<>
 function ActivityEditBar({a, onEdit, menu}){
   const ra = useRecordAccess();
   const canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit'), canDelete = !ra || activityCan(ra.object, ra.record, a, 'delete');
-  const items = (menu || []).filter(it => canDelete || !/^Delete/.test(it.label));
+  // Pin / Unpin changes the activity: Edit, as its Edit button (2026-12-01, the audit).
+  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^(Pin|Unpin) Activity/.test(it.label)));
   return (<>
     {canEdit && onEdit && headerBtn('Edit', onEdit)}
     {items.length > 0 && <DetailMoreMenu items={items}/>}
@@ -571,6 +584,8 @@ function CallBackFields({value, onChange}){
    (dataModel.jsx `notQualifiedReason`). `data`: the settings, where the record hub isn't at hand. */
 const notQualifiedReasonOptions = (data) => { const p = ((data && data.properties) || []).find(x => x.objectId === 'contacts' && x.key === 'notQualifiedReason');
   return p && (p.options || []).length ? p.options : NOT_QUALIFIED_REASONS; };
+// Asked only while Leads' Not Qualified Reason is switched on (Settings → Properties, 2026-11-27).
+const notQualifiedAsked = (data) => !data || propertyOn(data, 'contacts', 'notQualifiedReason');
 function NotQualifiedReasonField({value, onChange, data}){
   const hub = useRecordHub();
   return <Field label="Not Qualified Reason" required><Select value={value} options={notQualifiedReasonOptions(data || (hub && hub.data))} placeholder="Select reason" onChange={onChange} ariaLabel="Not Qualified Reason"/></Field>;
@@ -582,7 +597,8 @@ const setLeadNotQualified = (hub, on, reason) => {
   if(!hub || !hub.updateRecord || !on || !on.record || !reason) return;
   const leadId = on.object === 'contacts' ? on.record.id : personIdOf(on.record);
   const lead = leadId == null ? null : ((hub.records && hub.records.contacts) || []).find(c => String(c.id) === String(leadId));
-  if(lead && lead.notQualifiedReason !== reason) hub.updateRecord('contacts', lead.id, {notQualifiedReason:reason});
+  // Set on the lead only when the person may edit that property there (Records → Edit — 2026-12-01, the audit); the call keeps its reason either way.
+  if(lead && lead.notQualifiedReason !== reason && propValueCan('contacts', lead, 'notQualifiedReason')) hub.updateRecord('contacts', lead.id, {notQualifiedReason:reason});
 };
 /* A call: "Call" (made through the system — its person and outcome are the real record and
    stay fixed) or "Call log" (entered by hand — person and outcome editable). Its Notes follow
@@ -616,7 +632,7 @@ function CallDetail({a, contact, team, comments, onUpdate, onAdd, onStub, across
   const [back, setBack] = React.useState({date:'', time:''});
   const asksBack = a.logged && d.outcome === CALL_BACK_OUTCOME && a.outcome !== CALL_BACK_OUTCOME;
   // Connected, not qualified: its Not Qualified Reason is asked (the call's own, to start with).
-  const notQualified = a.logged && d.outcome === CALL_NOT_QUALIFIED_OUTCOME;
+  const notQualified = a.logged && d.outcome === CALL_NOT_QUALIFIED_OUTCOME && notQualifiedAsked(hub && hub.data);
   const reasonChanged = notQualified && (d.reason || null) !== (a.notQualifiedReason || null);
   // Save only once something has actually changed — the same rule for every detail.
   const dirty = a.logged && !!d.outcome && ((d.poc && placed(d)) || d.outcome !== a.outcome || reasonChanged) && (!asksBack || callBackReady(back)) && (!notQualified || !!d.reason);
@@ -664,12 +680,17 @@ function EmailDetail({a, contact, acts, onStub, onUpdate, across}){
   const primary = inFooter ? given : null, scheduledEdit = !!(primary && primary.what === 'edit');
   const compose = (kind) => !(hub && where) ? onStub(kind === 'replyTo' ? 'Reply' : 'Forward')
     : host ? host.compose({object:where.object, id:where.recordId, [kind]:a}) : hub.composeEmail({object:where.object, id:where.recordId, [kind]:a});
+  // Reply and Forward send (Tools → Emails → Create); Delete Email — Delete; Pin — Edit (2026-12-01, decision 3).
+  const whereRec = where && hub ? (hub.records[where.object] || []).find(r => String(r.id) === String(where.recordId)) : null;
+  const may = (action) => !whereRec || activityCan(where.object, whereRec, a, action), mayCreate = !whereRec || canAdd(where.object, whereRec, 'email');
+  const menu = detailMenu({a, onUpdate, onStub, own: scheduledEdit || !mayCreate ? [] : [{label:'Forward Email', icon:'forward', onClick:()=>compose('forward')}], runProfile:true, deleteLabel:'Delete Email'})
+    .filter(it => (may('delete') || !/^Delete/.test(it.label)) && (may('edit') || !/^(Pin|Unpin) Activity/.test(it.label)));
   return (
     // Emails stay read-only; Reply and Forward open the composer.
     <DetailFrame head={detailHead(a, contact, across)} actions={<>
       {/* Under the trail's Follow Up, Reply or Edit (the footer's filled button) no Reply of its own; a scheduled email, not sent yet, isn't forwarded. */}
-      {!(primary && ['reply', 'followUp', 'edit'].includes(primary.what)) && headerBtn('Reply', ()=>compose('replyTo'))}
-      <DetailMoreMenu items={detailMenu({a, onUpdate, onStub, own: scheduledEdit ? [] : [{label:'Forward Email', icon:'forward', onClick:()=>compose('forward')}], runProfile:true, deleteLabel:'Delete Email'})}/>
+      {!(primary && ['reply', 'followUp', 'edit'].includes(primary.what)) && mayCreate && headerBtn('Reply', ()=>compose('replyTo'))}
+      {menu.length > 0 && <DetailMoreMenu items={menu}/>}
     </>}>
       {stack(<>
         {recordFirst(across)}
@@ -741,7 +762,9 @@ function TaskDetail({a, contact, team, comments = [], onUpdate, onAdd, onStub, a
   const dirty = Object.keys(d).some(k => (typeof d[k] === 'string' ? d[k].trim() : d[k]) !== orig[k]);
   // The next steps for an open task, by its status (Overdue is its date, not a status: the steps stay).
   const ra = useRecordAccess(), canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit');
-  const steps = !canEdit || !isTaskOpen(a) ? [] : [
+  // Start, Put on Hold, Resume, Complete: also its assignee, always (2026-12-01, decision 9).
+  const canStatus = !ra || taskStatusCan(ra.object, ra.record, a);
+  const steps = !canStatus || !isTaskOpen(a) ? [] : [
     ...(a.status === 'notStarted' ? [['Start', 'inProgress']] : []),
     ...(a.status === 'onHold' ? [['Resume', 'inProgress']] : [['Put on Hold', 'onHold']]),
     ['Complete', 'completed']];
@@ -793,10 +816,15 @@ function MeetingTranscript({a, onUpdate}){
   const [open, setOpen] = React.useState(null);   // 'read' | 'add'
   const [text, setText] = React.useState('');
   const has = !!String(a.transcript || '').trim();
+  // Adding a transcript edits the meeting: Tools → Meetings → Edit (2026-12-01, the audit).
+  const ra = useRecordAccess(), mayAdd = !ra || activityCan(ra.object, ra.record, a, 'edit');
+  if(!has && !mayAdd) return null;
   const close = () => { setOpen(null); setText(''); };
   const lines = open === 'read' ? parseTranscript(a.transcript) : [];
   return (<>
     <button onClick={()=>setOpen(has ? 'read' : 'add')} className={LINK_CLASS} style={linkBtn}>{has ? 'Read Transcript' : 'Add Transcript'}</button>
+    {/* One Google Meet wrote (booking.jsx — after the meeting) says so. */}
+    {has && a.transcriptSource === 'meet' && <span style={{marginLeft:8, fontSize:12, color:T.attioMuted}}>From Google Meet</span>}
     {open === 'read' && ReactDOM.createPortal(
       <StModal title="Transcript" width={600} onCancel={close}>
         <div style={{maxHeight:'60vh', overflowY:'auto', display:'flex', flexDirection:'column', gap:12}}>
@@ -861,7 +889,7 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
     <DetailFrame editing={editing || !!moving} head={detailHead(a, contact, across)} actions={editing ? saveBar(cancel, save, dirty)
       : moving ? saveBar(()=>setMoving(null), saveMove, moveOk)
       : <>{canMove && headerBtn('Reschedule', ()=>setMoving(whenParts()))}{activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, deleteLabel: a.logged ? 'Delete Meeting Log' : 'Delete Meeting'}))}</>}>
-      {!editing && !moving && a.officeRequest && <OfficeRequestBlock a={a} onUpdate={onUpdate}/>}
+      {!editing && !moving && a.officeRequest && <OfficeRequestBlock a={a}/>}
       {moving && stack(<>
         <Field label="Date" required><DateField required value={moving.date} onChange={v=>setMoving(m => ({...m, date:v}))} ariaLabel="New meeting date"/></Field>
         <Field label="Time" required><TimeField required value={moving.time} onChange={v=>setMoving(m => ({...m, time:v}))} ariaLabel="New meeting time"/></Field>
@@ -869,14 +897,18 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
       {!moving && stack(<>
         {!editing && recordFirst(across)}
         {!editing && a.location && <Field label="Location"><ReadValue>{a.location}</ReadValue></Field>}
-        {/* Read-only: Title, Platform, Transcript, Time Stamp, Link — the organiser is in the
+        {/* Read-only: Title, Where, Transcript, Time Stamp, Link — the organiser is in the
             header; Notes follow. Edit: organiser, platform, title (logs only) and link. */}
         {!editing && <Field label="Title"><ReadValue>{a.title}</ReadValue></Field>}
         {!editing && (a.attendees || []).length > 0 && <Field label="Attendees"><ReadValue>{attendeesText(a.attendees)}</ReadValue></Field>}
         {editing && a.logged && <Field label="Organizer" required><Select value={d.organiser} options={teamOptions} onChange={v=>v && set({organiser:v})}/></Field>}
-        {editing ? (a.logged && <Field label="Platform" required><Select value={d.platform} options={MEETING_PLATFORMS} placeholder="Select platform" onChange={v=>set({platform:v})}/></Field>)
-                 : <Field label="Platform"><ReadValue>{a.platform}</ReadValue></Field>}
+        {editing ? (a.logged && <Field label="Where" required><Select value={d.platform} options={[...MEETING_PLATFORMS, 'In-Person']} placeholder="Select where" onChange={v=>set({platform:v})}/></Field>)
+                 : <Field label="Where"><ReadValue>{a.platform === 'Office' ? 'In-Person' : a.platform}</ReadValue></Field>}
         {!editing && <Field label="Transcript"><MeetingTranscript a={a} onUpdate={onUpdate}/></Field>}
+        {/* After a Google Meet meeting (booking.jsx): who was in it and for how long, and its recording — only when Google has them. */}
+        {!editing && (a.attendance || []).length > 0 && <Field label="Attendance"><ReadValue>{attendanceText(a.attendance)}</ReadValue></Field>}
+        {!editing && a.recordingUrl && <Field label="Recording"><div style={{paddingTop:7, fontSize:13}}><a href={a.recordingUrl} target="_blank" rel="noopener noreferrer"
+          className={LINK_CLASS} style={{color:T.attioText}}>Open Recording</a></div></Field>}
         {editing && a.logged && <Field label="Title" required><input value={d.title} onChange={e=>set({title:e.target.value})} style={fieldText}/></Field>}
         {editing && <Field label="Link"><input value={d.link} onChange={e=>set({link:e.target.value})} placeholder="Meeting link" style={fieldText}/></Field>}
         {!editing && personLed(across) && recordFields(across)}
@@ -888,105 +920,110 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
               className={LINK_CLASS} style={{color:T.attioText}}>{a.link}</a></div>
           : <ReadValue/>}</Field>}
       </>)}
+      {!editing && !moving && <GoogleMeetingNote a={a}/>}
       {!editing && !moving && <ActivityNotes a={a} contact={contact} notes={comments} link="meetingId" onUpdate={onUpdate} onAdd={onAdd}/>}
     </DetailFrame>
   );
 }
 
-/* ── Office meeting requests (2026-11-18) ── a consultant asks a colleague to meet a client at the
-   office: Request Office Meeting (a record's Add Meeting) — the colleague (any user), the date,
-   time and length, a note. It's a meeting on the record, awaiting approval (`status:'requested'`,
-   `officeRequest`), with the office's address (Settings → Meetings → Office Meetings) and no online
-   link; the colleague is notified in their bell, which opens it. They Approve or Decline here.
-   Approved: the meeting is scheduled; they become a collaborator on the record (view and edit, not
-   delete or reassign — usersTeams.jsx permissionCovers); the client is sent an invite with the
-   address; the "client is coming" email goes to the people Office Meetings names; the requester is
-   notified. Declined: the meeting is cancelled and the requester notified. */
+/* ── Office meetings ── first Request Office Meeting (2026-11-18: its own window); since 2026-11-30
+   an in-person meeting is scheduled in Schedule Meeting (Where: In-Person, NewScheduleMeeting) and
+   waits for its Office Host (below). Meetings requested the old way keep working. */
 const OFFICE_DURATIONS = [{value:'30', label:'30 min'}, {value:'60', label:'1 hour'}, {value:'90', label:'1 hour 30 min'}, {value:'120', label:'2 hours'}];
 const officeWhen = (a) => `${fmtActStamp(new Date(a.scheduledFor || a.at))} (${a.durationMin || 30} min)`;
-function OfficeMeetingRequestModal({object, record, onClose}){
-  const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx();
-  const office = officeMeetingsOf(hub.data);
-  const users = (hub.data.users || []).filter(u => u.status === 'Activated' && u.name !== CURRENT_USER.name);
-  const [approver, setApprover] = React.useState('');
-  const [date, setDate] = React.useState('');
-  const [time, setTime] = React.useState('11:00');
-  const [duration, setDuration] = React.useState('60');
-  const [note, setNote] = React.useState('');
-  const at = date ? new Date(`${date}T${time || '09:00'}:00`) : null;
-  const ok = !!approver && !!at && at.getTime() > Date.now() && !!office.address.trim();
-  const send = () => {
-    if(!ok) return;
-    const who = users.find(u => u.id === approver);
-    const a = hub.add(object, record.id, {type:'meeting', title:`Office meeting · ${record.name}`, at, scheduledFor:at, durationMin:Number(duration), platform:'Office', location:office.address.trim(),
-      status:'requested', source:'you', by:CURRENT_USER.name, officeRequest:{approverId:approver, approverName:who ? who.name : '', requestedBy:CURRENT_USER.name, requestedAt:new Date().toISOString(), note:note.trim(), status:'pending'}});
-    if(engineCtx && engineCtx.api.notifyUsers) engineCtx.api.notifyUsers([approver], record.name, `${CURRENT_USER.name} asks you to meet ${record.name} at the office on ${fmtActStamp(at)}.${note.trim() ? `\n${note.trim()}` : ''}`, record.id, 'meetings', 'officeRequest');
-    hub.toast(`Request sent to ${who ? who.name : 'the approver'}`);
-    onClose(a && a.id);
-  };
-  return ReactDOM.createPortal(
-    <StModal title="Request Office Meeting" primary="Send Request" canSubmit={ok} onCancel={()=>onClose()} onSubmit={send} width={520}>
-      <div style={{display:'flex', flexDirection:'column', gap:14}}>
-        <div><label style={fieldLabel}>Meets the Client<Req/></label>
-          <SearchableSelect value={approver} options={users.map(u => ({value:u.id, label:u.name, sub:u.email, search:u.email}))} placeholder="Select a colleague" searchPlaceholder="Search users" onChange={setApprover}/></div>
-        <div style={{display:'flex', gap:12}}>
-          <div style={{flex:1}}><label style={fieldLabel}>Date<Req/></label><DateField required value={date} onChange={setDate} ariaLabel="Meeting date"/></div>
-          <div style={{flex:1}}><label style={fieldLabel}>Time<Req/></label><TimeField required value={time} onChange={setTime} ariaLabel="Meeting time"/></div>
-          <div style={{flex:1}}><label style={fieldLabel}>Duration<Req/></label><FormSelect value={duration} options={OFFICE_DURATIONS} onChange={(v)=>v && setDuration(v)}/></div>
-        </div>
-        <div><label style={fieldLabel}>Office</label>
-          <div style={{fontSize:13, color: office.address.trim() ? T.attioText : T.red, lineHeight:1.5}}>{office.address.trim() || 'No office address yet: set it in Settings → Meetings.'}</div></div>
-        <div><label style={fieldLabel}>Note</label>
-          <textarea value={note} onChange={e=>setNote(e.target.value)} rows={3} placeholder="Anything they should know" style={{...fieldText, resize:'vertical', lineHeight:1.5}}/></div>
-        {at && at.getTime() <= Date.now() && <div style={{fontSize:12, color:T.red}}>Choose a date and time that haven't passed.</div>}
-      </div>
-    </StModal>, document.body);
+/* ── The Office Host's request (2026-11-30, Mohsin) ── an in-person meeting (Schedule Meeting →
+   Where: In-Person) waits for its Office Host — a user — who is asked in their bell and by email
+   and answers on the meeting or from the bell: Accept (the meeting is scheduled; every attendee is
+   invited with the office's address; the host becomes a collaborator on the record; the "client is
+   coming" email goes to the people Office Meetings names; the requester is told), Reject (the
+   meeting is cancelled; the requester is told) or Pass to Someone Else (another user becomes the
+   host and is asked the same way; kept in `passes`). One place does it — officeHostAnswer — for
+   the meeting's block and the bell's row. */
+const officeEsc = (t) => String(t).replace(/[&<>]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;'})[c]);
+const plainEmail = (body) => ({body, html:body.split('\n\n').map(p => `<p>${officeEsc(p).replace(/\n/g, '<br>')}</p>`).join('')});
+// Everyone a meeting invites, as email addresses: the record's person, the Organizer, the attendees added.
+function meetingInviteEmails(data, record, a){
+  const users = (data && data.users) || [], mail = (name) => (users.find(u => u.name === name) || {}).email;
+  return [...new Set([String((record || {}).email || '').trim(), mail(a.organizer || a.by),
+    ...(a.attendees || []).map(x => x.kind === 'external' ? x.email : mail(x.name))].filter(Boolean))];
 }
-function OfficeRequestBlock({a, onUpdate}){
+// Asking a user to host: their bell (it opens the meeting) and an email.
+function askOfficeHost(hub, ctx, object, record, a, hostId, note){
+  const host = (hub.data.users || []).find(u => u.id === hostId); if(!host) return;
+  const when = officeWhen(a), line = `${CURRENT_USER.name} asks you to host ${record.name} at the office on ${when}.`;
+  if(ctx && ctx.api.notifyUsers) ctx.api.notifyUsers([hostId], record.name, `${line}${note ? `\n${note}` : ''}`, record.id, 'meetings', 'officeRequest', {meetingId:a.id});
+  if(host.email) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Office host request: ${record.name} · ${when}`,
+    ...plainEmail(`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}${note ? `\n\nNote: ${note}` : ''}\n\nOpen the meeting in Pulse to accept, reject or pass it to someone else.`),
+    to:[host.email], source:'team', by:'System', officeMeetingId:a.id});
+}
+function officeHostAnswer(hub, ctx, object, record, a, answer, toUserId){
+  const r = a.officeRequest; if(!r || r.status !== 'pending') return;
+  const users = hub.data.users || [], now = new Date().toISOString(), when = officeWhen(a);
+  const update = (patch) => hub.update(object, record.id, a.id, patch);
+  const notify = (ids, text) => ctx && ctx.api.notifyUsers && ctx.api.notifyUsers(ids.filter(Boolean), record.name, text, record.id, 'meetings', 'officeAnswer', {meetingId:a.id});
+  const requesterId = (users.find(u => u.name === r.requestedBy) || {}).id;
+  if(answer === 'pass'){
+    const to = users.find(u => u.id === toUserId); if(!to) return;
+    const next = {...a, officeRequest:{...r, approverId:to.id, approverName:to.name, passes:[...(r.passes || []), {from:r.approverName, to:to.name, at:now}]}};
+    update({officeRequest:next.officeRequest});
+    askOfficeHost(hub, ctx, object, record, next, to.id, `Passed on by ${r.approverName}.`);
+    notify([requesterId], `${r.approverName} passed the office meeting with ${record.name} on ${when} to ${to.name}.`);
+    return hub.toast(`Passed to ${to.name}`);
+  }
+  if(answer === 'reject'){
+    update({status:'cancelled', officeRequest:{...r, status:'declined', decidedAt:now}});
+    notify([requesterId], `${r.approverName} rejected the office meeting with ${record.name} on ${when}.`);
+    return hub.toast('Office meeting rejected');
+  }
+  const office = officeMeetingsOf(hub.data);
+  update({status:'scheduled', officeRequest:{...r, status:'approved', decidedAt:now}});
+  // The host works the record from now on: a collaborator (view and edit).
+  hub.updateRecord(object, record.id, {collaborators:[...new Set([...(record.collaborators || []), r.approverId])]});
+  // The invite, to every attendee: the office's address, no online link.
+  const to = meetingInviteEmails(hub.data, record, a);
+  if(to.length) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Meeting at our office: ${a.title || record.name}`,
+    ...plainEmail(`We look forward to meeting at our office on ${when}.\n\nAddress: ${a.location}\n\n${r.approverName} will host the meeting.${a.description ? `\n\n${a.description}` : ''}`),
+    to, source:'team', by:r.requestedBy, officeMeetingId:a.id});
+  // "The client is coming": the people Office Meetings names, by email (and the users in their bell).
+  const tell = [...(office.notifyUserIds || []).map(id => (users.find(u => u.id === id) || {}).email).filter(Boolean),
+    ...String(office.notifyEmails || '').split(',').map(x => x.trim()).filter(Boolean)];
+  if(tell.length){
+    hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Client visit: ${record.name} · ${when}`,
+      ...plainEmail(`${record.name} is coming to the office on ${when}, hosted by ${r.approverName}, requested by ${r.requestedBy}.\n\nAddress: ${a.location}${r.note ? `\n\nNote: ${r.note}` : ''}`),
+      to:tell, source:'team', by:'System', officeMeetingId:a.id});
+    notify(office.notifyUserIds || [], `${record.name} is coming to the office on ${when}, hosted by ${r.approverName}.`);
+  }
+  notify([requesterId], `${r.approverName} accepted the office meeting with ${record.name} on ${when}.`);
+  hub.toast('Office meeting accepted');
+}
+// Who a host may pass the request to: an activated user, not themself.
+const officeHostChoices = (data, exceptId) => assignableUsers((data && data.users) || [], data).filter(u => u.id !== exceptId)   // a seat holder (decision 20)
+  .map(u => ({value:u.id, label:u.name, sub:u.email, search:u.email}));
+function OfficeRequestBlock({a}){
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess();
   const r = a.officeRequest, me = (hub.data.users || []).find(u => u.name === CURRENT_USER.name);
-  const mine = !!me && me.id === r.approverId && r.status === 'pending';
-  const notify = (ids, text) => engineCtx && engineCtx.api.notifyUsers && engineCtx.api.notifyUsers(ids, ra ? ra.record.name : 'Office meeting', text, ra ? ra.record.id : null, 'meetings', 'officeAnswer');
-  const requesterId = ((hub.data.users || []).find(u => u.name === r.requestedBy) || {}).id;
-  const approve = () => {
-    if(!ra) return;
-    const {object, record} = ra, now = new Date().toISOString(), office = officeMeetingsOf(hub.data);
-    onUpdate(a.id, {status:'scheduled', officeRequest:{...r, status:'approved', decidedAt:now}});
-    // The colleague works the record from now on: a collaborator (view and edit).
-    hub.updateRecord(object, record.id, {collaborators:[...new Set([...(record.collaborators || []), r.approverId])]});
-    const when = officeWhen(a), esc = (t) => String(t).replace(/[&<>]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;'})[c]);
-    // The client's invite: the office's address, no online link.
-    if(String(record.email || '').trim()){
-      const body = `Dear ${emailFirstName(record.name) || record.name},\n\nWe look forward to meeting you at our office on ${when}.\n\nAddress: ${a.location}\n\n${r.approverName} will meet you there.`;
-      hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:'Your meeting at our office', body, html:body.split('\n\n').map(p => `<p>${esc(p)}</p>`).join(''),
-        to:[String(record.email).trim()], source:'team', by:r.requestedBy, officeMeetingId:a.id});
-    }
-    // "The client is coming": the people Office Meetings names, by email (and the users in their bell).
-    const to = [...(office.notifyUserIds || []).map(id => ((hub.data.users || []).find(u => u.id === id) || {}).email).filter(Boolean),
-      ...String(office.notifyEmails || '').split(',').map(x => x.trim()).filter(Boolean)];
-    if(to.length){
-      const body = `${record.name} is coming to the office on ${when} to meet ${r.approverName}, requested by ${r.requestedBy}.\n\nAddress: ${a.location}${r.note ? `\n\nNote: ${r.note}` : ''}`;
-      hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Client visit: ${record.name} · ${when}`, body, html:body.split('\n\n').map(p => `<p>${esc(p)}</p>`).join(''),
-        to, source:'team', by:'System', officeMeetingId:a.id});
-      notify(office.notifyUserIds || [], `${record.name} is coming to the office on ${when} to meet ${r.approverName}.`);
-    }
-    if(requesterId) notify([requesterId], `${r.approverName} approved the office meeting with ${record.name} on ${when}.`);
-    hub.toast('Office meeting approved');
-  };
-  const decline = () => {
-    onUpdate(a.id, {status:'cancelled', officeRequest:{...r, status:'declined', decidedAt:new Date().toISOString()}});
-    if(requesterId) notify([requesterId], `${r.approverName} declined the office meeting with ${ra ? ra.record.name : 'the client'} on ${officeWhen(a)}.`);
-    hub.toast('Office meeting declined');
-  };
-  const label = r.status === 'pending' ? `Awaiting approval by ${r.approverName}` : r.status === 'approved' ? `Approved by ${r.approverName}` : `Declined by ${r.approverName}`;
+  const mine = !!ra && !!me && me.id === r.approverId && r.status === 'pending';
+  const [passing, setPassing] = React.useState(false), [to, setTo] = React.useState('');
+  const answer = (what, id) => officeHostAnswer(hub, engineCtx, ra.object, ra.record, a, what, id);
+  const label = r.status === 'pending' ? `Awaiting ${r.approverName}` : r.status === 'approved' ? `Accepted by ${r.approverName}` : `Rejected by ${r.approverName}`;
   const tone = r.status === 'pending' ? T.attioText : r.status === 'approved' ? T.good : T.red;
+  const last = (r.passes || [])[(r.passes || []).length - 1];
   return (
-    <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', padding:'10px 12px', marginBottom:14, border:`1px solid ${T.border}`, borderRadius:10, background:T.headerBg}}>
-      <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:2}}>
-        <span style={{fontSize:13, fontWeight:500, color:tone}}>Office meeting request · {label}</span>
-        <span style={{fontSize:12, color:T.attioMuted}}>Requested by {r.requestedBy}{r.note ? ` · ${r.note}` : ''}</span>
+    <div style={{display:'flex', flexDirection:'column', gap:10, padding:'10px 12px', marginBottom:14, border:`1px solid ${T.border}`, borderRadius:10, background:T.headerBg}}>
+      <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
+        <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:2}}>
+          <span style={{fontSize:13, fontWeight:500, color:tone}}>Office Host · {label}</span>
+          <span style={{fontSize:12, color:T.attioMuted}}>Requested by {r.requestedBy}{last ? ` · passed on by ${last.from}` : ''}{r.note ? ` · ${r.note}` : ''}</span>
+        </div>
+        {mine && !passing && <><button onClick={()=>answer('reject')} style={btnSecondarySm}>Reject</button>
+          <button onClick={()=>setPassing(true)} style={btnSecondarySm}>Pass to Someone Else</button>
+          <button onClick={()=>answer('accept')} style={btnPrimarySm(true)}>Accept</button></>}
       </div>
-      {mine && <><button onClick={decline} style={btnSecondarySm}>Decline</button><button onClick={approve} style={btnPrimarySm(true)}>Approve</button></>}
+      {mine && passing && <div style={{display:'flex', alignItems:'center', gap:8}}>
+        <div style={{flex:1, minWidth:0}}><SearchableSelect value={to} options={officeHostChoices(hub.data, me.id)} placeholder="Select a user" searchPlaceholder="Search users" onChange={setTo}/></div>
+        <button onClick={()=>{ setPassing(false); setTo(''); }} style={btnSecondarySm}>Cancel</button>
+        <button onClick={()=>{ if(to){ answer('pass', to); setPassing(false); setTo(''); } }} disabled={!to} style={{...btnPrimarySm(true), opacity: to ? 1 : .5, cursor: to ? 'pointer' : 'default'}}>Pass</button>
+      </div>}
     </div>
   );
 }
@@ -1033,7 +1070,8 @@ function StoryDetail({a, contact, acts}){
   else if(a.type === 'duplicateFound') rows = [['Merge Status', a.status], ['Matches', activityHeadline(a)], ['Matched On', (a.on || []).join(', ')]];
   else if(a.type === 'sequence') rows = [['Sequence', a.sequenceName], ['Status', SEQUENCE_ACTION_LABEL[a.action] || a.action], ...(a.reason ? [['Reason', a.reason]] : []), ...(a.emails != null ? [['Emails Scheduled', a.emails]] : [])];
   else if(a.type === 'meetingRescheduled') rows = [['Meeting', a.title], ['Was', a.from ? fmtActStamp(new Date(a.from)) : ''], ['Now', a.to ? fmtActStamp(new Date(a.to)) : '']];
-  else if(a.type === 'profile') rows = [['Template', a.formName], ...(a.field ? [['Property', a.field]] : []), ...(a.value !== undefined ? [['Value', a.value]] : [])];
+  // The value shows only to someone who may view that answer (Customer Profile Properties → View — 2026-12-01, the audit).
+  else if(a.type === 'profile') rows = [['Template', a.formName], ...(a.field ? [['Property', a.field]] : []), ...(a.value !== undefined && (!a.fieldId || profilePropViewCan(a.formId, a.fieldId)) ? [['Value', a.value]] : [])];
   else if(a.type === 'invoice') rows = [['Invoice', a.number], ['Amount', a.amountText], ['Payment', a.payment], ['Plan', a.planNumber]];
   else if(a.type === 'workflow') rows = [['Workflow', a.title], ...String(a.body || '').split('\n').filter(Boolean).map((l, i) => [i ? '' : 'Steps', l])];
   return (
@@ -1043,13 +1081,15 @@ function StoryDetail({a, contact, acts}){
   );
 }
 function OwnerChangeDetail({a, contact, team, onReassign}){
+  // Reassign Owner: for those who may assign this record's owner (Administrative → Assign <Record> Owner; it had no check until 2026-12-01).
+  const ra = useRecordAccess(), can = !ra || ownerChangeCan(ra.object, ra.record);
   const [editing, setEditing] = React.useState(false);
   const [owner, setOwner] = React.useState(contact.owner || null);
   const cancel = () => { setOwner(contact.owner || null); setEditing(false); };
   // Reassigning goes through the normal owner update, which records its own Owner change.
   const save = () => { if(owner && owner !== contact.owner && onReassign) onReassign(owner); setEditing(false); };
   return (
-    <DetailFrame editing={editing} head={activityHead(a, contact)} actions={editing ? saveBar(cancel, save, !!owner && owner !== contact.owner) : editBar(()=>{ setOwner(contact.owner || null); setEditing(true); })}>
+    <DetailFrame editing={editing} head={activityHead(a, contact)} actions={editing ? saveBar(cancel, save, !!owner && owner !== contact.owner) : can ? editBar(()=>{ setOwner(contact.owner || null); setEditing(true); }) : null}>
       {stack(<>
         {editing
           ? <Field label="Reassign Owner" required><Select value={owner} options={team} placeholder="Select owner" onChange={setOwner}/></Field>
@@ -1076,6 +1116,8 @@ function ActivityDetail({a, contact, team, acts, onUpdate, onAdd, onStub, onReas
   if(a.type === 'quote') return <QuoteActivityDetail a={a} contact={contact}/>;
   if(a.type === 'document') return <DocumentActivityDetail a={a} contact={contact}/>;
   if(['formSubmitted', 'recordCreated', 'dealCreated', 'duplicateFound', 'sequence', 'meetingRescheduled', 'profile', 'invoice', 'workflow'].includes(a.type)) return <StoryDetail a={a} contact={contact} acts={acts}/>;
+  const extra = EXTRA_ACTIVITY_TYPES[a.type];
+  if(extra && extra.Detail) return <extra.Detail a={a} contact={contact} team={team} onUpdate={onUpdate} onStub={onStub} across={across}/>;
   return null;
 }
 
@@ -1116,7 +1158,14 @@ function TaskTimeLeft({a, style}){
 const CreatePanelCtx = React.createContext(null);   // {record: the Record Type section, ready: a record is chosen}
 // Where Reply / Forward open the composer: the area the email is shown in (else the CRM's right edge).
 const ComposeHostCtx = React.createContext(null);   // {compose(opts)}
-const CREATE_PANEL_W = 560;
+/* Side panel sizes (2026-11-27, Mohsin): every side panel is one of two widths, of the whole
+   screen — SMALL (2/3: every create / edit form and every viewer) or LARGE (3/4: the builders and
+   editors with several columns — quote, document, email, templates and sequences, forms,
+   playbooks, permissions, merge, import, the payment plan). A panel's inner columns
+   share its width; nothing makes it wider. Spring's panels, the record's own side panel and the
+   Violation panel keep their own widths. */
+const PANEL_SMALL = 'calc(100vw * 2 / 3)';
+const PANEL_LARGE = '75vw';
 /* Where every side panel in the content area opens — creation forms and detail views alike:
    directly beneath the app header (the one with the Spring clock), down to the bottom of the
    window, at the right edge, over the page's own toolbar (search, filters, views). Rendered into
@@ -1132,11 +1181,11 @@ function ContentSidePanel({width, zIndex = 80, style, children}){
     <div onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:APP_HEADER_H, right:0, bottom:0, width, maxWidth:'100%', zIndex, ...style, ...(visible ? {} : {display:'none'})}}>{children}</div>,
     document.body);
 }
-/* `width`: wider for a builder with a stepper (Quotes); `flush`: the body lays itself out (its own columns and scrolling). */
+/* `width`: PANEL_SMALL, or PANEL_LARGE for a builder with several columns; `flush`: the body lays itself out (its own columns and scrolling). */
 /* Every creation panel opens in the same place (ContentSidePanel); `placement` and `more` are
    kept for their callers but no longer change it (the footer's ⋯ stub is gone). Escape closes it.
    `headerActions`: controls beside the close button (a Payment Plan's Freeze Plan). */
-function CreatePanelFrame({title, onClose, top, children, actions, placement, width = CREATE_PANEL_W, flush = false, more, zIndex, headerActions}){
+function CreatePanelFrame({title, onClose, top, children, actions, placement, width = PANEL_SMALL, flush = false, more, zIndex, headerActions}){
   useEscapeClose(onClose);
   return (
     <ContentSidePanel width={width} zIndex={zIndex} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
@@ -1160,13 +1209,14 @@ function CreateRecordField({value, onChange}){
     <Field label="Record Type" wide required><RecordPicker value={value} onChange={onChange}/></Field>
   );
 }
-function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Save'}){
+// `busy`: while the save works (a meeting being put on Google Calendar) — the button's spinner, no second save.
+function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Save', busy}){
   const ctx = React.useContext(CreatePanelCtx) || {};
   const ok = canSave && ctx.ready !== false;
   return (
     <CreatePanelFrame title={title} onClose={onCancel} top={ctx.record} actions={<>
       <StSecondary label="Cancel" onClick={onCancel}/>
-      <StCta label={primary} disabled={!ok} onClick={()=>ok && onSave()}/>
+      <StCta label={primary} disabled={!ok} busy={busy} onClick={()=>ok && !busy && onSave()}/>
     </>}>
       {stack(children)}
     </CreatePanelFrame>
@@ -1204,8 +1254,8 @@ function NewLogCall({contact, team, onAdd, onDone, fixedPoc}){
   const [back, setBack] = React.useState({date:'', time:''});   // Call back request: when to call back
   const asksBack = outcome === CALL_BACK_OUTCOME;
   const [reason, setReason] = React.useState(null);   // Connected, not qualified: its Not Qualified Reason
-  const notQualified = outcome === CALL_NOT_QUALIFIED_OUTCOME;
   const hub = useRecordHub(), ra = useRecordAccess();
+  const notQualified = outcome === CALL_NOT_QUALIFIED_OUTCOME && notQualifiedAsked(hub && hub.data);
   const ok = !!type && !!poc && !!outcome && (!asksBack || callBackReady(back)) && (!notQualified || !!reason);
   const save = () => {
     const id = newId('call');
@@ -1264,39 +1314,79 @@ function NewLogMeeting({contact, team, onAdd, onDone}){
     <NewItemPanel title="Log Meeting" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Organizer" required><PersonPicker value={organiser} team={team} contact={contact} placeholder="Select organizer" onChange={setOrganiser}/></Field>
       <Field label="Attendees"><AttendeesField value={m.attendees} team={team} contact={contact} onChange={v=>set({attendees:v})}/></Field>
-      <Field label="Platform" required><Select value={m.platform} options={MEETING_PLATFORMS} placeholder="Select platform" onChange={v=>set({platform:v})}/></Field>
+      <Field label="Where" required><Select value={m.platform} options={[...MEETING_PLATFORMS, 'In-Person']} placeholder="Select where" onChange={v=>set({platform:v})}/></Field>
       <Field label="Title" required><input value={m.title} onChange={e=>set({title:e.target.value})} placeholder="Meeting title" style={fieldText}/></Field>
       <Field label="Link"><input value={m.link} onChange={e=>set({link:e.target.value})} placeholder="Meeting link (optional)" style={fieldText}/></Field>
     </NewItemPanel>
   );
 }
 
-/* Schedule a meeting with the record: title, platform, date, time, duration, organiser. It's a
-   scheduled meeting until its time passes (then Meeting Completed, for workflows). */
+/* Schedule a meeting with the record (redone 2026-11-30, Mohsin): Title, Where — Google Meet, Zoom,
+   Other or In-Person —, date, time, duration, Organizer, Attendees, Description. Attendees always
+   hold the record's person and the Organizer (locked); users and email addresses can be added;
+   everyone is sent the invite. An online meeting is scheduled on Save, its invite sent. In-Person:
+   Location starts as the office's address (Company Defaults → Office Meetings) and an Office Host
+   — a user — is asked; the meeting waits (`status:'requested'`) until they accept, and the invite
+   goes out then (officeHostAnswer).
+   Google Meet, for real (2026-11-30, booking.jsx googleMeetingCreate): when the Organizer has a
+   connected Google Calendar the meeting is a real event there — its Meet link on the meeting, the
+   attendees invited by Google, so no "Meeting invite" email of the CRM's own; without one (or
+   where there's no server) everything is as before, the meeting saying why it isn't on Google. */
 const SCHEDULE_DURATIONS = [['15 minutes', 15], ['30 minutes', 30], ['45 minutes', 45], ['1 hour', 60], ['1 hour 30 minutes', 90], ['2 hours', 120]];
+const IN_PERSON = 'In-Person';
 function NewScheduleMeeting({contact, team, onAdd, onDone}){
-  const [m, setM] = React.useState({title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[]});
+  const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess();
+  const data = (hub && hub.data) || {}, office = officeMeetingsOf(data);
+  const [m, setM] = React.useState({title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[], location:'', host:''});
   const [organiser, setOrganiser] = useOwnerDefault(contact, team);
   const set = (p) => setM(x => ({...x, ...p}));
+  const inPerson = m.platform === IN_PERSON;
   // A scheduled meeting is in the future (one that has happened is a Log Meeting).
   const when = m.date && m.time ? taskDueValue(m.date, m.time).due : null, future = !!when && new Date(when).getTime() > Date.now();
-  const ok = !!m.title.trim() && !!m.platform && !!m.date && !!m.time && !!organiser && future;
-  const save = () => {
+  const ok = !!m.title.trim() && !!m.platform && !!m.date && !!m.time && !!organiser && future && (!inPerson || (!!m.location.trim() && !!m.host));
+  // The Organizer is an attendee already: not twice.
+  const extra = m.attendees.filter(x => !(x.kind === 'user' && x.name === organiser));
+  const me = (data.users || []).find(u => u.name === CURRENT_USER.name);
+  const [saving, setSaving] = React.useState(false);
+  const save = async () => {
     const at = taskDueValue(m.date, m.time).due, id = newId('meeting');
-    onAdd({id, type:'meeting', logged:false, status:'scheduled', at, scheduledFor:at, title:m.title.trim(), platform:m.platform,
-      durationMin:(SCHEDULE_DURATIONS.find(d => d[0] === m.duration) || [0, 30])[1], description:m.description.trim(), organizer:organiser, source:'team', by:organiser, attendees:m.attendees});
+    const base = {id, type:'meeting', logged:false, at, scheduledFor:at, title:m.title.trim(), platform:m.platform,
+      durationMin:(SCHEDULE_DURATIONS.find(d => d[0] === m.duration) || [0, 30])[1], description:m.description.trim(), organizer:organiser, source:'team', by:organiser, attendees:extra};
+    if(inPerson){
+      const host = (data.users || []).find(u => u.id === m.host);
+      const a = {...base, status:'requested', location:m.location.trim(),
+        officeRequest:{approverId:m.host, approverName:host ? host.name : '', requestedBy:CURRENT_USER.name, requestedAt:new Date().toISOString(), note:'', status:'pending'}};
+      onAdd(a);
+      if(hub && ra) askOfficeHost(hub, engineCtx, ra.object, ra.record, a, m.host, '');
+      if(hub) hub.toast(`Request sent to ${host ? host.name : 'the Office Host'}`);
+    } else {
+      let a = {...base, status:'scheduled'};
+      // Google Meet with the Organizer's Google Calendar connected: a real event, Google's own invitations.
+      setSaving(true);
+      let google = null; try { google = await googleMeetingCreate(data, contact, a); } catch(e){}
+      if(google) a = {...a, ...google.patch};
+      onAdd(a);
+      // The invite, to every attendee — unless Google has sent it.
+      const to = google && google.onGoogle ? [] : meetingInviteEmails(data, contact, a);
+      if(to.length) onAdd({id:newId('email'), type:'email', direction:'sent', status:'sent', title:`Meeting invite: ${a.title}`,
+        ...plainEmail(`You're invited to ${a.title} on ${officeWhen(a)}, on ${a.platform}.${a.description ? `\n\n${a.description}` : ''}`), to, source:'team', by:organiser, meetingId:id});
+    }
     onDone(id);
   };
   return (
-    <NewItemPanel title="Schedule Meeting" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
+    <NewItemPanel title="Schedule Meeting" canSave={ok} busy={saving} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Title" required><input autoFocus value={m.title} onChange={e=>set({title:e.target.value})} placeholder="Meeting title" style={fieldText}/></Field>
-      <Field label="Platform" required><Select value={m.platform} options={MEETING_PLATFORMS} placeholder="Select platform" onChange={v=>set({platform:v})}/></Field>
+      <Field label="Where" required><Select value={m.platform} options={[...MEETING_PLATFORMS, IN_PERSON]} placeholder="Select where" onChange={v=>set({platform:v, ...(v === IN_PERSON && !m.location.trim() ? {location:office.address.trim()} : {})})}/></Field>
+      {inPerson && <Field label="Location" required><textarea value={m.location} onChange={e=>set({location:e.target.value})} rows={2} placeholder="Office address" aria-label="Location" style={{...fieldText, resize:'vertical', lineHeight:1.5}}/></Field>}
+      {inPerson && <Field label="Office Host" required>
+        <SearchableSelect value={m.host} options={officeHostChoices(data, me && me.id)} placeholder="Select a user" searchPlaceholder="Search users" onChange={v=>set({host:v})}/></Field>}
       <Field label="Date" required><DateField required value={m.date} onChange={v=>set({date:v})} ariaLabel="Meeting date"/></Field>
       <Field label="Time" required><TimeField required value={m.time} onChange={v=>set({time:v})} ariaLabel="Meeting time"/>
         {when && !future && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose a time in the future.</div>}</Field>
       <Field label="Duration" required><Select value={m.duration} options={SCHEDULE_DURATIONS.map(d => d[0])} onChange={v=>v && set({duration:v})}/></Field>
       <Field label="Organizer" required><PersonPicker value={organiser} team={team} contact={contact} placeholder="Select organizer" onChange={setOrganiser}/></Field>
-      <Field label="Attendees"><AttendeesField value={m.attendees} team={team} contact={contact} onChange={v=>set({attendees:v})}/></Field>
+      <Field label="Attendees"><AttendeesField value={extra} team={team} contact={contact} onChange={v=>set({attendees:v})}
+        locked={[...(contact && contact.name ? [{name:contact.name, tag:ra ? typeSingular(ra.object, 'Record') : 'Record'}] : []), ...(organiser ? [{name:organiser, tag:'Organizer'}] : [])]}/></Field>
       <Field label="Description"><textarea value={m.description} onChange={e=>set({description:e.target.value})} rows={3} style={{...fieldText, resize:'vertical', lineHeight:1.5}}/></Field>
     </NewItemPanel>
   );
@@ -1342,7 +1432,7 @@ const ACTIVITY_ADD = {
   notes:    {label:'Add Note',  pick:'Note'},
   email:    {label:'Add Email', menu:['Email', 'Log Email']},
   tasks:    {label:'Add Task',  pick:'Task'},
-  meetings: {label:'Add Meeting', menu:['Start Meeting', 'Schedule Meeting', 'Log Meeting', 'Request Office Meeting']},
+  meetings: {label:'Add Meeting', menu:['Start Meeting', 'Schedule Meeting', 'Log Meeting']},
 };
 /* `iconOnly`: just the + (the toolbar icon button, its name as the tooltip) — the Tools pages. */
 function ActivityAddButton({tabId, onPick, iconOnly}){
@@ -1351,8 +1441,8 @@ function ActivityAddButton({tabId, onPick, iconOnly}){
   const cfg0 = ACTIVITY_ADD[tabId];
   if(!cfg0) return null;
   // Only what the acting user may create on this record (its Object's Tools permissions).
-  // Request Office Meeting is a record's (it's about that client) — not on the Tools pages.
-  const allowed = (o) => (o !== 'Request Office Meeting' || !!ra) && (!ra || canAdd(ra.object, ra.record, o));
+  // On a Tools page there's no record yet: what they may create on some record type (the record picked is checked when it's added — tools.jsx).
+  const allowed = (o) => !ra ? canAddAny(o) : canAdd(ra.object, ra.record, o);
   const cfg = cfg0.pick ? (allowed(cfg0.pick) ? cfg0 : null) : {...cfg0, menu:cfg0.menu.filter(allowed)};
   if(!cfg || (cfg.menu && !cfg.menu.length)) return null;
   const style = {...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6};
@@ -1515,8 +1605,8 @@ function remindColleague(hub, wfCtx, task, where){
    and opens on that record (its details, edits and comments go to it). */
 /* `acts`: what the tab lists (its filters and search applied); `allActs`: the record's whole activity —
    what an opened item reads (a call's notes, an email's thread), so a filter can't hide them. */
-// A record's activity opens in a side panel a little wider than other detail panels (640, not 560 — Mohsin 2026-11-19).
-const ACTIVITY_SIDE_W = 640;
+// A record's activity opens in a side panel the size of every viewer (PANEL_SMALL, 2026-11-27).
+const ACTIVITY_SIDE_W = PANEL_SMALL;
 function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, adding, setAdding, prefill, onUpdate, onAdd, onStub, onReassign, emptyText, recordOf}){
   const hub = useRecordHub();
   const type = ACTIVITY_TAB_TYPES[tabId];
@@ -1546,9 +1636,10 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   const canTrail = (a, what) => { const on = recordOf && recordOf(a), o = on ? on.object : ra && ra.object, r = on ? on.record : ra && ra.record;
     if(what === 'viewDetails' || what === 'remind') return true;
     // Revert: the run is still kept, not reverted, has something to undo, and the person may revert.
-    if(what === 'revert'){ const run = runOf(a); return !!run && !run.reverted && automationRevertible(run) && workflowCan('revert'); }
+    if(what === 'revert'){ const run = runOf(a); return !!run && !run.reverted && automationRevertible(run) && workflowCan('revert', workflowById(run.workflowId)); }   // by the workflow's section (2026-11-26)
     if(!o) return true;
-    return what === 'edit' || what === 'completeTask' ? activityCan(o, r, a, 'edit') : canAdd(o, r, TRAIL_ACTION_TOOL[what]); };
+    // Mark as Complete: its assignee always may (decision 9); Edit (a scheduled email): Tools → Emails → Edit.
+    return what === 'completeTask' ? taskStatusCan(o, r, a) : what === 'edit' ? activityCan(o, r, a, 'edit') : canAdd(o, r, TRAIL_ACTION_TOOL[what]); };
   const runTrail = (a, what) => {
     if(what === 'viewDetails') return open(a);
     if(what === 'note') return open(a, 'note');
@@ -1571,7 +1662,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
     return what && canTrail(a, what) ? {what, el:<button key="primary" onClick={()=>runTrail(a, what)} style={btnPrimarySm()}>{TRAIL_ACTION_LABEL[what]}</button>} : null; };
   /* Notes (2026-11-23): tick notes — or Select All — and Ask Spring (noteTools.jsx). General and
      Client Request notes only; Spring's suggested actions open the usual forms, on the note's record. */
-  const noteMode = tabId === 'notes';
+  const noteMode = tabId === 'notes' && springCan('notes');   // the ticks and Ask Spring are Spring's (Edit Permissions → Spring → Notes)
   const [picked, setPicked] = React.useState(() => new Set());
   const [spring, setSpring] = React.useState(false), [springTask, setSpringTask] = React.useState(null);
   const pickable = noteMode ? list.filter(a => noteTypeOf(a) !== 'support') : [], pickedList = pickable.filter(a => picked.has(a.id));
@@ -1581,6 +1672,8 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
     setSpring(false);
     if(action.kind === 'call') return hub.startCall(target);
     if(action.kind === 'email') return setCompose({...target, draft:{subject:action.subject, body:action.body}});
+    // Spring's Schedule Meeting / Add Task: only where Tools → Create covers the record, as the Add menu (2026-12-01).
+    if(!canAdd(it.object, it.record, action.kind === 'meeting' ? 'Schedule Meeting' : 'Task')) return hub && hub.toast && hub.toast(`You can't add a ${action.kind === 'meeting' ? 'meeting' : 'task'} on this record`);
     setSelectedId(null); setMeetingFor(it.on ? {object:it.on.object, record:it.on.record} : null);
     if(action.kind === 'meeting') return setAdding('Schedule Meeting');
     setSpringTask({title:action.title, taskType:'To-do'}); setAdding('Task'); };
@@ -1600,7 +1693,8 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   // Nothing is open until an activity is picked: it opens in its own side panel (below).
   const selected = list.find(a => a.id === selectedId) || (selectedId && everyAct.find(a => a.id === selectedId)) || null;
   const done = (id) => { setAdding(null); if(id) setSelectedId(id); };
-  const empty = emptyText || {activity:'No activity yet', calls:'No calls yet', email:'No emails yet', tasks:'No tasks yet', notes:'No notes yet', meetings:'No meetings yet'}[tabId];
+  const extraAdd = adding && Object.values(EXTRA_ACTIVITY_TYPES).find(t => t.add === adding && t.New);   // an added activity type's Add panel (activities.jsx)
+  const empty = emptyText || {activity:'No activity yet', calls:'No calls yet', email:'No emails yet', tasks:'No tasks yet', notes:'No notes yet', meetings:'No meetings yet'}[tabId] || (EXTRA_ACTIVITY_TYPES[ACTIVITY_TAB_TYPES[tabId]] || {}).empty;
   // A new email from this record, or a reply / forward of one shown here.
   const emailOpts = adding === 'Email' && ra ? {object:ra.object, id:ra.record.id} : compose;
   const closeEmail = (result, id) => { setAdding(a => a === 'Email' ? null : a); setCompose(null); if(id) setSelectedId(id); };
@@ -1673,6 +1767,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
       {adding === 'Log Call' && <NewLogCall contact={contact} team={team} onAdd={onAdd} onDone={done}/>}
       {adding === 'Log Meeting' && <NewLogMeeting contact={contact} team={team} onAdd={onAdd} onDone={done}/>}
       {adding === 'Log Email' && <NewLogEmail contact={contact} team={team} onAdd={onAdd} onDone={done}/>}
+      {extraAdd && <extraAdd.New contact={contact} team={team} onAdd={onAdd} onDone={done}/>}
       {adding === 'Schedule Meeting' && (meetingFor
         ? <NewScheduleMeeting contact={{...meetingFor.record, owner:userLabel(meetingFor.record.owner) || meetingFor.record.owner}} team={team}
             onAdd={(x)=>hub.add(meetingFor.object, meetingFor.record.id, x)} onDone={()=>{ setMeetingFor(null); setAdding(null); }}/>
@@ -1689,4 +1784,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, OfficeMeetingRequestModal, CreatePanelFrame, ContentSidePanel, APP_HEADER_H, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, APP_HEADER_H, PANEL_SMALL, PANEL_LARGE, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

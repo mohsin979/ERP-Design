@@ -19,7 +19,10 @@
      Submission — a test submission (or a simulated lead) creates the record from the mapped
                   fields (hub.createRecord) and is kept on the form with the record it created.
 
-   Nothing reaches a real Meta account or website: there is no backend behind the prototype. */
+   Nothing reaches a real Meta account or website: there is no backend behind the prototype. 
+   Permissions (2026-11-26, Edit Permissions → Forms — usersTeams.jsx formCan): Create (New Form),
+   View (the list, a form's panel), Edit (Edit Form, Publish / Unpublish, connections, Test
+   Submission), Delete — every form alike; nothing ticked, no Forms in the navigation (nav.jsx). */
 
 // A field's type is a property type (every type a property can be created with).
 const FORM_FIELD_TYPES = CREATABLE_PROPERTY_TYPES.map(t => ({type:t, label:t}));
@@ -68,7 +71,7 @@ const openFormUrl = (url) => { try { window.open(url, '_blank', 'noopener'); } c
 const formSubmissionRecords = (hub, f) => {
   const seen = new Set();
   return (f.submissions || []).map(s => {
-    const rec = ((hub.records || {})[s.object] || []).find(r => String(r.id) === String(s.recordId));
+    const rec = (hubSeen(hub)[s.object] || []).find(r => String(r.id) === String(s.recordId));   // only a record they may see is named and opened
     if(!rec || seen.has(`${s.object}:${rec.id}`)) return null;
     seen.add(`${s.object}:${rec.id}`);
     return {id:`${s.object}:${rec.id}`, object:s.object, recordId:rec.id, name:rec.name || `${formNoun(s.object)} ${rec.id}`};
@@ -304,7 +307,7 @@ function FormEditorPanel({form, onCancel, onSave}){
   const label = {fontSize:12.5, color:T.attioMuted};
   const section = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
   return (
-    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width="min(1120px, calc(100vw - 72px))" flush
+    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
       actions={<>
         <StSecondary label="Cancel" onClick={onCancel}/>
         <StCta label="Save and Connect" disabled={!ok} onClick={save}/>
@@ -501,12 +504,12 @@ function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPre
   const [sharing, setSharing] = React.useState(false);
   const share = () => { copyFormLink(formLink(form)); setSharing(true); };
   return (
-    <ContentSidePanel width={560} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_SMALL} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{form.name}</span>
         {/* Published: the workflow builder's Active toggle — the public link takes responses while on. */}
         <label style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.gray800, marginRight:4, cursor:'pointer'}}>
-          Published<UtToggle on={formPublished(form)} onChange={onPublish}/>
+          Published<UtToggle on={formPublished(form)} onChange={onPublish} disabled={!formCan('edit')}/>
         </label>
         <button title="Close" onClick={onClose} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
       </div>
@@ -519,7 +522,7 @@ function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPre
           <Field label="Connections">
             <div style={{display:'flex', flexWrap:'wrap', alignItems:'baseline', gap:'4px 10px', paddingTop:7}}>
               {connected.length > 0 && <span style={{fontSize:13, color:T.attioText}}>{connected.join(', ')}</span>}
-              <button onClick={onConnections} className={LINK_CLASS} style={formTextAction}>{connected.length ? 'Edit Connection' : 'Add Connection'}</button>
+              {onConnections && <button onClick={onConnections} className={LINK_CLASS} style={formTextAction}>{connected.length ? 'Edit Connection' : 'Add Connection'}</button>}
             </div>
           </Field>
           <Field label="Created by"><ReadValue>{form.createdBy}</ReadValue></Field>
@@ -534,7 +537,7 @@ function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPre
         <button title="Share" aria-label="Share" onClick={share} style={iconBtn}><ShareMark size={15}/></button>
         {sharing && <FormShareModal form={form} onClose={()=>setSharing(false)}/>}
         <StSecondary label="Preview Form" onClick={onPreview}/>
-        <StCta label="Edit Form" onClick={onEdit}/>
+        {onEdit && <StCta label="Edit Form" onClick={onEdit}/>}
       </div>
     </ContentSidePanel>
   );
@@ -556,7 +559,9 @@ const FORM_COLUMNS = [
 ];
 function FormsPage(){
   const hub = useRecordHub();
-  const forms = (hub.forms || []).filter(f => !f.deleted), setForms = hub.setForms;   // deleted ones aren't listed
+  // Forms permissions (2026-11-26 — usersTeams.jsx formCan): the list shows to whoever may view, edit or delete forms.
+  const listed = formCan('view') || formCan('edit') || formCan('delete');
+  const forms = listed ? (hub.forms || []).filter(f => !f.deleted) : [], setForms = hub.setForms;   // deleted ones aren't listed
   const [editor, setEditor] = React.useState(null);      // {id?}: the New / Edit form side panel
   const [openId, setOpenId] = React.useState(null);
   const [connectId, setConnectId] = React.useState(null);
@@ -570,22 +575,24 @@ function FormsPage(){
   const rows = forms.map(f => ({...f, statusLabel:FORM_STATUS[formStatus(f)].label, targetLabel:formNoun(f.target), fieldCount:f.fields.length, connectionsText:formConnectedNames(f).join(', '),
     submissionCount:(f.submissions || []).length, link:formLinks(f).map(l => l.url).join(', '), createdText:fmtActStamp(new Date(f.createdAt))}));
   // Publish / Unpublish: the workflow list's Turn on / Turn off.
-  const setPublished = (f, on) => { update(f.id, {published:on}); hub.toast(on ? 'Form published' : 'Form unpublished'); };
+  // Publishing changes the form: Forms → Edit, wherever the switch is (2026-12-01, the audit — the side panel's switch wasn't checked).
+  const setPublished = (f, on) => { if(!formCan('edit')) return hub.toast("You can't publish or unpublish forms"); update(f.id, {published:on}); hub.toast(on ? 'Form published' : 'Form unpublished'); };
   const actionsFor = (f) => [
-    {label:'View Form', onClick:()=>setOpenId(f.id)},
-    {label:'Edit Form', onClick:()=>setEditor({id:f.id})},
-    {label: formPublished(f) ? 'Unpublish Form' : 'Publish Form', onClick:()=>setPublished(f, !formPublished(f))},
-    ...(f.fields.length ? [{label:'Edit Connections', onClick:()=>setConnectId(f.id)}, {label:'Test Submission', onClick:()=>setSubmitting({id:f.id, via:null})}] : []),
-    {label:'Delete Form', danger:true, onClick:()=>setDeleting(f.id)},
+    ...(formCan('view') ? [{label:'View Form', onClick:()=>setOpenId(f.id)}] : []),
+    ...(formCan('edit') ? [{label:'Edit Form', onClick:()=>setEditor({id:f.id})},
+      {label: formPublished(f) ? 'Unpublish Form' : 'Publish Form', onClick:()=>setPublished(f, !formPublished(f))},
+      // Test Submission creates a record: Create on the form's record type too (2026-12-01, the audit).
+      ...(f.fields.length ? [{label:'Edit Connections', onClick:()=>setConnectId(f.id)}, ...(recordCreateCan(f.target) ? [{label:'Test Submission', onClick:()=>setSubmitting({id:f.id, via:null})}] : [])] : [])] : []),
+    ...(formCan('delete') ? [{label:'Delete Form', danger:true, onClick:()=>setDeleting(f.id)}] : []),
   ];
   // Bulk Actions: Delete (as a form's Delete: the records they created stay).
-  const formBulk = useTableBulkDelete({rows:forms, noun:'form', note:'Records they created stay.',
+  const formBulk = useTableBulkDelete({rows:forms, noun:'form', note:'Records they created stay.', canDelete:() => formCan('delete'), skipNote:'not yours to delete',
     remove:(ids) => { setForms(fs => fs.map(f => ids.includes(f.id) ? deletedForm(f) : f)); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'form')} deleted`)});
   const schema = {
-    properties:FORM_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, bulkActions:formBulk.bulkActions,
+    properties:FORM_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, bulkActions:formCan('delete') ? formBulk.bulkActions : undefined,
     filterProps:[{key:'statusLabel', label:'Status', type:'select'}, {key:'targetLabel', label:'Creates', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}, {key:'submissionCount', label:'Submissions', type:'number'}],
     selectValues:{statusLabel:Object.values(FORM_STATUS).map(x => x.label), targetLabel:['contacts', 'deals', 'customers'].filter(o => workspaceHasType(o)).map(formNoun), createdBy:[...new Set(forms.map(f => f.createdBy).filter(Boolean))]},
-    renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
+    renderCell:(key, r) => key === 'name' ? (formCan('view') ? <ContactName name={r.name} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/> : <span style={{fontWeight:500}}>{r.name}</span>)
       : key === 'statusLabel' ? <StatusPill status={formStatus(byId(r.id))} map={FORM_STATUS}/>
       : key === 'submissionCount' ? <FormSubmissionsValue form={byId(r.id)} inTable/>
       // One link opens in a new tab; several: "N links ▾" (each labelled by its source).
@@ -612,16 +619,16 @@ function FormsPage(){
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <RecordViewsModule inset="page" schema={schema} rows={rows} columns={FORM_COLUMNS.map(c => c.key)} storeKey="views:marketing-forms"
         defaultViews={[{id:'fv-all', name:'All Forms', sort:{key:'name', dir:'asc'}}]}
-        actions={() => <NewButton label="New Form" onClick={()=>setEditor({})}/>}
+        actions={() => formCan('create') && <NewButton label="New Form" onClick={()=>setEditor({})}/>}
         overlay={open && <FormDetailPanel key={open.id} form={open} menuItems={actionsFor(open).filter(it => it.label !== 'View form')} onClose={()=>setOpenId(null)}
-            onEdit={()=>setEditor({id:open.id})} onConnections={()=>setConnectId(open.id)} onPreview={()=>setPreviewId(open.id)} onPublish={(on)=>setPublished(open, on)}/>}/>
+            onEdit={formCan('edit') ? ()=>setEditor({id:open.id}) : null} onConnections={formCan('edit') ? ()=>setConnectId(open.id) : null} onPreview={()=>setPreviewId(open.id)} onPublish={(on)=>setPublished(open, on)}/>}/>
       {previewId && byId(previewId) && <FormPreviewModal form={byId(previewId)} onClose={()=>setPreviewId(null)}/>}
       {editor && <FormEditorPanel key={editor.id || 'new'} form={editor.id ? byId(editor.id) : null} onCancel={()=>setEditor(null)} onSave={saveForm}/>}
       {connecting && <FormConnectionsModal form={connecting} saved={justSaved} onClose={()=>{ setConnectId(null); setJustSaved(false); }}
         onToggle={(cid, on, link)=>{ const c = {...(connecting.connections || {})}; if(on) c[cid] = {at:new Date(), link:link || ''}; else delete c[cid]; update(connecting.id, {connections:c});
           hub.toast(`${(FORM_CONNECTIONS.find(x => x.id === cid) || {}).name} ${on ? 'connected' : 'disconnected'}`); }}
         onSetLink={(cid, link)=>{ const c = {...(connecting.connections || {})}; c[cid] = {...c[cid], link}; update(connecting.id, {connections:c}); hub.toast('Link saved'); }}
-        onSimulate={(cid)=>{ setConnectId(null); setJustSaved(false); setSubmitting({id:connecting.id, via:cid}); }}/>}
+        onSimulate={(cid)=>{ if(!recordCreateCan(connecting.target)) return hub.toast("You can't create records of this type"); setConnectId(null); setJustSaved(false); setSubmitting({id:connecting.id, via:cid}); }}/>}
       {submitting && byId(submitting.id) && <FormSubmissionModal form={byId(submitting.id)} via={submitting.via} onClose={()=>setSubmitting(null)}
         onSubmit={(values)=>submit(byId(submitting.id), submitting.via, values)}/>}
       {formBulk.bulkModal}

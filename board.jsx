@@ -30,18 +30,18 @@
    this pipeline (useRecordBulk().board, bulkActions.jsx); an action the record type doesn't
    support isn't there, and isn't shown. A stage's ⋯ menu starts with Select All, then, under a
    separator, the actions on the records shown in that stage: Add Workflow (the pipeline and
-   stage as its context), Email All, Enroll in Email Sequence, Move to Pipeline, Move to Stage,
-   Edit All, Delete All. Cards ticked (Select All, then each card's checkbox) get the selection
-   bar under the columns for as long as one is ticked: the count, Bulk Actions — Email,
-   Enroll in Email Sequence, Move to Pipeline, Move to Stage, Edit Properties, Delete — on
-   exactly the cards ticked, and Deselect All, which also leaves selection. A
-   finished bulk action clears the selection. Without `bulk` (Customers) a stage's menu is
-   Select All alone.
+   stage as its context), then the same actions, names and order as Bulk Actions (Mohsin
+   2026-11-27): Email, Enroll in Email Sequence, Move to Pipeline, Move to Stage, Edit
+   Properties, Delete. Cards ticked (Select All, then each card's checkbox) get the selection
+   bar under the columns for as long as one is ticked: the count, Bulk Actions — the same
+   actions — on exactly the cards ticked, and Deselect All, which also leaves selection. A
+   finished bulk action clears the selection. Without `bulk` a stage's menu is Select All alone.
 
    ── Lost Reason ───────────────────────────────────────────────────────────────────────────
-   A deal a person moves into a Lost stage is asked for its Lost Reason first (withLostReason,
-   below StageTypeTag) — the Deals board's drag, the record's Deal Stage, the Edit form, Bulk
-   Actions / Move to Stage. */
+   A lead, deal or customer a person moves into a Lost stage is asked for its Lost Reason first
+   (withLostReason, below StageTypeTag) — the board's drag, the record's Pipeline / Stage, the Edit
+   form, Bulk Actions / Move to Stage. Leads have manual pipelines too since 2026-11-27 (their
+   board lists them beside Type of Lead). */
 
 /* Type of Lead — the leads' pipeline (Mohsin, 2026-11-19): Not Assigned, Assigned, Contacted,
    Opportunity, Not Responded, Others. A lead without an owner is Not Assigned; giving it an owner
@@ -99,18 +99,23 @@ const withStageType = (stage) => { const {outcome, ...rest} = stage; return {...
    (its first by default), from its property value. */
 let STAGE_PIPELINES = [];
 const setStagePipelines = (list) => { STAGE_PIPELINES = list || []; };
+/* The same for every record type (2026-11-27): in the pipeline given, else the record's own manual
+   pipeline, else its type's first property-based one (a lead outside any manual pipeline: Type of Lead). */
 function recordStageType(object, record, pipelineId){
   if(!record) return null;
-  if(object === 'contacts'){
-    const pls = STAGE_PIPELINES.filter(p => p.objectId === 'contacts');
-    const pl = pls.find(p => p.id === pipelineId) || pls[0];
-    if(!pl) return null;
-    const st = pl.stages.find(s => s.id === stageIdOf(pl, record));
-    return st ? stageTypeOf(st) : null;
-  }
-  const pl = STAGE_PIPELINES.find(p => p.id === record.pipeline);
-  const st = pl && pl.stages.find(s => s.id === record.stage);
+  const pls = STAGE_PIPELINES.filter(p => p.objectId === object);
+  const pl = (pipelineId && pls.find(p => p.id === pipelineId)) || pls.find(p => p.source !== 'property' && p.id === record.pipeline) || pls.find(p => p.source === 'property');
+  if(!pl) return null;
+  const st = pl.stages.find(s => s.id === stageIdOf(pl, record));
   return st ? stageTypeOf(st) : null;
+}
+/* A record's Pipeline or Stage property as text — the pipeline's and the stage's names (the record
+   keeps ids); any other key: undefined. */
+function pipelineValueText(object, key, record){
+  if(!record || (key !== 'pipeline' && key !== 'stage')) return undefined;
+  const pl = STAGE_PIPELINES.find(p => p.objectId === object && p.source !== 'property' && p.id === record.pipeline);
+  if(!pl) return '';
+  return key === 'pipeline' ? pl.label : ((pl.stages.find(s => s.id === record.stage) || {}).label || '');
 }
 // The board column's mark for a closed stage: a dot — Won green, Lost red, Undecided grey — named on hover.
 const STAGE_TYPE_TONE = {won:'#1E7A46', lost:'#B42318', undecided:'#8E929C'};
@@ -120,19 +125,33 @@ function StageTypeTag({stage, type}){
   return <span role="img" aria-label={stageTypeLabel(t)} title={stageTypeLabel(t)} style={{width:8, height:8, borderRadius:9999, background:tone, flexShrink:0, display:'inline-block'}}/>;
 }
 
-/* Lost Reason (2026-11-20): a deal a person moves into a Lost stage (Stage Type Lost) is asked for
-   its Lost Reason — a built-in Deal property (dataModel.jsx `lostReason`, its options editable in
-   Settings → Properties) — before the move is written: dragging a card on the Deals board, Deal
-   Stage (or Pipeline) on the deal's side panel, full page and Highlights, the Edit form, and Bulk
-   Actions / a stage's ⋯ → Move to Stage (asked once, the same reason for all). Cancel: the move
-   doesn't happen. A workflow's move doesn't ask and leaves the reason as it is; moving out of a Lost
-   stage keeps it. The reason is written with the move, so it's logged as a Property change. */
-// The Lost stage a deal moves into (`after`: {pipeline?, stage}), or null — none when it stays in its stage.
-function lostStageMove(data, before, after){
-  const pipeline = after.pipeline || (before || {}).pipeline, stage = after.stage;
-  if(!stage || (before && before.stage === stage && before.pipeline === pipeline)) return null;
-  const pl = recordPipelines(data, 'deals').find(p => p.id === pipeline), st = pl && pl.stages.find(s => s.id === stage);
-  return st && stageTypeOf(st) === 'lost' ? st : null;
+/* Lost Reason (2026-11-20; every record type since 2026-11-27): a lead, deal or customer a person
+   moves into a Lost stage (Stage Type Lost) is asked for its Lost Reason — a built-in property of
+   each record type (dataModel.jsx `lostReason`, its options editable per type in Settings →
+   Properties) — before the move is written: dragging a card on the board, Pipeline / Stage on the
+   record's side panel, full page and Highlights, the Edit form, and Bulk Actions / a stage's ⋯ → Move
+   to Stage (asked once, the same reason for all). A property-based pipeline (Leads' Type of Lead)
+   asks too when its value moves into a Lost stage. Cancel: the move doesn't happen. A workflow's
+   move doesn't ask and leaves the reason as it is; moving out of a Lost stage keeps it. The reason
+   is written with the move, so it's logged as a Property change. */
+/* The Lost stage a record of `object` moves into, or null — none when it stays where it is. `after`:
+   {pipeline?, stage} (a manual pipeline) and / or a property-based pipeline's value ({contactType}). */
+function lostStageMove(data, before, after, object = 'deals'){
+  // Lost Reason switched off for this record type (Settings → Properties, 2026-11-27): never asked.
+  if(!propertyOn(data, object, 'lostReason')) return null;
+  const b = before || {}, a = after || {};
+  const pipeline = a.pipeline || b.pipeline, stage = a.stage;
+  if(stage && !(before && b.stage === stage && b.pipeline === pipeline)){
+    const pl = recordPipelines(data, object).find(p => p.id === pipeline), st = pl && pl.stages.find(s => s.id === stage);
+    if(st && stageTypeOf(st) === 'lost') return st;
+  }
+  for(const pl of objectPipelines(data, object).filter(p => p.source === 'property')){
+    const v = a[pl.propertyKey];
+    if(v === undefined || (before && b[pl.propertyKey] === v)) continue;
+    const st = pl.stages.find(s => s.value === v);
+    if(st && stageTypeOf(st) === 'lost') return st;
+  }
+  return null;
 }
 function LostReasonModal({stage, options, initial, onSubmit, onCancel}){
   const [reason, setReason] = React.useState(initial && options.includes(initial) ? initial : '');
@@ -145,8 +164,8 @@ function LostReasonModal({stage, options, initial, onSubmit, onCancel}){
 }
 /* Asks for the Lost Reason over the page (its own root, so any page, panel or bulk window can ask):
    `onMove(reason)` once one is chosen; Cancel or Esc, nothing. `initial`: a reason to start with. */
-function askLostReason(data, stage, onMove, initial){
-  const prop = (data.properties || []).find(p => p.objectId === 'deals' && p.key === 'lostReason');
+function askLostReason(data, stage, onMove, initial, object = 'deals'){
+  const prop = (data.properties || []).find(p => p.objectId === object && p.key === 'lostReason');
   const options = prop && (prop.options || []).length ? prop.options : LOST_REASONS;
   const el = document.createElement('div');
   document.body.appendChild(el);
@@ -155,12 +174,12 @@ function askLostReason(data, stage, onMove, initial){
   const close = () => { if(closed) return; closed = true; setTimeout(() => { root.unmount(); el.remove(); }); };
   root.render(<LostReasonModal stage={stage} options={options} initial={initial} onCancel={close} onSubmit={(reason)=>{ close(); onMove(reason); }}/>);
 }
-/* A deal's move by a person: straight through, or — into a Lost stage — once its Lost Reason is
+/* A record's move by a person: straight through, or — into a Lost stage — once its Lost Reason is
    chosen (`write(patch)`: the move's own write, with {lostReason} to add to it). */
-function withLostReason(data, before, after, write, initial){
-  const lost = lostStageMove(data, before, after);
+function withLostReason(data, before, after, write, initial, object = 'deals'){
+  const lost = lostStageMove(data, before, after, object);
   if(!lost) return write({});
-  askLostReason(data, lost, (lostReason) => write({lostReason}), initial);
+  askLostReason(data, lost, (lostReason) => write({lostReason}), initial, object);
 }
 
 /* The record types' names in the open workspace (Settings → Records; app.jsx sets them), for the
@@ -212,23 +231,8 @@ function withStage(pipeline, record, stageId){
 
 /* ── Contact card ───────────────────────────────────────────────────────────────────────── */
 
-/* Contact temperature is a MOCKED value on the record (`contact.temperature`: Hot / Warm / Low).
-   Nothing here computes it — how a contact's temperature is decided is not defined yet — so
-   the card only renders what it is handed. It is a tag: Hot red-bordered, Warm orange-bordered,
-   Normal (Low) or no value renders nothing. Same structure as the Lead Score tag. */
-const cardTag = {
-  height:24, minWidth:24, borderRadius:9999, flexShrink:0, boxSizing:'border-box',
-  display:'inline-flex', alignItems:'center', justifyContent:'center',
-  fontSize:11, fontWeight:600, fontVariantNumeric:'tabular-nums',
-};
-function TemperatureTag({value}){
-  const c = value === 'Hot' ? T.hot : value === 'Warm' ? T.warm : null;
-  if(!c) return null;
-  return <span title={`Lead temperature: ${value}`} style={{...cardTag, padding:'0 9px', border:`1.5px solid ${c}`, color:c}}>{value}</span>;
-}
-function LeadScoreTag({value, title = 'Lead Score'}){
-  return <span title={title} style={{...cardTag, width:24, border:`1.5px solid ${T.borderStrong}`, color:T.attioText}}>{value ?? 0}</span>;
-}
+/* Card tags (Lead Temperature, Lead Score, Deal Health, Deal Score) are gone from every card and
+   from Card Settings (2026-11-27); the values stored on records stay as they are. */
 
 /* Contact name — the primary-record treatment used in both the Table and on cards: underlined
    as every click action's (shared.jsx LINK_CLASS): dark, blue on hover. Clicking it opens the record. */
@@ -317,16 +321,6 @@ function ContactCard({contact, acts, dragging, onStub, onDragStart, actions, sel
       );
     },
 
-    /* One tag area: tags sit together and wrap onto a new row as more are added. */
-    tags: () => {
-      const tags = [
-        cs.tags.temperature && (contact.temperature === 'Hot' || contact.temperature === 'Warm') && <TemperatureTag key="t" value={contact.temperature}/>,
-        cs.tags.leadScore && <LeadScoreTag key="s" value={contact.leadScore}/>,   // not calculated yet: 0
-      ].filter(Boolean);
-      if(!tags.length) return null;
-      return <div style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:6, padding:'8px 16px', ...rule}}>{tags}</div>;
-    },
-
     properties: () => {
       // In the order set in Card Settings; Associated Deals shows only when the contact has deals (as before).
       const props = cs.properties.filter(x => x.enabled).map(x => (properties || []).find(p => p.key === x.key)).filter(p => p && (p.key !== 'deals' || contact.dealCount > 0));
@@ -337,14 +331,18 @@ function ContactCard({contact, acts, dragging, onStub, onDragStart, actions, sel
             /* Clickable (relationship) properties open their record: Associated Deals opens the
                contact's deals; the others aren't defined yet (standard placeholder). See CLICKABLE_PROPERTIES. */
             const link = CLICKABLE_PROPERTIES[p.key];
-            const value = link && link.value ? link.value(contact) : p.extended ? (extendedValueText(p.key, contact) || '—') : formatValue(contact[p.key]);
+            const value = link && link.value ? link.value(contact) : p.extended ? (extendedValueText(p.key, contact) || '—') : pipelineValueText('contacts', p.key, contact) ?? formatValue(contact[p.key]);
             return (
               <div key={p.key} style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:12}}>
                 <span style={{fontSize:12.5, color:T.attioMuted, flexShrink:0}}>{p.label}</span>
-                {link && link.show(contact) ? (
+                {p.key === 'mergeStatus' && contact.mergeStatus ? (
+                  <span {...stop} style={{fontSize:12.5, color:T.attioText, minWidth:0}}><MergeStatusValue object="contacts" id={contact.id} value={contact.mergeStatus}/></span>
+                ) : link && link.show(contact) ? (
                   <button {...stop} onClick={e=>{ e.stopPropagation(); p.key === 'deals' && actions.onOpenDeals ? actions.onOpenDeals(contact) : onStub(link.open(contact)); }}
                     className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:12.5, fontWeight:500, color:T.attioText,
                             minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{value}</button>
+                ) : urlProp(p) && urlHref(contact[p.key]) ? (
+                  <UrlButton href={urlHref(contact[p.key])} small/>
                 ) : (
                   <span style={{fontSize:12.5, color:T.attioText, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{value || '—'}</span>
                 )}
@@ -378,7 +376,7 @@ function ContactCard({contact, acts, dragging, onStub, onDragStart, actions, sel
       return (
         <div {...stop} style={{padding:'12px 16px', display:'flex', flexDirection:'column', gap:8, ...rule}}>
           {sf.summary && <div style={activityBox}><SummaryBlock contact={contact} acts={acts} source="From activity"/></div>}
-          {sf.actions && <SmartActionsBox noun="lead"/>}
+          {sf.actions && <SmartActionsBox noun={typeNoun('contacts', 'lead')}/>}
         </div>
       );
     },
@@ -421,9 +419,11 @@ function ContactCard({contact, acts, dragging, onStub, onDragStart, actions, sel
           </div>
         )}
         <ContactName name={contact.name} onOpen={()=>onOpen(contact)}/>
+        {/* Its workflow violations, as on a deal's and a customer's card (2026-11-27). */}
+        <DealPromptMarker dealId={contact.id}/>
         <div style={{flex:1}}/>
         {/* Opens the Contact Detail panel. */}
-        <CardIconButton icon="openRecord" title="Open lead" onClick={()=>onOpen(contact)}/>
+        <CardIconButton icon="openRecord" title={`Open ${typeNoun('contacts', 'lead')}`} onClick={()=>onOpen(contact)}/>
         {/* Same contact actions as the table's row menu. */}
         <ContactActionsMenu contact={contact} {...actions}/>
       </div>
@@ -453,11 +453,15 @@ const COLUMN_WIDTH = 320;
 /* Column container fill — a step darker than the page so column bounds read without borders. */
 const COLUMN_BG = '#F3F4F6';
 
+/* Search on every record board and table (2026-11-27 — Leads, Deals and Customers alike): name,
+   email, phone and owner. A board's records keep the owner as a user ID: it's searched by name. */
+const RECORD_SEARCH_KEYS = ['name', 'email', 'phone', 'owner'];
+const boardSearchText = (r, k) => String((k === 'owner' ? userLabel(r.owner) : r[k]) || '').toLowerCase();
 /* Another object's board (Deals) passes `renderCard`, its `searchKeys` and `noun`. `bulk`: the
    record type's stage actions (see the header); without it the column menu is Select All alone. */
 function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onStub, onCardDragStart, draggingId, actions, onAddToStage, cardSettings, cardProperties,
                       selected, selectionOn, onSelectAll, onDeselectAll, onToggleSelect, onOpenContact,
-                      renderCard, searchKeys = ['name', 'email'], noun = 'lead', bulk}){
+                      renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk}){
   const [menuOpen, setMenuOpen] = React.useState(false);
 
   /* Column search — narrows this column only, on top of the page search and filters. Same
@@ -467,7 +471,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
   const toggleSearch = () => { if(searchOpen) setQ(''); setSearchOpen(o => !o); };
   const needle = q.trim().toLowerCase();
   const shown = needle
-    ? contacts.filter(c => searchKeys.some(k => String(c[k] || '').toLowerCase().includes(needle)))
+    ? contacts.filter(c => searchKeys.some(k => boardSearchText(c, k).includes(needle)))
     : contacts;
 
   /* Selection starts with Select All. The column checkbox reflects the cards on screen:
@@ -508,7 +512,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
         {/* + and Search sit together as one small group, so the added icon doesn't push long
             stage names onto a second line. */}
         <div style={{display:'flex', alignItems:'center', gap:2, flexShrink:0}}>
-          {stage.id !== '__unmapped' && (
+          {stage.id !== '__unmapped' && onAddToStage && (   /* only for someone who may create this record type (Records → Create) */
             <button title={`Add ${noun} to ${stage.label}`} onClick={()=>onAddToStage(stage.id)}
               style={{...cardIconBtnBase, width:24, height:24, borderRadius:6}}>
               <Icon name="plus" size={13} color={T.attioMuted}/>
@@ -533,12 +537,12 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
                 selection bar. Add Workflow isn't offered on the unmapped bucket: not a stage. */}
             {bulk && bulk.workflow && stage.id !== '__unmapped' && <MenuItem label="Add Workflow" onClick={pick(()=>bulk.workflow(stage))}/>}
             {/* The table's and the selection bar's order: Email, Enroll, Move, Edit, Delete. */}
-            {bulk && bulk.email && <MenuItem label="Email All" disabled={none} onClick={pick(()=>bulk.email(ids))}/>}
+            {bulk && bulk.email && <MenuItem label="Email" disabled={none} onClick={pick(()=>bulk.email(ids))}/>}
             {bulk && <MenuItem label="Enroll in Email Sequence" disabled={none} onClick={pick(()=>bulk.enroll(ids))}/>}
             {bulk && bulk.movePipeline && <MenuItem label="Move to Pipeline" disabled={none} onClick={pick(()=>bulk.movePipeline(ids))}/>}
             {bulk && bulk.moveStage && <MenuItem label="Move to Stage" disabled={none} onClick={pick(()=>bulk.moveStage(ids))}/>}
-            {bulk && <MenuItem label="Edit All" disabled={none} onClick={pick(()=>bulk.edit(ids))}/>}
-            {bulk && <MenuItem label="Delete All" danger disabled={none} onClick={pick(()=>bulk.remove(ids))}/>}
+            {bulk && <MenuItem label="Edit Properties" disabled={none} onClick={pick(()=>bulk.edit(ids))}/>}
+            {bulk && <MenuItem label="Delete" danger disabled={none} onClick={pick(()=>bulk.remove(ids))}/>}
           </MenuShell>
         </div>
       </div>
@@ -579,7 +583,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
 }
 
 function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddToStage, activities, onOpenContact, cardSettings, cardProperties,
-                       pipeline: pipelineProp, renderCard, searchKeys = ['name', 'email'], noun = 'lead', bulk}){
+                       pipeline: pipelineProp, renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk}){
   const pipeline = pipelineProp || pipelineById(pipelineId);
   const [stub, setStub] = React.useState(null);
   /* Selected contact ids across the Board. Select All in a column adds that column's
@@ -612,7 +616,7 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
   const searched = React.useMemo(()=>{
     const q = (search || '').trim().toLowerCase();
     if(!q) return rows;
-    return rows.filter(r => searchKeys.some(k => String(r[k] || '').toLowerCase().includes(q)));
+    return rows.filter(r => searchKeys.some(k => boardSearchText(r, k).includes(q)));
   }, [rows, search]);
 
   /* Records whose property value matches no stage would otherwise vanish from the board. They
@@ -694,7 +698,7 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
             onToggleSelect={toggleSelect}
             onOpenContact={onOpenContact}
             cardSettings={cardSettings} cardProperties={cardProperties}
-            onAddToStage={(stageId)=>onAddToStage(pipeline, stageId)}
+            onAddToStage={onAddToStage ? (stageId)=>onAddToStage(pipeline, stageId) : undefined}
             onCardDragStart={beginDrag}
             renderCard={renderCard} searchKeys={searchKeys} noun={noun} bulk={bulk}/>
         ))}
@@ -739,10 +743,10 @@ function PipelineSelector({pipelineId, onChange, pipelines = CONTACT_PIPELINES})
   );
 }
 
-Object.assign(window, {REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
+Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
   CONTACT_TYPE_STAGES, PIPELINES, pipelineById, setContactPipelines, stageIdOf, withStage,
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
-  setOwnerLabels, ownerLabel, setProfileHolders, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, StageTypeTag,
+  setOwnerLabels, ownerLabel, setProfileHolders, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, StageTypeTag,
   lostStageMove, LostReasonModal, askLostReason, withLostReason,
   ContactBoard, PipelineSelector, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
 });

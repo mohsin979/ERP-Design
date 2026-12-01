@@ -54,6 +54,10 @@ const ACTIVITY_TYPES = {
   profile:       {label:'Customer Profile', icon:'profile'}, // a Customer Profile created or updated (app.jsx)
   invoice:       {label:'Invoice issued', icon:'files'},     // an invoice issued for a payment (invoices.jsx)
 };
+/* Activity types added beside these at load (none here), each {lines(a, act, when), Detail, New, add,
+   empty}: its trail line (activityLines), its detail (activityCards.jsx ActivityDetail), its Add
+   panel (`add`: its name in an Add menu) and its empty tab's text. */
+const EXTRA_ACTIVITY_TYPES = {};
 /* The contact-facing types, used to seed each contact's mock history. */
 const CARD_ACTIVITY_ORDER = ['email', 'call', 'meeting', 'task', 'note'];
 const TOUCH_TYPES = ['email', 'call', 'meeting'];   // what "contacted" means
@@ -538,6 +542,8 @@ function activityLines(a, contact, context = 'all'){
     case 'quote': return {lead:act(a.status === 'signed' ? 'Quote signed' : a.status === 'sent' ? 'Quote sent' : a.status === 'viewed' ? 'Quote viewed' : a.status === 'expired' ? 'Quote expired' : a.status === 'edited' ? 'Quote edited' : 'Quote created', 'by'), detail:a.title, when};
     case 'document': return {lead:act(a.status === 'signed' ? 'Document signed' : a.status === 'sent' ? 'Document sent' : a.status === 'viewed' ? 'Document viewed' : 'Document created', 'by'), detail:a.title, when};
   }
+  const extra = EXTRA_ACTIVITY_TYPES[a.type];
+  if(extra && extra.lines) return extra.lines(a, act, when);
   return {lead:{prefix: ACTIVITY_TYPES[a.type] ? ACTIVITY_TYPES[a.type].label : '', name:'', owner:false, cc:''}, detail:'', when};
 }
 const leadText = (l) => `${l.prefix}${l.name}${l.owner ? ' (Owner)' : ''}${l.cc ? ` ${l.cc}` : ''}`;
@@ -814,7 +820,7 @@ function ActivityHistory({acts}){
 }
 
 Object.assign(window, {NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
-  ACTIVITY_TYPES, generateActivities, withSampleTaskDescriptions, buildActivitySummary,
+  ACTIVITY_TYPES, EXTRA_ACTIVITY_TYPES, generateActivities, withSampleTaskDescriptions, buildActivitySummary,
   ActivitySection, ActivityHistory, SummaryBlock, ActivityDropdown, HistoryItem, activityBox,
   ActivityRow, ActivityLead, activityLines, activityActor, listedActivities, leadText,
   CALL_BACK_OUTCOME, CALL_QUALIFIED_OUTCOME, CALL_NOT_QUALIFIED_OUTCOME, callReached, callBackTask, callBackReady, LOG_CALL_OUTCOMES, SYSTEM_CALL_OUTCOMES, MEETING_PLATFORMS, TASK_TYPES, TASK_STATUSES, TASK_OPEN_STATUSES, TASK_STATES, taskState, taskStateLabel, isPastDue, withTaskStatuses, isTaskOpen, DEFAULT_TASK_PIPELINE_ID, DEFAULT_TASK_PIPELINES, setTaskPipelines, taskPipelinesOf, taskPipelineIdOf, taskPipelineOf, taskStageLabel, outcomeOf, fmtActStamp,

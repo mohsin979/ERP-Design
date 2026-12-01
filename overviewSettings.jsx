@@ -40,11 +40,14 @@ function overviewSettingsOf(hub, object){
 
 /* A record type's workspace tabs (contactDetail.jsx CONTACT_TABS, dealDetail.jsx DEAL_TABS,
    customers.jsx CUSTOMER_TABS — each in its default order), only those of record types this CRM has. */
-function recordWorkspaceTabs(object){
-  if(object === 'deals') return DEAL_TABS.filter(t => workspaceHasType('contacts') || t.id !== 'contacts');
-  if(object === 'customers') return CUSTOMER_TABS.filter(t => workspaceHasType(t.id === 'contacts' ? 'contacts' : t.id === 'deals' ? 'deals' : 'customers'))
-    .map(t => t.id === 'deals' ? {...t, label:typePlural('deals', 'Deals')} : t);
-  return CONTACT_TABS;
+function recordWorkspaceTabs(object){ return recordWorkspaceTabs0(object)
+  .filter(t => !['contacts', 'deals', 'customers'].includes(t.id) || recordTypeCan(t.id)); }   // an associated record type's tab: only while they may see that type (2026-12-01)
+function recordWorkspaceTabs0(object){
+  // The associated records' tabs are named as their record types are (Settings → Records), on all three (2026-11-27).
+  const named = (t) => ['contacts', 'deals', 'customers'].includes(t.id) ? {...t, label:typePlural(t.id, t.label)} : t;
+  if(object === 'deals') return DEAL_TABS.filter(t => workspaceHasType('contacts') || t.id !== 'contacts').map(named);
+  if(object === 'customers') return CUSTOMER_TABS.filter(t => workspaceHasType(t.id === 'contacts' ? 'contacts' : t.id === 'deals' ? 'deals' : 'customers')).map(named);
+  return CONTACT_TABS.map(named);
 }
 /* Tab Settings: the saved order and which tabs show ([{id, enabled}]), applied to `tabs`.
    Overview is always first and always shown; a tab the setting doesn't name yet keeps its
@@ -90,6 +93,9 @@ function recordHighlightText(object, key, {record, view, acts, contact, hub}){
     const o = object === 'contacts' ? ownerDates(record, acts) : ownerDates({owner:view.owner, created:dateOnly(record.created), ownerSetBy:record.ownerSetBy}, acts);
     return key === 'ownerAssigned' ? o.assigned : key === 'ownerAssignedBy' ? o.assignedBy : o.changed;
   }
+  // Next Activity Date, on every record type (2026-11-27); a lead's Pipeline and Stage by name.
+  if(key === 'nextActivity') return nextActivityDate(acts);
+  if(object === 'contacts' && (key === 'pipeline' || key === 'stage')) return pipelineValueText(object, key, record) || '';
   if(object !== 'contacts'){
     if(key === 'owner') return view.owner || '';
     if(key === 'pipeline') return view.pipeline || '';
@@ -98,9 +104,9 @@ function recordHighlightText(object, key, {record, view, acts, contact, hub}){
     if(key === 'lastActivity') return latestActivityDate(acts);
     if(key === 'nextActivity') return nextActivityDate(acts);
     // Every contact it has (the first is `contact`, its person).
-    if(key === 'contact') return nameOf(contactIdsOf(record).map(id => ((hub.records || {}).contacts || []).find(c => sameId(c.id, id))).filter(Boolean)) || (contact ? contact.name : '');
+    if(key === 'contact') return nameOf(contactIdsOf(record).map(id => (hubSeen(hub).contacts || []).find(c => sameId(c.id, id))).filter(Boolean)) || (contact ? contact.name : '');
   }
-  const records = (hub.records || {});
+  const records = hubSeen(hub);   // the associated records they may see
   if(key === 'deals') return nameOf(object === 'customers' ? (record.dealIds || []).map(id => (records.deals || []).find(d => d.id === id)).filter(Boolean)
     : (records.deals || []).filter(d => contactIdsOf(d).some(id => sameId(id, record.id))));
   if(key === 'customers') return nameOf((records.customers || []).filter(c => object === 'deals' ? (c.dealIds || []).includes(record.id) : contactIdsOf(c).some(id => sameId(id, record.id))));
@@ -129,6 +135,8 @@ function HighlightCard({id, item, object, ctx}){
     const v = cid != null ? ((((store.data || {})[cid] || {})[a] || {}).values || {})[b] : undefined;
     if(cid == null) return <KpiCard label={label} value={notSet()}/>;
     const p = pfProp(field);
+    // Not viewable (Customer Profile Properties → View): no value shown.
+    if(!profilePropViewCan(a, b)) return <KpiCard label={label} value={notSet()}/>;
     // Edited in place where the property may be edited (Customer Profile Properties).
     if(!profilePropCan(a, b)) return <KpiCard label={label} value={kpiText(pfBlank(v) ? '' : pfFormat(field, v))}/>;
     return <KpiCard label={label} value={
@@ -137,6 +145,8 @@ function HighlightCard({id, item, object, ctx}){
           store.saveField(cid, form.id, field.id, formFieldType(field.type) === 'Number' && !pfBlank(nv) ? Number(nv) : nv); }}/>}/>;
   }
   const text = recordHighlightText(object, a, {...ctx, hub});
+  // Merge Status with its action — Merge or Split (merge.jsx MergeStatusValue, 2026-11-27).
+  if(a === 'mergeStatus' && text && ctx.record) return <KpiCard label={label} value={<MergeStatusValue object={object} id={ctx.record.id} value={text}/>}/>;
   const spec = panelEditSpec(hub, object, ctx.record, a);
   return <KpiCard label={label} value={spec
     ? <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={text} pencil="always" valueStyle={KPI_EDIT_STYLE} onSave={spec.save}/>
@@ -226,7 +236,8 @@ const agoText = (ms) => { const s = Math.max(1, Math.round(ms / 1000)), n = s < 
 const SUMMARY_COLS = '170px minmax(0, 1fr) 150px';
 function RecordSmartSummary({object, record, view, acts}){
   const hub = useRecordHub();
-  const on = overviewSettingsOf(hub, object).smartSummary;
+  // Off in Layout Settings, or without Spring → Smart Summary (Edit Permissions).
+  const on = overviewSettingsOf(hub, object).smartSummary && springCan('smartSummary');
   const [at, setAt] = React.useState(() => Date.now()), [, tick] = React.useState(0);
   const [open, setOpen] = React.useState(() => { try { return localStorage.getItem(SUMMARY_OPEN_KEY) === '1'; } catch(e){ return false; } });
   React.useEffect(() => { const t = setInterval(() => tick(n => n + 1), 10000); return () => clearInterval(t); }, []);
@@ -304,7 +315,9 @@ function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onCl
       <SettingsCheckRow label={it.label} checked={on} onToggle={()=>!off && toggle(it.key)}/></div>; };
 
   return (
-    <SettingsModalShell title="Layout Settings" sections={OVERVIEW_SETTINGS_SECTIONS} order={[]} onReorder={()=>{}} fixed={['highlights', 'summary', 'tabs']}
+    /* Smart Summary's switch only for someone with Spring → Smart Summary (2026-12-01, the audit). */
+    <SettingsModalShell title="Layout Settings" sections={springCan('smartSummary') ? OVERVIEW_SETTINGS_SECTIONS : {highlights:OVERVIEW_SETTINGS_SECTIONS.highlights, tabs:OVERVIEW_SETTINGS_SECTIONS.tabs}}
+      order={[]} onReorder={()=>{}} fixed={springCan('smartSummary') ? ['highlights', 'summary', 'tabs'] : ['highlights', 'tabs']}
       section={section} onSection={(id)=>{ setSection(id); setQuery(''); }} onClose={onClose}
       onApply={()=>ready && onApply(draft)} applyDisabled={!ready}
       footerNote={section === 'highlights' || !ready ? `${pinned.length} of ${HIGHLIGHT_COUNT} pinned${ready ? '' : ` · pin exactly ${HIGHLIGHT_COUNT} to apply`}` : null}

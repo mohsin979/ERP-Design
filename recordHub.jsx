@@ -11,7 +11,16 @@
    page shares: the email composer, the call window and the quotation builder.
    `hub.leadCreation` (App): how a new lead is saved from a form outside the Leads page — Create
    Referral Lead on a customer (contacts.jsx ReferralLeadForm). `hasReferralLink`: whether a record
-   has a referral link on either side. */
+   has a referral link on either side. `hub.recordForms` (App, 2026-11-27): {saveNew(object, values,
+   association, extra) → the record, setLinks(object, id, {[type]: ids})} — how every Add and Edit
+   form of Leads, Deals and Customers saves a record with its links.
+   One call window (2026-11-27): every call — from any record type, any page — is `hub.startCall`,
+   one at a time, and offers Run Customer Profile when the record has a person (hubProfileHolder).
+   `hub.offerProfile(object, id, holderId)`: after Create Deal on any record type, the person without a
+   Customer Profile is offered one. Go to <Type> (contactActions.jsx goToLinked, event `hof-go-to`):
+   one record opens, several open a menu of them where the click was.
+   `hub.removeActivity` (Delete on an activity, from wherever it's shown) also takes a meeting that
+   is a real Google Calendar event off that calendar (2026-11-30, booking.jsx googleMeetingDeleted). */
 
 const RecordHubCtx = React.createContext(null);
 const useRecordHub = () => React.useContext(RecordHubCtx);
@@ -35,6 +44,14 @@ function hubRecordPerson(hub, object, id){
   const linked = contactIdsOf(r).map(contactOf).filter(Boolean);
   const c = linked.find(x => String(x.email || '').trim()) || linked[0] || null;
   return {name: c ? c.name : r.name, email:(c && String(c.email || '').trim()) || r.email || '', phone:(c && c.phone) || r.phone || ''};
+}
+/* The record that holds a record's Customer Profile (board.jsx profileHolderId — a lead itself, a
+   deal's or customer's person), or null when it has none: what Run Customer Profile fills after a
+   call (2026-11-27, every record type alike). */
+function hubProfileHolder(hub, object, id){
+  const r = hubRecord(hub, object, id), hid = profileHolderId(object, r);
+  if(hid == null) return null;
+  return ((hub.records[recordObjectOf(hid)] || []).find(x => sameId(x.id, hid))) || null;
 }
 /* Does a record have a referral link, on either side (2026-11-23 — what a quote's Referral Discount
    is offered on, quotes.jsx)? The record itself, or its person — a deal's or customer's first lead —
@@ -70,13 +87,21 @@ const useActivityDelete = () => React.useContext(ActivityDeleteCtx);
    every record picker in the CRM). */
 const recordOption = (r, extra) => { const reach = [r.email, r.phone].map(x => String(x || '').trim()).filter(Boolean);
   return {value:r.id, label:r.name || '—', ...(reach.length ? {sub:reach.join(' · '), search:reach.join(' ')} : {}), ...(extra || {})}; };
-const hubRecordOptions = (hub, object) => ((hub && hub.records[object]) || []).map(r => recordOption(r));
+/* The records a person may see (2026-12-01, the permissions audit): `hub.visible` — Records → View
+   applied once in App (app.jsx). Whatever lists, picks, names or opens records reads this; `hub.records`
+   is every record, for the rules and the hosts. `recordSeen(object, id)`: the same, outside React
+   (Go to, a record's name as a link) — App sets it each render. */
+const hubSeen = (hub) => (hub && (hub.visible || hub.records)) || {};
+let HUB_CAN_SEE = null;
+const setHubCanSee = (fn) => { HUB_CAN_SEE = fn || null; };
+const recordSeen = (object, id) => !HUB_CAN_SEE || HUB_CAN_SEE(object, id);
+const hubRecordOptions = (hub, object) => (hubSeen(hub)[object] || []).map(r => recordOption(r));
 
 /* A record to attach something to: the Object (Contact / Deal / Customer — the workspace's), then
    the record. `value`: {object, id}. */
 function RecordPicker({value, onChange, objects: given}){
   const hub = useRecordHub();
-  const objects = (given || HUB_OBJECTS).filter(workspaceHasType);
+  const objects = (given || HUB_OBJECTS).filter(workspaceHasType).filter(recordTypeCan);   // only the record types they may see
   const v = value && objects.includes(value.object) ? value : {object:objects[0], id:null};
   const seg = (o) => (
     <button key={o} type="button" role="radio" aria-checked={v.object === o} onClick={()=>onChange({object:o, id:null})}
@@ -106,7 +131,8 @@ function useIsOpenRecord(object, id){
 }
 function HubRecordLink({object, id, name}){
   const hub = useRecordHub();
-  if(useIsOpenRecord(object, id)) return <span style={{color:T.attioText, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name}</span>;
+  // Its own page, or a record they may not see (Records → View): its name, not a link.
+  if(useIsOpenRecord(object, id) || !recordSeen(object, id)) return <span style={{color:T.attioText, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name}</span>;
   return <ContactName name={name} onOpen={()=>hub && hub.openRecord(object, id, 'panel')} style={{fontSize:'inherit', fontWeight:400}}/>;
 }
 
@@ -114,28 +140,66 @@ function HubRecordLink({object, id, name}){
 function RecordHubProvider({value, children}){
   const [composer, setComposer] = React.useState(null);   // {object, id, replyTo?, initial?} | {recipients, onSent?} — several records
   const [call, setCall] = React.useState(null);           // {object, id}
+  const [profileRun, setProfileRun] = React.useState(null);   // {object, id, holderId, call} — Run Customer Profile from a call
+  const [profileOffer, setProfileOffer] = React.useState(null);   // {object, id, holderId} — after Create Deal, a person without a profile
+  const profileForms = useProfileForms();
+  /* Go to <Type> (contactActions.jsx goToLinked, 2026-11-27): one record opens on its page; several,
+     a menu of them where the click was. */
+  const [goTo, setGoTo] = React.useState(null);   // {object, records, x, y}
+  const pointer = React.useRef({x:0, y:0}), openRef = React.useRef(null);
+  openRef.current = value.openRecord;
+  React.useEffect(() => {
+    const down = (e) => { pointer.current = {x:e.clientX, y:e.clientY}; };
+    const go = (e) => { const d = e.detail || {}, list = d.records || [];
+      if(list.length === 1) return openRef.current(d.object, list[0].id, 'full');
+      if(list.length > 1) setGoTo({object:d.object, records:list, ...pointer.current}); };
+    document.addEventListener('pointerdown', down, true); window.addEventListener('hof-go-to', go);
+    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('hof-go-to', go); };
+  }, []);
+  useEscapeClose(() => setGoTo(null), !!goTo);
   const [quote, setQuote] = React.useState(null);         // {mode:'new', object, id} | {mode:'edit', id}
   const [toast, setToast] = React.useState(null);
   const toastTimer = React.useRef(null);
   const showToast = (m) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(()=>setToast(null), TOAST_MS); };
   const hub = {...value,
-    composeEmail:(opts) => setComposer(opts || {}),
+    // The composer opens on a record only for someone whose Tools → Emails → Create covers it (2026-12-01, decision 3) — every way to write an email (a record's email address, quick action, trail, My Day, Spring).
+    composeEmail:(opts) => { const o = opts || {}; if(o.object && o.id != null && !o.edit){ const rec = (value.records[o.object] || []).find(r => String(r.id) === String(o.id));
+      if(rec && !canAdd(o.object, rec, 'email')) return showToast("You can't send emails on this record"); }
+      setComposer(o); },
     // One call at a time: another can't start while a call's panel is open (it would be saved on the wrong record).
     // …and only to a record with a phone number (as Tools → Calls).
+    // …and only by someone whose Tools → Calls → Create covers the record — checked here, so every way to call does (a phone number in a table, a record's header, My Day, Call Next Lead, a Brief, Spring; 2026-12-01).
     startCall:(target) => { const person = target && hubRecordPerson(hub, target.object, target.id);
+      const rec = target && ((hub.records[target.object] || []).find(r => String(r.id) === String(target.id)) || null);
+      if(rec && !canAdd(target.object, rec, 'call')) return showToast("You can't call from this record");
       if(!person || !String(person.phone || '').trim()) return showToast('No phone number to call');
       setCall(c => { if(c && (c.object !== target.object || String(c.id) !== String(target.id))){ showToast('Finish the current call first'); return c; } return target; }); },
+    /* After Create Deal — on any record type (2026-11-27): when the new deal's person (`holderId`,
+       board.jsx profileHolderId) has no Customer Profile yet, it's offered; filled from their latest
+       call, then the record it was created on (`object`, `id`) opens on its Customer Profile. */
+    // Offered only to someone who may fill in profile answers (Customer Profile Properties — 2026-12-01, the audit).
+    offerProfile:(object, id, holderId) => { if(holderId == null || !profileForms || !profileEditAny()) return;
+      if(Object.keys((profileForms.data || {})[holderId] || {}).length) return;
+      setProfileOffer({object, id, holderId}); },
     newQuote:(target) => setQuote({mode:'new', ...(target || {})}),
     editQuote:(id) => setQuote({mode:'edit', id}),
     toast:showToast,
     onCall:!!call,   // the call window is open (the sale moment isn't shown over it — notifications.jsx)
     /* A deleted call, meeting or task keeps its notes: they stay on the record, no longer linked to it. */
+    // …and a meeting that is a real Google Calendar event leaves the calendar too (booking.jsx googleMeetingDeleted).
     removeActivity:(actId) => { const f = hubFindActivity(value, actId); if(!f) return;
+      googleMeetingDeleted(((value.activities[f.object] || {})[f.recordId] || []).find(x => x.id === actId));
       ((value.activities[f.object] || {})[f.recordId] || []).filter(n => n.type === 'note' && (n.callId === actId || n.meetingId === actId || n.taskId === actId))
         .forEach(n => value.update(f.object, f.recordId, n.id, n.callId === actId ? {callId:null} : n.meetingId === actId ? {meetingId:null} : {taskId:null}));
       value.remove(f.object, f.recordId, actId); },
   };
   const callPerson = call && hubRecordPerson(hub, call.object, call.id);
+  const callHolder = call && hubProfileHolder(hub, call.object, call.id);
+  const runHolder = profileRun && hubRecord(hub, recordObjectOf(profileRun.holderId), profileRun.holderId);
+  const offerHolder = profileOffer && ((hub.records[recordObjectOf(profileOffer.holderId)] || []).find(x => sameId(x.id, profileOffer.holderId)) || null);
+  // The person's latest call with a transcript or Sales Notes — what a profile is filled from.
+  const lastCallOf = (holder) => { const a = (((value.activities || {})[recordObjectOf(holder.id)] || {})[holder.id] || []).find(x => x.type === 'call' && ((x.transcript && x.transcript.length) || x.notes));
+    return a ? {id:a.id, segments:a.transcript || [], notes:a.notes || '', startedAt:a.at} : null; };
   return (
     <RecordHubCtx.Provider value={hub}>
       <ActivityDeleteCtx.Provider value={(a)=>hub.removeActivity(a.id)}>{children}</ActivityDeleteCtx.Provider>
@@ -148,9 +212,20 @@ function RecordHubProvider({value, children}){
             transcript:segments, notes, lang});
           if(notes) hub.add(call.object, call.id, {type:'note', at:new Date(startedAt.getTime() + durationMs), source:'you', by:CURRENT_USER.name, body:notes, callId:a && a.id});
           return {id:a && a.id, startedAt, durationMs, segments, notes};
-        }}/>}
+        }}
+        onRunProfile={callHolder && profileEditAny() ? (rec)=>{ setProfileRun({object:call.object, id:call.id, holderId:callHolder.id, call:rec}); setCall(null); } : undefined}/>}
+      {offerHolder && <ProfilePromptModal contact={offerHolder} onCancel={()=>setProfileOffer(null)}
+        onCreate={()=>{ const o = profileOffer; setProfileOffer(null); setProfileRun({object:o.object, id:o.id, holderId:offerHolder.id, call:lastCallOf(offerHolder)}); }}/>}
+      {/* Run Customer Profile from the call: the person's profile (board.jsx profileHolderId), then the record opens on it. */}
+      {runHolder && <ProfileFormFill contact={runHolder} call={profileRun.call} onCancel={()=>setProfileRun(null)}
+        onSave={(summary)=>{ const r = profileRun; setProfileRun(null); hub.openRecord(r.object, r.id, 'full', 'profile'); showToast(`Customer Profile saved · ${summary.formName}`); }}/>}
       {/* Opened from a list's quick actions: the creation panel at the CRM's right edge. */}
       {quote && <QuoteBuilder {...quote} placement="fixed" onClose={()=>setQuote(null)}/>}
+      {goTo && <div style={{position:'fixed', left:goTo.x, top:goTo.y, width:0, height:0, zIndex:1200}}>
+        <MenuShell open onClose={()=>setGoTo(null)} anchorRight={goTo.x > window.innerWidth - 240} up={goTo.y > window.innerHeight - 260} width={220}>
+          {goTo.records.map(r => <MenuItem key={r.id} label={r.name || '—'} onClick={()=>{ setGoTo(null); value.openRecord(goTo.object, r.id, 'full'); }}/>)}
+        </MenuShell>
+      </div>}
       <CopyToast message={toast}/>
     </RecordHubCtx.Provider>
   );

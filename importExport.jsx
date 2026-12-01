@@ -12,7 +12,10 @@
    when, how many, and for an import how many were skipped.
    Large exports (decided 2026-11-18): an export of more than 50,000 contacts, 10,000 deals or
    1,000 customers goes ahead, and every Super Admin is emailed — who exported what, how many,
-   from where, when — and notified in their bell; the email is kept on the export in History. */
+   from where, when — and notified in their bell; the email is kept on the export in History. 
+   2026-11-26: a record list's Export is a menu — Export and Import (RecordExportMenu; Import in a
+   side panel for that record type); both, and this page's record types, follow Edit Permissions →
+   Records → Import & Export (importExportCan). Export fills the page: properties in columns. */
 
 const EXPORT_ALERT_LIMITS = {contacts:50000, deals:10000, customers:1000};
 const importExportLogOf = (data) => (data && data.importExportLog) || [];
@@ -32,7 +35,7 @@ function useRecordExportLog(){
       alert = {to:admins.map(u => ({name:u.name, email:u.email})), subject, body};
       if(engineCtx && engineCtx.api && engineCtx.api.notifyUsers) engineCtx.api.notifyUsers(admins.map(u => u.id), subject, body, null, null, 'largeExport');
     }
-    const entry = {id:`ie-${Date.now().toString(36)}`, kind:'Export', object, count, from, by:CURRENT_USER.name, at, ...(alert ? {alert} : {})};
+    const entry = {id:`ie-${Date.now().toString(36)}`, kind:'Export', object, count, from, by:CURRENT_USER.name, byId:(accessUser() || {}).id, at, ...(alert ? {alert} : {})};
     hub.setData(d => ({...d, importExportLog:[entry, ...importExportLogOf(d)].slice(0, 500)}));
     return entry;
   };
@@ -64,8 +67,10 @@ const importableProps = (data, object) => objectProperties(data, object).filter(
   && !['File Upload', 'Location', 'Date Range', 'Custom Range'].includes(propertyTypeId(p.type)));
 const phoneDigits = (v) => String(v || '').replace(/\D/g, '');
 
-function ImportTab({hub, onDone}){
-  const objects = hubObjects();
+/* `fixedObject`: Import opened from a record list's Export menu — that record type only, no choice. */
+function ImportTab({hub, onDone, fixedObject}){
+  // The record types the person may import (Edit Permissions → Records → Import & Export).
+  const objects = fixedObject ? [fixedObject] : hubObjects().filter(importCan);
   const [object, setObject] = React.useState(objects[0]);
   const [file, setFile] = React.useState(null);        // {name, header, rows}
   const [mapping, setMapping] = React.useState({});    // column index → property key ('' = left out)
@@ -106,15 +111,18 @@ function ImportTab({hub, onDone}){
   const run = () => {
     if(!ready) return;
     const map = Object.entries(mapping).filter(([, k]) => k);
+    // Without Assign <Record> Owner an owner column gives the importer's own records (contactActions.jsx newRecordOwner — 2026-12-01).
+    const mine = newRecordOwner(object), ownerMapped = map.some(([, k]) => k === 'owner');
     plan.keep.forEach(row => {
       const vals = {}; let owner = '';
       map.forEach(([i, k]) => { const p = props.find(x => x.key === k), text = String(row[i] ?? '').trim(); if(!p || !text) return;
         const v = convertPropertyValue({type:'Single-Line Text'}, p, text).value; if(v === '' || v == null) return;
         if(k === 'owner') owner = v; else vals[k] = v; });
+      if(mine && ownerMapped) owner = mine;
       const id = hub.createRecord(object, vals);
       if(owner && id != null) hub.updateRecord(object, id, {owner});
     });
-    const entry = {id:`ie-${Date.now().toString(36)}`, kind:'Import', object, count:plan.keep.length, skipped:plan.skipped.length, from:file.name, by:CURRENT_USER.name, at:new Date().toISOString()};
+    const entry = {id:`ie-${Date.now().toString(36)}`, kind:'Import', object, count:plan.keep.length, skipped:plan.skipped.length, from:file.name, by:CURRENT_USER.name, byId:(accessUser() || {}).id, at:new Date().toISOString()};
     hub.setData(d => ({...d, importExportLog:[entry, ...importExportLogOf(d)].slice(0, 500)}));
     setResult(entry); setFile(null);
     hub.toast(`${bulkPlural(entry.count, ieNoun(object, 1))} imported${entry.skipped ? ` · ${entry.skipped} skipped` : ''}`);
@@ -122,10 +130,10 @@ function ImportTab({hub, onDone}){
   const label = {fontSize:12.5, color:T.gray600, width:140, flexShrink:0};
   return (
     <div style={{display:'flex', flexDirection:'column', gap:16, maxWidth:880}}>
-      <div style={{display:'flex', alignItems:'center', gap:12}}>
+      {!fixedObject && <div style={{display:'flex', alignItems:'center', gap:12}}>
         <span style={label}>Record Type<Req/></span>
         <div style={{width:240}}><FormSelect value={object} options={objects.map(o => ({value:o, label:typePlural(o, o)}))} onChange={(v)=>{ if(v){ setObject(v); setFile(null); setResult(null); } }}/></div>
-      </div>
+      </div>}
       <div style={{display:'flex', alignItems:'center', gap:12}}>
         <span style={label}>File<Req/></span>
         <input ref={input} type="file" accept=".csv,text/csv" onChange={pick} style={{display:'none'}}/>
@@ -161,13 +169,14 @@ function ImportTab({hub, onDone}){
 }
 
 function ExportTab({hub}){
-  const objects = hubObjects();
+  const objects = hubObjects().filter(exportCan);
   const logExport = useRecordExportLog();
   const [object, setObject] = React.useState(objects[0]);
   const all = objectProperties(hub.data, object).filter(p => !p.archived);
   const [picked, setPicked] = React.useState(null);   // property keys (null: all)
   const chosen = picked || all.map(p => p.key);
-  const records = hub.records[object] || [];
+  // Only the records the person may view (Records → View, by its tabs — 2026-12-01).
+  const records = (hub.records[object] || []).filter(r => recordCan(object, r, 'view'));
   const run = () => {
     const props = all.filter(p => chosen.includes(p.key));
     const text = (p, r) => { const v = r[p.key]; if(v == null || v === '') return ''; const f = formatPropertyValueOf(p, v); return f == null ? '' : String(f); };
@@ -175,24 +184,26 @@ function ExportTab({hub}){
     logExport(object, records.length, 'Import & Export');
     hub.toast(`${bulkPlural(records.length, ieNoun(object, 1))} exported`);
   };
+  // The whole page (Mohsin, 2026-11-26): the properties fill it — in columns, scrolling within — and Export stays under them.
   return (
-    <div style={{display:'flex', flexDirection:'column', gap:16, maxWidth:640}}>
-      <div style={{display:'flex', alignItems:'center', gap:12}}>
+    <div style={{display:'flex', flexDirection:'column', gap:16, flex:1, minHeight:0}}>
+      <div style={{display:'flex', alignItems:'center', gap:12, flexShrink:0}}>
         <span style={{fontSize:12.5, color:T.gray600, width:140, flexShrink:0}}>Record Type<Req/></span>
         <div style={{width:240}}><FormSelect value={object} options={objects.map(o => ({value:o, label:typePlural(o, o)}))} onChange={(v)=>{ if(v){ setObject(v); setPicked(null); } }}/></div>
       </div>
-      <div style={{display:'flex', flexDirection:'column', gap:2}}>
-        <div style={{display:'flex', alignItems:'center', gap:8, paddingBottom:4}}>
+      <div style={{display:'flex', flexDirection:'column', gap:2, flex:1, minHeight:0}}>
+        <div style={{display:'flex', alignItems:'center', gap:8, paddingBottom:4, flexShrink:0}}>
           <span style={{fontSize:12.5, color:T.gray600, flex:1}}>Properties ({chosen.length} of {all.length})<Req/></span>
           <button type="button" onClick={()=>setPicked(chosen.length === all.length ? [] : all.map(p => p.key))} className={LINK_CLASS}
             style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:12.5, color:T.attioText}}>{chosen.length === all.length ? 'Clear All' : 'Select All'}</button>
         </div>
-        <div style={{maxHeight:360, overflowY:'auto', border:`1px solid ${T.border}`, borderRadius:10, padding:'4px 8px'}}>
+        <div style={{flex:1, minHeight:0, overflowY:'auto', border:`1px solid ${T.border}`, borderRadius:10, padding:'8px 12px',
+          display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(240px, 1fr))', alignContent:'start', columnGap:16}}>
           {all.map(p => <SettingsCheckRow key={p.key} label={p.label} checked={chosen.includes(p.key)}
             onToggle={()=>setPicked(chosen.includes(p.key) ? chosen.filter(k => k !== p.key) : [...chosen, p.key])}/>)}
         </div>
       </div>
-      <div style={{display:'flex', justifyContent:'flex-end'}}>
+      <div style={{display:'flex', justifyContent:'flex-end', flexShrink:0}}>
         <StCta label={`Export ${records.length.toLocaleString('en-US')} ${typePlural(object, object)}`} disabled={!chosen.length || !records.length} onClick={run}/>
       </div>
     </div>
@@ -206,7 +217,9 @@ function HistoryTab({hub}){
   const [columnWidths, setColumnWidths] = React.useState({});
   const [sort, setSort] = React.useState({key:'date', dir:'desc'});
   const [viewing, setViewing] = React.useState(null);   // an export's alert email
-  const rows = importExportLogOf(hub.data).map(e => ({...e, objectLabel:typePlural(e.object, e.object), skipped:e.kind === 'Import' ? (e.skipped || 0) : '',
+  // Each person's own imports and exports; everyone's with View All History (2026-11-26).
+  const mine = (e) => importHistoryAllCan() || (e.byId ? e.byId === (accessUser() || {}).id : e.by === CURRENT_USER.name);
+  const rows = importExportLogOf(hub.data).filter(mine).map(e => ({...e, objectLabel:typePlural(e.object, e.object), skipped:e.kind === 'Import' ? (e.skipped || 0) : '',
     date:e.at, alertLabel:e.alert ? `Emailed ${bulkPlural(e.alert.to.length, 'Super Admin')}` : ''}));
   const schema = {properties:IE_HISTORY_COLUMNS, noun:'entry', nounPlural:'entries', searchKeys:['from', 'by'], selectable:false, boards:false, canCreateProperty:false,
     renderCell:(key, r) => key === 'date' ? <span>{fmtActStamp(new Date(r.at))}</span>
@@ -233,12 +246,14 @@ function HistoryTab({hub}){
 const IE_TABS = [{id:'import', label:'Import', icon:'arrowsDownUp'}, {id:'export', label:'Export', icon:'export'}, {id:'history', label:'History', icon:'clock'}];
 function ImportExportSettings(){
   const hub = useRecordHub();
-  const [tab, setTab] = React.useState('import');
+  // The tabs the person's Import and Export ticks give them (History: always — their own).
+  const tabs = IE_TABS.filter(t => t.id === 'history' || hubObjects().some(t.id === 'import' ? importCan : exportCan));
+  const [tab, setTab] = useRoutedState('tab', tabs[0].id, (id) => tabs.some(t => t.id === id));   // in the address (router.jsx)
   if(!hub) return null;
   return (
     <SettingsPage fill>
       <div style={{display:'flex', gap:8, borderBottom:`1px solid ${T.borderStrong}`, flexShrink:0, marginBottom:20}}>
-        {IE_TABS.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}
+        {tabs.map(t => <UtTab key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}
       </div>
       {tab === 'import' ? <ImportTab hub={hub} onDone={()=>setTab('history')}/> : tab === 'export' ? <ExportTab hub={hub}/> : <HistoryTab hub={hub}/>}
     </SettingsPage>
@@ -246,4 +261,29 @@ function ImportExportSettings(){
 }
 SETTINGS_PAGES['settings.importExport'] = ImportExportSettings;
 
-Object.assign(window, {EXPORT_ALERT_LIMITS, useRecordExportLog, parseCsv, ImportExportSettings});
+/* A record list's Export (2026-11-26, Mohsin): a menu — Export (the view, as before) and Import (the
+   import, in a side panel, for this record type). Shown to whoever has Import & Export for the record
+   type (Edit Permissions → Records). */
+function RecordExportMenu({object, onExport, style}){
+  const hub = useRecordHub();
+  const [open, setOpen] = React.useState(false);
+  const [importing, setImporting] = React.useState(false);
+  if(!importExportCan(object)) return null;
+  const plural = typePlural(object, object);
+  return (
+    <div style={{position:'relative', display:'flex', alignSelf:'stretch'}}>
+      {/* Icon only (Mohsin 2026-11-30): the menu holds Import and Export. As tall as the buttons beside it. */}
+      <button onClick={()=>setOpen(v => !v)} aria-expanded={open} title="Import & Export" aria-label="Import & Export"
+        style={{...style, gap:0, padding:0, width:36, alignSelf:'stretch', justifyContent:'center'}}><Icon name="export" size={15} color={T.gray600}/></button>
+      <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={160}>
+        {importCan(object) && <MenuItem label="Import" onClick={()=>{ setOpen(false); setImporting(true); }}/>}
+        {exportCan(object) && <MenuItem label="Export" onClick={()=>{ setOpen(false); onExport(); }}/>}
+      </MenuShell>
+      {importing && <CreatePanelFrame title={`Import ${plural}`} onClose={()=>setImporting(false)} placement="fixed" width={PANEL_LARGE}>
+        <div style={{padding:20}}><ImportTab hub={hub} fixedObject={object} onDone={()=>setImporting(false)}/></div>
+      </CreatePanelFrame>}
+    </div>
+  );
+}
+
+Object.assign(window, {EXPORT_ALERT_LIMITS, useRecordExportLog, parseCsv, ImportExportSettings, RecordExportMenu});
