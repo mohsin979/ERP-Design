@@ -109,7 +109,7 @@ const SETTINGS_PAGE_CAN = {
   'settings.objects':() => adminRecordsCan('view'),
   'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
   'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),
-  'settings.customerProfile':() => anyTemplate(['profileForms']), 'settings.templates':() => anyTemplate(['emailTemplates', 'quoteTemplates']),
+  'settings.customerProfile':() => profileFormCan('view'),   // Customer Profile templates' View (2026-12-01) 'settings.templates':() => anyTemplate(['emailTemplates', 'quoteTemplates']),
   'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']), 'settings.services':() => anyTemplate(['services']),
   'settings.importExport':() => typeof hubObjects !== 'function' || hubObjects().some(importExportCan) || importHistoryAllCan(),
 };

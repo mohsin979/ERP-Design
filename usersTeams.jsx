@@ -244,6 +244,20 @@ function templateSectionsFrom(saved, level, kind){
   if(saved && saved.sections) return templateSectionsClean(saved.sections);
   return templateSectionsClean(templateSectionsFromGrid(templateGridFrom(saved, level, kind)));
 }
+/* Customer Profile templates (2026-12-01, Mohsin: "simple"): four ticks of their own — Create, Edit,
+   View, Delete — no levels and no Use: every profile template is the company's, anyone may use one on
+   a record (its answers follow Customer Profile Properties). Without View, Settings → Customer Profile
+   doesn't show. Create, Edit or Delete ticks View; unticking View unticks them. Kept as
+   `templates.profileForms.ticks`; sections saved before are read in once (any Create · Edit · View ·
+   Delete → Create, Edit, Delete; that or any Use → View). */
+const PROFILE_TEMPLATE_TICKS = [{key:'create', label:'Create'}, {key:'edit', label:'Edit'}, {key:'view', label:'View'}, {key:'delete', label:'Delete'}];
+function profileTemplateTicksFrom(saved, level){
+  if(saved && saved.ticks){ const t = saved.ticks; return {create:!!t.create, edit:!!t.edit, view:!!(t.view || t.create || t.edit || t.delete), delete:!!t.delete}; }
+  const s = templateSectionsFrom(saved, level, 'profileForms');
+  const manage = s.company.manage || s.team.manage || s.own.all || s.others.createdManage || s.others.manage;
+  return {create:manage, edit:manage, view:manage || s.company.use || s.team.use || s.others.use || s.others.createdUse, delete:manage};
+}
+const profileTemplateTicksOf = (perms) => profileTemplateTicksFrom(((perms || {}).templates || {}).profileForms, 'view');
 /* What an action needs, for a template in a section (`mine`: someone else's personal template that the
    person created for them). Create · Edit · View · Delete views too; Use & View uses and views. */
 const templateSectionAllows = (sec, row, action, mine) => {
@@ -554,7 +568,7 @@ function normalizePermissions(p, level = 'view'){
     profileView: Array.isArray(p.profileView) ? p.profileView : 'all',   // View (2026-11-26); Edit implies it
     // Customer Profile forms moved from Settings & Administration to Templates.
     templates:(() => { const saved = {...(p.admin && p.admin.profileForms && !(p.templates || {}).profileForms ? {profileForms:p.admin.profileForms} : {}), ...(p.templates || {})};
-      return Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, {sections:templateSectionsFrom(saved[t.key], level, t.key)}])); })(),
+      return Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, t.key === 'profileForms' ? {ticks:profileTemplateTicksFrom(saved[t.key], level)} : {sections:templateSectionsFrom(saved[t.key], level, t.key)}])); })(),
     workflows:{sections:workflowSectionsFrom(p.workflows && !p.workflows.sections && !('revert' in p.workflows) ? {...p.workflows, revert:{on:!!(p.workflows.edit || {}).on}} : p.workflows, level)},
     forms:fillFrom(base.forms, p.forms),
     // Reports: the actions were one tick each for every report (the first build, the same day) — now per report, starting from it.
@@ -590,6 +604,8 @@ function capBySeat(perms, seat){
   // The dashboard is viewing: a View Seat keeps it; no seat — nothing.
   // Templates: a View Seat views and uses them; no seat — nothing.
   const templates = Object.fromEntries(Object.entries(perms.templates || {}).map(([k, t]) => { const v = seat === 'View Seat', sx = templateSectionsClean((t || {}).sections);
+    // Customer Profile templates: a View Seat keeps View only; no seat — nothing.
+    if(k === 'profileForms') return [k, {ticks:{create:false, edit:false, delete:false, view:v && profileTemplateTicksFrom(t, 'view').view}}];
     return [k, {sections:{company:{manage:false, use:v && sx.company.use}, team:{manage:false, use:v && sx.team.use}, own:{all:false},
       others:{createdManage:false, createdUse:v && sx.others.createdUse, manage:false, use:v && sx.others.use}}}]; }));
   // Reports: a View Seat keeps viewing them — not Download & Export, Send or Share; no seat — none.
@@ -808,6 +824,8 @@ const templateSectionsOf = (perms, kind) => templateSectionsClean((((perms || {}
    (a tab shows; New shows). Create with `row`: may they publish for that row. */
 const templateCan = (kind, action, item, row) => {
   if(!ACCESS_ON()) return true;
+  // Customer Profile templates: four plain ticks, no levels; anyone may use one (profileTemplateTicksFrom).
+  if(kind === 'profileForms') return action === 'use' || !!profileTemplateTicksOf(ACCESS.perms)[action];
   const g = templateSectionsOf(ACCESS.perms, kind);
   if(row) return templateSectionAllows(g[row], row, action);
   if(!item) return TEMPLATE_SECTIONS.some(x => templateSectionAllows(g[x.key], x.key, action) || (x.key === 'others' && templateSectionAllows(g.others, 'others', action, true)));
@@ -2705,6 +2723,22 @@ function TemplateSectionsEditor({kind, raw, viewOnly, onChange, sections = TEMPL
   );
 }
 
+/* Customer Profile templates: Create, Edit, View, Delete in one row (profileTemplateTicksFrom). A View Seat: View only. */
+function ProfileTemplateTicksEditor({raw, viewOnly, onChange}){
+  const t = profileTemplateTicksFrom(raw, 'view');
+  const set = (key, on) => { const next = {...t, [key]:on};
+    if(on && key !== 'view') next.view = true;
+    if(!on && key === 'view'){ next.create = false; next.edit = false; next.delete = false; }
+    onChange({ticks:next}); };
+  return (
+    <div role="group" aria-label="Customer Profile Templates" style={{border:`1px solid ${T.attioLine}`, borderRadius:8, padding:'12px 14px', display:'flex', alignItems:'center', gap:24, flexWrap:'wrap', background:'#fff'}}>
+      {PROFILE_TEMPLATE_TICKS.map(x => { const on = !!t[x.key], off = viewOnly && x.key !== 'view';
+        return <label key={x.key} onClick={()=>!off && set(x.key, !on)} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: off ? T.gray400 : T.attioText, cursor: off ? 'default' : 'pointer'}}>
+          <span style={{display:'flex', opacity: off ? .5 : 1}}><RowCheckbox checked={on} onChange={()=>!off && set(x.key, !on)}/></span>{x.label}</label>; })}
+    </div>
+  );
+}
+
 /* Reports → per report (2026-11-26): View, Download & Export, Send, Share — each its own tick. The
    reports by group (Leads, Deals, Activities), each group an accordion (the first open) whose header
    ticks a whole column for the group. `value`: {items, actions:{export, send, share}}, each
@@ -2818,6 +2852,8 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
       <ProfilePropsEditor edit={perms.profileProps} view={perms.profileView} forms={profileForms} viewOnly={viewOnly} onChange={(patch)=>setPerms(p => ({...p, ...patch}))}/>);
     if(category === 'Templates'){ const t = PERMISSION_TEMPLATES.find(x => x.tab === tab); if(!t) return null;
       // The four sections (2026-11-26): Company-wide, Their Team, Their Templates, Other Users'.
+      if(t.key === 'profileForms') return section(t.plural, <ProfileTemplateTicksEditor raw={(perms.templates || {}).profileForms} viewOnly={viewOnly}
+        onChange={(v)=>setPerms(p => ({...p, templates:{...(p.templates || {}), profileForms:v}}))}/>);
       return section(t.plural, <TemplateSectionsEditor kind={t} raw={((perms.templates || {})[t.key] || {}).sections} viewOnly={viewOnly}
         onChange={(sections)=>setPerms(p => ({...p, templates:{...(p.templates || {}), [t.key]:{sections}}}))}/>); }
     // Workflows: on / off for every workflow.

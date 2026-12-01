@@ -885,8 +885,8 @@ function withSampleProfileData(data, contacts){
 /* ── Settings → Customer Profile ───────────────────────────────────────────────────────────── */
 const PF_COLUMNS = [
   {key:'name', label:'Form Name', width:240}, {key:'description', label:'Description', width:320}, {key:'fieldCount', label:'Fields', width:90},
-  {key:'customerCount', label:'Customers', width:110}, {key:'publishedFor', label:'Published For', width:160}, {key:'owner', label:'Owner', width:160},
-  {key:'createdBy', label:'Created By', width:160}, {key:'canUse', label:'Can Use', width:110}, {key:'createdText', label:'Created', width:150},
+  {key:'customerCount', label:'Customers', width:110},
+  {key:'createdBy', label:'Created By', width:160}, {key:'createdText', label:'Created', width:150},   // no Published For, Owner or Can Use: every profile template is the company's (2026-12-01)
 ];
 function ProfileFormsSettings({data, setData}){
   const store = useProfileForms();
@@ -901,12 +901,11 @@ function ProfileFormsSettings({data, setData}){
   const holderExists = (k) => !hub || ['contacts', 'deals', 'customers'].some(o => ((hub.records || {})[o] || []).some(r => String(r.id) === String(k)));
   const usedBy = (id) => Object.entries((store && store.data) || {}).filter(([k, m]) => m && m[id] && Object.keys(m[id].values || {}).length && holderExists(k)).length;
   const byId = (id) => forms.find(f => f.id === id);
-  // Templates → Customer Profile: the template grid (2026-11-26 — whose form it is × Create, View, Use, Edit, Delete); Publish For on save; Can Use.
+  /* Edit Permissions → Templates → Customer Profile (2026-12-01): Create, Edit, View, Delete — plain
+     ticks, no levels: every profile template is the company's, saved without asking Publish For. */
   const can = (action, f) => profileFormCan(action, f);
   const shownForms = forms.filter(f => can('view', f));
-  const [publish, publishModal] = usePublishTemplate('profileForms', 'Template');
-  const [canUseCell, canUseModal] = useCanUse('profileForms');
-  const rows = shownForms.map(f => ({...f, fieldCount:f.fields.length, customerCount:usedBy(f.id), ...templateAccessRow('profileForms', f, data),
+  const rows = shownForms.map(f => ({...f, fieldCount:f.fields.length, customerCount:usedBy(f.id),
     createdText: f.createdAt ? fmtActStamp(new Date(f.createdAt)) : ''}));
   const actionsFor = (f) => [
     ...(can('edit', f) ? [{label:'Edit Form', onClick:()=>setEditor({id:f.id})}] : []),
@@ -918,19 +917,16 @@ function ProfileFormsSettings({data, setData}){
     remove:(ids) => setForms(fs => fs.filter(f => !ids.includes(f.id)))});
   const schema = {
     properties:PF_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, fillWidth:true, bulkActions:pfBulk.bulkActions,
-    filterProps:[{key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}, {key:'customerCount', label:'Customers', type:'number'}],
-    selectValues:{createdBy:[...new Set(rows.map(f => f.createdBy).filter(Boolean))], owner:[...new Set(rows.map(f => f.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(f => f.publishedFor))]},
+    filterProps:[{key:'createdBy', label:'Created By', type:'select'}, {key:'customerCount', label:'Customers', type:'number'}],
+    selectValues:{createdBy:[...new Set(rows.map(f => f.createdBy).filter(Boolean))]},
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} onOpen={()=>can('edit', r) ? setEditor({id:r.id}) : setPreviewId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
-      : key === 'canUse' ? canUseCell(byId(r.id), r.canUse)
       : key === 'fieldCount' || key === 'customerCount' ? <span style={{fontVariantNumeric:'tabular-nums'}}>{r[key]}</span> : undefined,
     renderActions:(r) => <RowActionsMenu title="Form Actions" width={MENU_W} items={actionsFor(byId(r.id))}/>,
   };
-  const save = (v) => { const id = editor && editor.id;
-    publish(id ? byId(id) : null, (where) => {
-      if(id) setForms(fs => fs.map(f => f.id === id ? {...f, ...v, ...where, updatedAt:new Date().toISOString()} : f));
-      else setForms(fs => [...fs, {id:`pf-${Date.now().toString(36)}`, ...v, ...where, createdBy:CURRENT_USER.name, createdAt:new Date().toISOString()}]);
-      setEditor(null);
-    }); };
+  const save = (v) => { const id = editor && editor.id, where = {level:'company', publishedBy:CURRENT_USER.name, publishedAt:new Date().toISOString()};
+    if(id) setForms(fs => fs.map(f => f.id === id ? {...f, ...v, ...where, updatedAt:new Date().toISOString()} : f));
+    else setForms(fs => [...fs, {id:`pf-${Date.now().toString(36)}`, ...v, ...where, createdBy:CURRENT_USER.name, createdAt:new Date().toISOString()}]);
+    setEditor(null); };
   const deletingForm = deleting && byId(deleting);
   return (
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
@@ -944,7 +940,7 @@ function ProfileFormsSettings({data, setData}){
       {editor && <ProfileFormEditor key={editor.id || 'new'} form={editor.id ? byId(editor.id) : null} taken={forms.filter(f => f.id !== editor.id).map(f => f.name.trim().toLowerCase())}
         onCancel={()=>setEditor(null)} onSave={save}/>}
       {previewId && byId(previewId) && <FormPreviewModal form={byId(previewId)} onClose={()=>setPreviewId(null)}/>}
-      {pfBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
+      {pfBulk.bulkModal}
       {deletingForm && (usedBy(deletingForm.id)
         ? <StModal title="Delete form" primary="OK" hideCancel onCancel={()=>setDeleting(null)} onSubmit={()=>setDeleting(null)}>
             <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} has information for {usedBy(deletingForm.id)} customer{usedBy(deletingForm.id) === 1 ? '' : 's'}, so it can't be deleted.</div>
