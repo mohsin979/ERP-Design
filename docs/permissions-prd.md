@@ -28,8 +28,7 @@ A person's effective access is the result of three things, in this order:
 | **Team** | A user belongs to at most one team. A user with no team has no "team" records. |
 | **Type** (the scope of a permission) | **Their**: records they own. **Their Team**: records owned by anyone in their team, themselves included. **All**: every record. One choice per permission. |
 | **+ Unassigned** | Add-on to Their / Their Team: also covers records with no owner. **All** already covers them. |
-| **+ Linked to their Customers** | Add-on on **Leads** and **Deals** View (and their tools and payment plans view). It also covers leads and deals tied to a customer the person may view: the customer's own leads and deals, and the leads of those deals. "Customers they may view" means by their Customers → View Type alone. |
-| **+ On a Deal with their Customers** | Add-on on **Customers** View. It also covers a customer that shares a deal with a customer the person may view. |
+| **+ View Associated Records** | A tick on a record type's **View** only (Leads, Deals, Customers). It also covers records **associated** with a record the person may view. "May view" means by that other record type's own View Type, or one step further through a record whose type's View also has View Associated Records (a customer's leads through its deals; a customer on the same deal as theirs). Associations are a deal's and a customer's leads, and a customer's deals. The tools' and payment plans' View follow it automatically. |
 | **Permission Life** | Applies to Their / Their Team only. **Until the record is reassigned**: only the current owner counts. **Until the record is removed**: earlier owners count too, so the person keeps access after the record moves to someone else. |
 | **Collaborator** | A user added to a record (for example the host of an in-person meeting once they accept). A collaborator views, edits and adds activity like the owner. They never delete or reassign. |
 | **Record types** | Leads, Deals, Customers. They are the same kind of object, and only their links differ. Every Records permission exists once per record type. |
@@ -44,8 +43,7 @@ if action in (view, edit, add activity) and u is a collaborator on r → yes
 owners = [r.owner] + (r.past owners if p.life == "until removed")
 if p.type == Their      and u in owners                 → yes
 if p.type == Their Team and u.team and any owner in u.team → yes
-if p.linkedToCustomers (leads/deals) and r is linked to a customer u may view → yes
-if p.onDealWithCustomers (customers) and r shares a deal with a customer u may view → yes
+if p.viewAssociated (View only) and r is associated with a record u may view → yes
 else → no
 ```
 
@@ -69,7 +67,7 @@ else → no
 |---|---|---|
 | **Record type on / off** (toggle) | — | Off: no nav item, no page (a link to it falls back to the home page), no tab of it on other records, not in any picker. |
 | **Create** | on / off | New records of this type. The **owner of a new record**: without *Assign Owner* the creator is the owner, and the owner field is fixed to them. With it, any seat holder. |
-| **View** | ✓ (+ add-ons) | Every list, board, count, search, export, picker, linked-record list, and opening a record by link. A record you can't view shows its name as plain text, not a link. |
+| **View** | ✓ (+ Unassigned, + View Associated Records) | Every list, board, count, search, export, picker, linked-record list, and opening a record by link. A record you can't view shows its name as plain text, not a link. |
 | **Edit** | ✓ | Editing property values. **Edit property values: All / Specific**. Specific offers only editable properties: no system or derived properties (Created Date, Last Activity, Merge Status …), not the owner, and not a pipeline's property (Pipeline, Stage, Type of Lead). Choosing Specific starts with everything ticked. Linking and unlinking existing records is Edit on the record being edited. |
 | **Delete** | ✓ | Deleting records, from any place, Bulk Actions included. |
 | **Merge** | ✓ | A duplicate case is the person's to act on when Merge covers **any** record in it. They then merge the whole case, every value included (owner too). |
@@ -254,8 +252,8 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 | **Sales Professional** | Full | view team; create; edit own | same as leads | own, view only | salesperson |
 | **Team Lead SP** | Full | team + unassigned; edit, delete, assign | same | team, view only | line manager of sales professionals |
 | **Head SP** | Full | all; everything | all; everything | all, view only | head of sales professionals |
-| **Case Manager** | Full | own + linked to their customers, view only | same | own (+ same deal); create, edit | case manager |
-| **Head CM** | Full | own + linked to customers, view only | all, view only + Create Customer | all; everything | head of case management |
+| **Case Manager** | Full | own + associated, view only | same | own (+ associated); create, edit | case manager |
+| **Head CM** | Full | own + associated, view only | all, view only + Create Customer | all; everything | head of case management |
 | **Compliance** | Full | all; view, edit | all; view, edit | all; view, edit | compliance, with Act As |
 | **Super Admin** | Full | everything | everything | everything | administrators |
 | **Visitor** | View | all, view only | all, view only | all, view only | read-only visitor |
@@ -306,10 +304,10 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 - **Settings:** Goals (view; edit All Goals) and Commission (view; edit). **No** Users & Teams.
 
 #### Case Manager
-- **Customers:** Create ✓; View Their + On a Deal with their Customers; Edit Their; Delete, Merge, Assign Owner, Create Associated —.
+- **Customers:** Create ✓; View Their + View Associated Records; Edit Their; Delete, Merge, Assign Owner, Create Associated —.
 - **Tools on customers:** every tool Create / View / Edit on Their, Delete —, **except Quotes: view only**.
 - **Payment Plans on customers:** Create / View / Edit Their, Delete —.
-- **Leads and Deals:** View Their + Linked to their Customers; nothing created, edited, moved or deleted. Tools and plans view only.
+- **Leads and Deals:** View Their + View Associated Records (the leads and deals of their customers); nothing created, edited, moved or deleted. Tools and plans view only.
 - **Templates:** as Sales Professional.
 - **Workflows:** none. **Customer Profile:** all.
 - **Dashboard:** Personal and Team. **My Day:** off.
@@ -318,7 +316,7 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 #### Head CM (head of case management)
 - **Customers:** everything on All: Create, View, Edit, Delete, Merge, Assign Owner, Import & Export, every tool, Payment Plans with delete. **Quotes: view only.** Create Associated — (no deal from a customer).
 - **Deals:** View All, with **Create Associated All** (Create Customer from any deal). Nothing else: no activity added, nothing edited.
-- **Leads:** View Their + Linked to their Customers, read-only.
+- **Leads:** View Their + View Associated Records (every lead tied to a deal or a customer), read-only.
 - **Templates, Workflows, Customer Profile, Dashboard, Forms, Reports, Spring, Settings:** as Head SP.
 
 #### Compliance (with Act As)

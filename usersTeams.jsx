@@ -376,13 +376,14 @@ const SCOPED_PERMISSION_KEYS = [...STANDARD_PERMISSIONS.filter(a => !a.unscoped)
 // A scoped permission, always complete: on, a Type, and a Permission Life only where it applies.
 /* `unassigned` (Records only, 2026-11-26): "+ Unassigned <records>" — the Type also covers records with
    no owner. All <records> covers them already, so it's kept only beside Their / Their Team. */
-/* `extra` (2026-12-01, the Case Manager): `linked` — a lead or deal is also covered when it's linked
-   to a customer the person may view; `sameDeal` — a customer is also covered when it shares a deal
-   with a customer the person may view. Neither matters with All. */
+/* `extra` (2026-12-01): `associated` — View Associated Records, on a record type's View only: the Type
+   also covers records associated with a record the person may view (associatedSeen). It doesn't matter
+   with All. Saved before as Linked to their Customers (`linked`) or On a Deal with their Customers
+   (`sameDeal`) — both read as it. */
 const scopedPermission = (on, scope = 'own', life = 'reassigned', unassigned = false, extra = {}) => ({on:!!on, scope, life: scope === 'all' ? null : (life || 'reassigned'),
   ...(unassigned && scope !== 'all' ? {unassigned:true} : {}),
-  ...(extra && extra.linked && scope !== 'all' ? {linked:true} : {}), ...(extra && extra.sameDeal && scope !== 'all' ? {sameDeal:true} : {})});
-const keptExtra = (v) => ({linked:!!(v && v.linked), sameDeal:!!(v && v.sameDeal)});
+  ...(extra && extra.associated && scope !== 'all' ? {associated:true} : {})});
+const keptExtra = (v) => ({associated:!!(v && (v.associated || v.linked || v.sameDeal))});
 const objectPermissions = ({create = false, view = null, edit = null, del = null, merge = null, assign = null, createAssociated = null, life = 'reassigned'} = {}) => ({
   enabled:true, create:{on:!!create},
   view:scopedPermission(!!view, view || 'own', life), edit:scopedPermission(!!edit, edit || 'own', life),
@@ -402,11 +403,11 @@ function normalizeObjectPermissions(o){
   if(!o) return null;
   const fromOld = (v) => typeof v === 'boolean' ? scopedPermission(v, 'all') : v && 'future' in v
     ? scopedPermission(OLD_SCOPES[v.scope] !== undefined, OLD_SCOPES[v.scope] || 'own', v.future ? 'removed' : 'reassigned')
-    : v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(false);
+    : v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned) : scopedPermission(false);
   const std = {enabled:o.enabled !== false, create:{on: typeof o.create === 'boolean' ? o.create : !!(o.create && o.create.on)},
     // Import & Export (2026-11-26): one toggle per record type — on to start with (what everyone could do before).
     importExport:{on: o.importExport ? !!o.importExport.on : true, import: !o.importExport || o.importExport.import !== false, export: !o.importExport || o.importExport.export !== false},
-    ...Object.fromEntries(SCOPED_PERMISSION_KEYS.map(k => [k, fromOld(o[k])]))};
+    ...Object.fromEntries(SCOPED_PERMISSION_KEYS.map(k => [k, k === 'view' && o[k] && typeof o[k] === 'object' && !('future' in o[k]) && keptExtra(o[k]).associated ? {...fromOld(o[k]), ...(o[k].scope === 'all' ? {} : {associated:true})} : fromOld(o[k])]))};
   /* Edit's options and Pipelines (2026-12-01): kept as saved (they were dropped here before, so a
      Specific properties list never survived a reload) — which property values may be edited, moving
      between pipelines and between each pipeline's stages (a scoped permission each; none saved
@@ -423,18 +424,18 @@ function normalizeObjectPermissions(o){
    followed the record's Edit before). Without View the record's payment plans and every
    accounting figure from them (Accounting properties, cash KPIs and statistics) don't show. */
 function normalizeAccountingPermissions(a, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(fallback.on, fallback.scope, fallback.life, false, keptExtra(fallback));
+  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned) : scopedPermission(fallback.on, fallback.scope, fallback.life, false);
   const cur = a || {};
   return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
 }
 /* Create on Tools and Payment Plans has a Type too (2026-11-26): Their / Their Team / All records
    (+ Unassigned) and a Permission Life, by the record it's created on. One saved before as on / off
    is All records — as it worked. */
-const scopedCreate = (v, fallbackOn) => v && v.scope ? scopedPermission(v.on, v.scope, v.life, v.unassigned, keptExtra(v)) : scopedPermission(v ? !!v.on : !!fallbackOn, 'all');
+const scopedCreate = (v, fallbackOn) => v && v.scope ? scopedPermission(v.on, v.scope, v.life, v.unassigned) : scopedPermission(v ? !!v.on : !!fallbackOn, 'all');
 /* An Object's Tools: saved ones as they are; none yet → mirroring the Object's own Create / View /
    Edit / Delete (Tools on). Calls: Create only. */
 function normalizeToolPermissions(t, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, keptExtra(v)) : scopedPermission(fallback.on, fallback.scope, fallback.life, false, keptExtra(fallback));
+  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned) : scopedPermission(fallback.on, fallback.scope, fallback.life, false);
   return {enabled: t ? t.enabled !== false : true,
     ...Object.fromEntries(PERMISSION_TOOLS.map(tool => {
       const cur = (t || {})[tool.key] || {};
@@ -639,38 +640,43 @@ function recordOwners(object, record, withHistory){
 }
 /* `action`: a record's collaborators (an approved office meeting's colleague — activityCards.jsx)
    may view and edit it, and its tools, like its owner — not delete or reassign it (2026-11-18). */
-/* ── Linked to their customers (2026-12-01, the Case Manager) ── every customer's leads and deals, by
-   link (a customer's own leads and deals, and each such deal's leads), from the engine's one list of
-   every record — rebuilt when that list changes. */
-let LINK_INDEX = {src:null, byDeal:new Map(), byLead:new Map(), dealsOf:new Map()};
-const linkIndex = () => {
+/* ── View Associated Records (2026-12-01, Mohsin — it was Linked to their Customers / On a Deal with
+   their Customers) ── a tick on Records → <type> → View: the Type also covers a record associated with
+   a record the person may view — by that record type's own View Type, or one step further through an
+   associated record of a type whose View has View Associated Records too (a customer's leads through
+   its deals; a customer on the same deal as theirs). Associations: a deal's and a customer's leads, a
+   customer's deals; from the engine's one list of every record, rebuilt when it changes. Tools' and
+   Payment Plans' View follow it (toolCan, paymentTermsCan): on, they cover what's seen this way. */
+let ASSOC_INDEX = {src:null, map:new Map()};
+const assocKey = (object, id) => `${object}:${String(id)}`;
+const assocIndex = () => {
   const src = (typeof WF_LIVE !== 'undefined' && WF_LIVE && WF_LIVE.records) || [];
-  if(LINK_INDEX.src === src) return LINK_INDEX;
-  const push = (m, k, v) => { const key = String(k); m.set(key, [...(m.get(key) || []), v]); };
-  const byDeal = new Map(), byLead = new Map(), dealsOf = new Map();
-  const customers = src.filter(r => recordObjectOf(r.id) === 'customers'), deals = src.filter(r => recordObjectOf(r.id) === 'deals');
-  customers.forEach(c => { (c.dealIds || []).forEach(d => { push(byDeal, d, c); push(dealsOf, c.id, d); }); (typeof contactIdsOf === 'function' ? contactIdsOf(c) : c.contactIds || []).forEach(l => push(byLead, l, c)); });
-  deals.forEach(d => { const cs = byDeal.get(String(d.id)) || []; if(cs.length) (typeof contactIdsOf === 'function' ? contactIdsOf(d) : d.contactIds || []).forEach(l => cs.forEach(c => push(byLead, l, c))); });
-  LINK_INDEX = {src, byDeal, byLead, dealsOf};
-  return LINK_INDEX;
+  if(ASSOC_INDEX.src === src) return ASSOC_INDEX.map;
+  const map = new Map(), byKey = new Map(src.map(r => [assocKey(recordObjectOf(r.id), r.id), r]));
+  const push = (k, v) => { map.set(k, [...(map.get(k) || []), v]); };
+  const link = (r, o, to, id) => { const t = byKey.get(assocKey(to, id)); if(!t) return;
+    push(assocKey(o, r.id), {object:to, record:t}); push(assocKey(to, t.id), {object:o, record:r}); };
+  src.forEach(r => { const o = recordObjectOf(r.id);
+    if(o === 'deals' || o === 'customers') (typeof contactIdsOf === 'function' ? contactIdsOf(r) : r.contactIds || []).forEach(l => link(r, o, 'contacts', l));
+    if(o === 'customers') (r.dealIds || []).forEach(d => link(r, o, 'deals', d)); });
+  ASSOC_INDEX = {src, map};
+  return map;
 };
-// May the person view this customer by their Customers → View itself (its Type — not the links)?
-const customerSeenByType = (c) => { const o = ACCESS.perms && ACCESS.perms.customers;
-  return !!(o && o.enabled && o.view && permissionCoversBase({...o.view, linked:false, sameDeal:false}, 'customers', c, 'view')); };
+// May the person view this record by its type's View Type alone (no associations)?
+const viewByType = (object, rec) => { const o = ACCESS.perms && ACCESS.perms[object];
+  return !!(o && o.enabled && o.view && permissionCoversBase({...o.view, associated:false}, object, rec, 'view')); };
+const viewAssociatedOn = (object) => { const o = ACCESS.perms && ACCESS.perms[object]; return !!(o && o.enabled && o.view && o.view.on && (o.view.scope === 'all' || o.view.associated)); };
+function associatedSeen(object, rec){
+  if(!rec) return false;
+  const map = assocIndex(), me = assocKey(object, rec.id), near = map.get(me) || [];
+  if(near.some(n => viewByType(n.object, n.record))) return true;
+  return near.some(n => viewAssociatedOn(n.object) && (map.get(assocKey(n.object, n.record.id)) || []).some(x => assocKey(x.object, x.record.id) !== me && viewByType(x.object, x.record)));
+}
 function permissionCovers(p, object, record, action){
   if(permissionCoversBase(p, object, record, action)) return true;
   if(!p || !p.on || !record || !ACCESS.user) return false;
-  // + Linked to their customers: a lead or deal linked to a customer they may view.
-  if(p.linked && (object === 'contacts' || object === 'deals')){
-    const ix = linkIndex(), list = (object === 'deals' ? ix.byDeal : ix.byLead).get(String(record.id)) || [];
-    if(list.some(customerSeenByType)) return true;
-  }
-  // + Sharing a deal: a customer on the same deal as a customer they may view.
-  if(p.sameDeal && object === 'customers'){
-    const ix = linkIndex();
-    if((ix.dealsOf.get(String(record.id)) || []).some(d => (ix.byDeal.get(String(d)) || []).some(c => String(c.id) !== String(record.id) && customerSeenByType(c)))) return true;
-  }
-  return false;
+  // + View Associated Records (a record type's View).
+  return !!p.associated && associatedSeen(object, record);
 }
 function permissionCoversBase(p, object, record, action){
   const u = ACCESS.user;
@@ -692,7 +698,9 @@ function toolCan(object, record, tool, action){
   const p = (o.tools[tool] || {})[action];
   if(!p) return false;
   // Create: by the record it's created on, where it has a Type (one without — on / off).
-  return action === 'create' && !p.scope ? !!p.on : permissionCovers(p, object, record, action);
+  if(action === 'create' && !p.scope) return !!p.on;
+  // View follows the record type's View Associated Records.
+  return permissionCovers(p, object, record, action) || (action === 'view' && !!p.on && viewAssociatedOn(object) && associatedSeen(object, record));
 }
 /* ── Access beyond tools ── each check: no acting user (nothing registered) → allowed. Create needs
    only to be on; a check without the item ("may they view any?") needs only the permission on;
@@ -776,7 +784,8 @@ const paymentTermsCan = (action, object, record) => {
   const o = ACCESS.perms[object];
   const p = o && o.enabled && o.accounting && o.accounting[action];
   if(!p) return false;
-  return !record || (action === 'create' && !p.scope) ? !!p.on : permissionCovers(p, object, record, action);
+  if(!record || (action === 'create' && !p.scope)) return !!p.on;
+  return permissionCovers(p, object, record, action) || (action === 'view' && !!p.on && viewAssociatedOn(object) && associatedSeen(object, record));
 };
 // May see accounting figures at all (any record): cash KPIs and statistics show only then.
 const accountingViewAny = () => !ACCESS_ON() || ADMIN_RECORD_OBJECTS.filter(workspaceHasType).some(o => paymentTermsCan('view', o));
@@ -939,11 +948,10 @@ function permissionsWithin(t, own){
     if(own.scope !== 'all' && t.scope !== 'all'){
       if(t.life === 'removed' && own.life !== 'removed') return false;
       if(t.unassigned && !own.unassigned) return false;
-      if(t.linked && !own.linked) return false;
-      if(t.sameDeal && !own.sameDeal) return false;
+      if(t.associated && !own.associated) return false;
     }
     // …and the ticks inside it (a record type's Import & Export, My Day's KPIs and widgets).
-    return Object.entries(t).filter(([k]) => !['on', 'scope', 'life', 'unassigned', 'linked', 'sameDeal'].includes(k))
+    return Object.entries(t).filter(([k]) => !['on', 'scope', 'life', 'unassigned', 'associated', 'linked', 'sameDeal'].includes(k))
       .every(([k, v]) => v === 'all' ? own[k] === 'all' : typeof v === 'boolean' ? !v || own[k] !== false : permissionsWithin(v, own[k]));
   }
   if('default' in t && 'items' in t){
@@ -2432,11 +2440,10 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], p
   const accounting = v.accounting || normalizeAccountingPermissions(null, v);
   const setTool = (tool, key, patch) => onChange(o => ({...o, tools:{...o.tools, [tool]:{...o.tools[tool], [key]:applyPermission(o.tools[tool][key], key, patch)}}}));
   // Edit is a card of its own (2026-11-26): its Type and Permission Life, then — once ticked — its options, in the one card.
-  /* View's extra tick (2026-12-01): a lead's or deal's — Linked to their Customers; a customer's — On a Deal with their Customers. */
-  const custPlural = typePlural('customers', 'Customers');
-  const viewExtra = obj.key === 'customers' ? {key:'sameDeal', label:`On a ${typeSingular('deals', 'Deal')} with their ${custPlural}`}
-    : ['contacts', 'deals'].includes(obj.key) ? {key:'linked', label:`Linked to their ${custPlural}`} : null;
-  const withViewExtra = (a) => a.key === 'view' && viewExtra ? {...a, extraTick: obj.key === 'customers' && a.tool ? null : viewExtra} : a;
+  /* View's extra tick (2026-12-01, Mohsin): View Associated Records — on the record type's View only;
+     its tools' and payment plans' View follow it. */
+  const viewExtra = {key:'associated', label:'View Associated Records'};
+  const withViewExtra = (a) => a.key === 'view' ? {...a, extraTick:viewExtra} : a;
   const standard = STANDARD_PERMISSIONS.filter(a => a.key !== 'edit').map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}));
   const editRow = STANDARD_PERMISSIONS.filter(a => a.key === 'edit').map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}));
   const admin = ADMIN_PERMISSIONS.filter(a => seat.contactAdmin.includes(a.key)).map(a => ({...a, allowed:true}));
@@ -2496,7 +2503,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], p
         </div>
         {tools.enabled && PERMISSION_TOOLS.map(tool => (
           <PermissionTable key={tool.key} title={tool.label} obj={obj} idKey={`${obj.key}-${tool.key}`}
-            rows={toolActionsOf(tool).map(a => obj.key === 'customers' ? {...a, allowed:seat.contactStandard.includes(a.key)} : withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            rows={toolActionsOf(tool).map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
             value={tools[tool.key]} set={(key, patch)=>setTool(tool.key, key, patch)} unassigned/>
         ))}
         {/* Accounting: the record's Payment Plans (its Accounting tab), by the record's owner. */}
@@ -2504,7 +2511,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange, properties = [], p
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Accounting</span>
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
           rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
-            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => obj.key === 'customers' ? {...a, allowed:seat.contactStandard.includes(a.key)} : withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
           value={accounting} set={(key, patch)=>onChange(o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>
       </>)}
