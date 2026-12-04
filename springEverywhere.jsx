@@ -242,7 +242,10 @@ function SpringEverywhere(){
   const fold = (v) => {
     if(v && field.current && !reduceMotion()){
       const el = field.current; el.style.overflow = 'hidden';
-      el.animate([{width:`${el.offsetWidth}px`, borderRadius:'16px'}, {width:'44px', borderRadius:'22px'}], {duration:MOTION.base, easing:MOTION.inout, fill:'forwards'}).onfinish = () => { setFolded(true); springFoldedWrite(true); };
+      // Folded once the shrink ends — or a moment after, should the animation be held up (a tab in the background).
+      let committed = false; const commit = () => { if(committed) return; committed = true; setFolded(true); springFoldedWrite(true); };
+      el.animate([{width:`${el.offsetWidth}px`, borderRadius:'16px'}, {width:'44px', borderRadius:'22px'}], {duration:MOTION.base, easing:MOTION.inout, fill:'forwards'}).onfinish = commit;
+      setTimeout(commit, MOTION.base + 160);
       return;
     }
     if(!v) unfolding.current = true;
@@ -255,14 +258,23 @@ function SpringEverywhere(){
   const chat = chatId ? springChatsOf(hub.data, me.id).find(c => c.id === chatId) || null : null;
   const shown = on && !springOpen;
   useEscapeClose(() => setChatId(null), shown && !!chat);
-  React.useEffect(() => { const el = box.current; if(el){ el.style.height = 'auto'; el.style.height = Math.min(120, el.scrollHeight) + 'px'; } }, [text, folded, shown]);
+  /* The box grows with what's typed (up to 120px). Measured at the field's full width only: while it
+     unfolds from the round button it's 44px wide, and a measure then made the box tall (fixed
+     2026-12-04 — it's measured again once the field is back to its width, and on a window resize). */
+  const fit = React.useCallback(() => { const el = box.current; if(!el || unfolding.current || (field.current && field.current.getAnimations && field.current.getAnimations().length)) return;
+    el.style.height = 'auto'; el.style.height = Math.min(120, el.scrollHeight) + 'px'; }, []);
+  React.useEffect(fit, [text, folded, shown]);
+  React.useEffect(() => { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }, [fit]);
   // Unfolding: the field grows back from the round button.
   React.useLayoutEffect(() => {
     if(folded || !unfolding.current || !field.current) return;
     unfolding.current = false;
     const el = field.current; el.style.overflow = 'hidden';
     const a = motionAnimate(el, [{width:'44px', borderRadius:'22px'}, {width:`${el.offsetWidth}px`, borderRadius:'16px'}], {duration:240, easing:MOTION.inout});
-    if(a) a.onfinish = () => { el.style.overflow = ''; }; else el.style.overflow = '';
+    // Back at its width (or a moment after, should the animation be held up): the box measured again.
+    let finished = false;
+    const done = () => { if(finished) return; finished = true; el.style.overflow = ''; if(a && a.playState === 'running') a.cancel(); fit(); };
+    if(a){ a.onfinish = done; a.oncancel = done; setTimeout(done, 400); } else done();
   }, [folded]);
   if(!shown) return null;
   const screen = springScreenNow(hub);
