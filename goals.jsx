@@ -270,7 +270,7 @@ SETTINGS_PAGES['settings.goals'] = GoalsSettings;
 function GoalBar({pct}){
   return (
     <div style={{height:6, borderRadius:9999, background:T.headerBg, overflow:'hidden', flex:1, minWidth:60}}>
-      <div style={{width:`${Math.min(100, Math.max(0, pct || 0))}%`, height:'100%', borderRadius:9999, background: pct == null ? 'transparent' : pct >= 100 ? T.good : DASH_BLUE}}/>
+      <div className="hof-fill" style={{width:`${Math.min(100, Math.max(0, pct || 0))}%`, height:'100%', borderRadius:9999, background: pct == null ? 'transparent' : pct >= 100 ? T.good : DASH_BLUE}}/>
     </div>
   );
 }

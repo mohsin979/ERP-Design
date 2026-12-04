@@ -389,7 +389,7 @@ function FormConnectionsModal({form, saved, onClose, onToggle, onSetLink, onSimu
             <div style={{fontSize:13.5, fontWeight:500, color:T.attioText}}>Copy Link</div>
             <div style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{formLink(form)}</div>
           </div>
-          <StSecondary label={copied === 'link' ? 'Copied' : 'Copy Link'} onClick={()=>copy('link', formLink(form))}/>
+          <StSecondary label={copied === 'link' ? 'Copied' : 'Copy Link'} done={copied === 'link'} onClick={()=>copy('link', formLink(form))}/>
         </div>
         {FORM_CONNECTIONS.map(c => {
           const on = form.connections && form.connections[c.id];
@@ -429,7 +429,7 @@ function FormConnectionsModal({form, saved, onClose, onToggle, onSetLink, onSimu
               {on && c.id === 'website' && (
                 <div style={{display:'flex', alignItems:'center', gap:8, marginLeft:52}}>
                   <code style={{flex:1, minWidth:0, fontSize:12, background:T.headerBg, border:`1px solid ${T.attioLine}`, borderRadius:6, padding:'6px 8px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{snippet}</code>
-                  <StSecondary label={copied === 'snippet' ? 'Copied' : 'Copy'} onClick={()=>copy('snippet', snippet)}/>
+                  <StSecondary label={copied === 'snippet' ? 'Copied' : 'Copy'} done={copied === 'snippet'} onClick={()=>copy('snippet', snippet)}/>
                 </div>
               )}
             </div>
@@ -469,7 +469,8 @@ function FormShareModal({form, onClose}){
   const hub = useRecordHub();
   const link = formLink(form);
   const [copied, setCopied] = React.useState(true), [to, setTo] = React.useState('');
-  const copy = () => { copyFormLink(link); setCopied(true); };
+  const [copiedNow, flagCopied] = useBriefFlag();   // Copy Link shows a check for 1.2 s (motion, 2026-12-04)
+  const copy = () => { copyFormLink(link); setCopied(true); flagCopied(); };
   const address = to.trim(), ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address);
   return ReactDOM.createPortal(
     <StModal title="Share Form" primary="Send" canSubmit={ok} cancelLabel="Close" width={480} onCancel={onClose}
@@ -481,7 +482,7 @@ function FormShareModal({form, onClose}){
         </div>
         <div style={{display:'flex', alignItems:'center', gap:8}}>
           <code style={{flex:1, minWidth:0, fontSize:12, background:T.headerBg, border:`1px solid ${T.attioLine}`, borderRadius:6, padding:'8px 10px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{link}</code>
-          <StSecondary label="Copy Link" onClick={copy}/>
+          <StSecondary label="Copy Link" onClick={copy} done={copiedNow}/>
         </div>
         <div><label style={fieldLabel}>Send To<Req/></label>
           <input type="email" value={to} onChange={e=>setTo(e.target.value)} placeholder="name@company.com" aria-label="Email address" style={fieldInput}/></div>

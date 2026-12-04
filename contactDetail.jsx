@@ -26,15 +26,18 @@
 
 const nameInitials = (name) => (name || '').split(/\s+/).slice(0,2).map(w => w[0] || '').join('').toUpperCase();
 
+// Copied, the icon turns into a check for 1.2 s (motion, 2026-12-04); the toast stays.
 function CopyButton({text, label, onCopied}){
   const [h, setH] = React.useState(false);
   const dark = React.useContext(PanelHeroCtx);
+  const [done, flagDone] = useBriefFlag();
   return (
-    <button title={`Copy ${label}`} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      onClick={e=>{ e.stopPropagation(); copyText(text).then(ok => onCopied(ok ? `${label[0].toUpperCase()+label.slice(1)} copied` : 'Copy failed')); }}
+    <button className="hof-press" title={`Copy ${label}`} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+      onClick={e=>{ e.stopPropagation(); copyText(text).then(ok => { if(ok) flagDone(); onCopied(ok ? `${label[0].toUpperCase()+label.slice(1)} copied` : 'Copy failed'); }); }}
       style={{border:'none', background: h ? (dark ? HERO.fillHover : T.headerBg) : 'transparent', borderRadius:6, width:24, height:24,
               display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}>
-      <Icon name="copy" size={13} color={dark ? HERO.muted : T.attioMuted}/>
+      {done ? <span key="done" className="hof-card-in" style={{display:'flex'}}><Icon name="check" size={13} color={dark ? '#fff' : T.attioText}/></span>
+        : <span key="copy" className="hof-fade-in" style={{display:'flex'}}><Icon name="copy" size={13} color={dark ? HERO.muted : T.attioMuted}/></span>}
     </button>
   );
 }
@@ -115,7 +118,7 @@ function QuickAction({icon, label, onClick, caption}){
   const [h, setH] = React.useState(false);
   const dark = React.useContext(PanelHeroCtx);
   const btn = (
-    <button onClick={onClick} title={label} aria-label={label}
+    <button className="hof-press" onClick={onClick} title={label} aria-label={label}
       onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{width:34, height:32, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0,
               border:`1px solid ${dark ? HERO.line : T.borderStrong}`, background: dark ? (h ? HERO.fillHover : HERO.fill) : h ? T.headerBg : '#fff', borderRadius:8, cursor:'pointer'}}>
@@ -189,7 +192,7 @@ function QuickActionsBlock({items, primaryKey, object, record, onRun}){
       {icons.length > 0 && <div style={{display:'flex', gap:16, flexWrap:'wrap', alignItems:'flex-start'}}>
         {icons.map(q => <QuickAction key={q.key} icon={q.icon} label={q.label} caption={q.short} onClick={()=>onRun(q)}/>)}
       </div>}
-      {primary && <button onClick={()=>onRun(primary)}
+      {primary && <button className="hof-press" onClick={()=>onRun(primary)}
         style={{display:'flex', alignItems:'center', justifyContent:'center', gap:8, width:'100%', height:34, border:'none', borderRadius:8, background: dark ? '#FFFFFF' : T.black, color: dark ? '#0B0D12' : '#fff',
                 fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer'}}>
         <Icon name={primary.icon} size={14} color={dark ? '#0B0D12' : '#fff'}/>{primary.short || primary.label}
@@ -477,15 +480,18 @@ function ReferralsTab({object, record, q}){
 /* `more`: the bar's "<n> More" — semibold, no icon, a chevron, and no underline (it isn't a tab). */
 function WorkspaceTab({tab, active, onClick, more, open}){
   const [h, setH] = React.useState(false);
+  const line = React.useRef(null);
+  useTabLine(line, active && !more);   // the underline glides to the tab opened (motion.jsx)
   return (
     <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{
         display:'flex', alignItems:'center', gap:6, padding:'12px 10px', border:'none', background:'transparent',
-        cursor:'pointer', whiteSpace:'nowrap', fontSize:13, flexShrink:0, marginBottom:-1,
+        cursor:'pointer', whiteSpace:'nowrap', fontSize:13, flexShrink:0, marginBottom:-1, position:'relative',
         color: active || open || more ? T.attioText : h ? T.gray800 : T.attioMuted, fontWeight: active || more ? 600 : 400,
-        borderBottom:`2px solid ${active ? T.attioText : 'transparent'}`,
+        borderBottom:'2px solid transparent',
       }}>
-      {more ? <>{tab.label}<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'rotate(180deg)' : 'none'}}/></>
+      <span ref={line} aria-hidden="true" style={{position:'absolute', left:0, right:0, bottom:-2, height:2, background: active && !more ? T.attioText : 'transparent', pointerEvents:'none'}}/>
+      {more ? <>{tab.label}<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'rotate(180deg)' : 'none', transition:'transform var(--hof-base) var(--hof-inout)'}}/></>
         : <><Icon name={tab.icon} size={14} color={active ? T.attioText : T.attioMuted}/>{tab.label}
           {/* An open workflow violation resolved in this tab (workflowEngine.jsx). */}
           <ViolationMark tab={tab.id}/></>}
@@ -670,11 +676,14 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
    workspace is always mounted to its right, clipped to nothing in panel mode and revealed as
    the panel widens. The full-screen top bar opens/closes with the same timing.
 
-   Opening slides the panel in from the right. */
+   Opening slides the panel in from the right (240 ms); closing slides it away (180 ms); another
+   record taking its place crossfades with it (120 ms); expanding and collapsing take 280 ms
+   (2026-12-04, motion.jsx). */
 const DETAIL_PANEL_W = 420;
 const DETAIL_COLUMN_W = 400;
 const DETAIL_EASE = 'cubic-bezier(.2,.8,.2,1)';
-const DETAIL_MS = 320;
+const DETAIL_MS = 280;
+let DETAIL_GHOST = null;   // the still copy of a record shell closing in this very commit (another record may be taking its place)
 
 /* ── Record Owner profile ── opened from the Record Owner on a Contact, Deal or Customer; it
    slides in over the record (the record stays open behind it). Country, Language and Designation
@@ -717,6 +726,9 @@ function OwnerEditableValue({prop, value, onSave, options, display, pencil:penci
   const [hover, setHover] = React.useState(false);
   const [error, setError] = React.useState(null);
   const label = prop.label, shown = dateShown(display !== undefined ? display : formatPropertyValueOf(prop, value));
+  // A value that changed — here, from Bulk Actions or a workflow — flashes light blue (motion.jsx, 600 ms).
+  const flashRef = React.useRef(null), flashOf = useRecordAccess();
+  useFlashOnChange(flashRef, typeof shown === 'string' || typeof shown === 'number' ? shown : JSON.stringify(value ?? null), `${flashOf ? flashOf.object : ''}:${flashOf && flashOf.record ? flashOf.record.id : ''}:${prop.key}`);
   const commit = (v) => {
     const err = propertyValueError(prop, v, !!prop.mandatory);   // Mandatory holds here as in the Edit form
     if(err){ setError(err); return; }
@@ -773,16 +785,16 @@ function OwnerEditableValue({prop, value, onSave, options, display, pencil:penci
   if(pencil) return (
     <span onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} style={{flex:1, minWidth:0, display:'flex', alignItems:'baseline', gap:6, justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
       {href ? <span style={{minWidth:0, alignSelf:'center'}}><UrlButton href={href} small/></span>
-        : <span style={{minWidth:0, fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', textAlign: align === 'right' ? 'right' : 'left', ...(valueStyle || {})}}>{shown || '—'}</span>}
+        : <span ref={flashRef} style={{minWidth:0, fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', textAlign: align === 'right' ? 'right' : 'left', borderRadius:4, ...(valueStyle || {})}}>{shown || '—'}</span>}
       <button onClick={open} title={`Edit ${label}`} aria-label={`Edit ${label}`}
         style={{border:'none', background:'transparent', padding:2, cursor:'pointer', display:'flex', alignSelf:'center', flexShrink:0,
-          opacity: pencil === 'always' || hover ? 1 : 0, transition:'opacity 120ms'}}>
+          opacity: pencil === 'always' || hover ? 1 : 0, transition:'opacity var(--hof-fast) var(--hof-out)'}}>
         <Icon name="edit" size={12} color={T.gray600}/>
       </button>
     </span>
   );
   return (
-    <button onClick={open} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} title={`Edit ${label}`}
+    <button ref={flashRef} onClick={open} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} title={`Edit ${label}`}
       style={{flex:1, minWidth:0, textAlign:'left', border:'none', background: hover ? T.headerBg : 'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
         cursor:'text', fontFamily:'inherit', fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere'}}>{shown || '—'}</button>
   );
@@ -911,6 +923,23 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
     let r2; const r1 = requestAnimationFrame(()=>{ r2 = requestAnimationFrame(()=>setEntered(true)); });
     return () => { cancelAnimationFrame(r1); cancelAnimationFrame(r2); };
   }, []);
+  /* Closing: a still copy slides away. Another record taking this one's place (the next record
+     clicked in the list) doesn't slide in: the two crossfade. */
+  const shell = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if(DETAIL_GHOST && !DETAIL_GHOST.taken){ DETAIL_GHOST.taken = true; setEntered(true); motionAnimate(shell.current, [{opacity:0}, {opacity:1}], {duration:120, easing:MOTION.out}); }
+    return () => {
+      const el = shell.current; if(!el || !el.isConnected || reduceMotion()) return;
+      const r = el.getBoundingClientRect(); if(!r.width || !r.height) return;
+      const g = el.cloneNode(true); g.inert = true; g.setAttribute('aria-hidden', 'true');
+      Object.assign(g.style, {position:'fixed', left:`${r.left}px`, top:`${r.top}px`, width:`${r.width}px`, height:`${r.height}px`, right:'auto', bottom:'auto', margin:'0', zIndex:'69', pointerEvents:'none', transition:'none', transform:'none'});
+      document.body.appendChild(g);
+      const ghost = {taken:false}; DETAIL_GHOST = ghost;
+      Promise.resolve().then(() => { if(DETAIL_GHOST === ghost) DETAIL_GHOST = null;
+        const a = g.animate(ghost.taken ? [{opacity:1}, {opacity:0}] : [{transform:'translateX(0)'}, {transform:'translateX(100%)'}], {duration: ghost.taken ? 120 : 180, easing:MOTION.out, fill:'forwards'});
+        a.onfinish = a.oncancel = () => g.remove(); setTimeout(() => g.remove(), 600); });
+    };
+  }, []);
 
   React.useEffect(()=>{
     if(full) return;
@@ -932,11 +961,11 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
     {/* This record's own name is never a link on its page (recordHub.jsx HubRecordLink). */}
     <OpenRecordCtx.Provider value={openRecord}>
     <RecordViolationsProvider record={contact}>
-    <div style={{
+    <div ref={shell} style={{
       position:'absolute', top:0, right:0, bottom:0, zIndex:70, overflow:'hidden',
       width: full ? '100%' : DETAIL_PANEL_W, maxWidth:'100%',
       transform: entered ? 'none' : 'translateX(100%)',
-      transition: `${t('width')}, ${t('transform')}, ${t('box-shadow')}`,
+      transition: `${t('width')}, transform 240ms ${DETAIL_EASE}, ${t('box-shadow')}`,
       background:'#fff', borderLeft:`1px solid ${T.border}`,
       boxShadow: full ? 'none' : '-12px 0 32px rgba(16,24,40,.10)',
       display:'flex', flexDirection:'column',

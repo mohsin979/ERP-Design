@@ -196,7 +196,7 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
   const bg = state==='active' ? T.black : state==='hover' ? T.headerBg : 'transparent';
   const color = state==='active' ? '#fff' : T.gray600;
   return (
-    <div onClick={()=> onClick && onClick()}
+    <div data-hof-hover="" onClick={()=> onClick && onClick()}
       onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
       title={collapsed ? label : undefined}
       style={{
@@ -207,7 +207,7 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
         fontSize:13, marginBottom:2,
       }}>
       <Icon name={icon} size={15} color={color}/>
-      {!collapsed && <span style={{color, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{label}</span>}
+      {!collapsed && <span className="hof-fade-in" style={{color, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{label}</span>}
     </div>
   );
 }
@@ -221,13 +221,13 @@ function CrmNavGroup({group, active, collapsed, setActive, first}){
     <div style={{marginTop: first ? 0 : collapsed ? 10 : 18}}>
       {!collapsed && (
         <div onClick={()=>setOpen(o=>!o)} style={{display:'flex', alignItems:'center', gap:4, padding:'2px 2px 6px', color:T.gray400, fontSize:11.5, cursor:'pointer', userSelect:'none'}}>
-          <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform: open ? 'none' : 'rotate(-90deg)'}}/>
+          <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>
           <span>{group.label}</span>
         </div>
       )}
-      {(collapsed || open) && items.map(n => (
+      <Collapse open={collapsed || open}>{items.map(n => (
         <CrmNavItem key={n.id} icon={n.icon} label={n.label} active={active===n.id} collapsed={collapsed} onClick={()=>setActive(n.id)}/>
-      ))}
+      ))}</Collapse>
     </div>
   );
 }
@@ -255,7 +255,7 @@ function SidebarHead({onBack, collapsed, onCollapse, children}){
   );
 }
 const sidebarFrame = (collapsed) => ({width: collapsed ? 56 : 200, height:'100%', background:'#fff', borderRight:`1px solid ${T.border}`, display:'flex', flexDirection:'column', flexShrink:0,
-  padding: collapsed ? '16px 8px' : '16px 12px', transition:'width 160ms ease'});
+  padding: collapsed ? '16px 8px' : '16px 12px', transition:'width 220ms var(--hof-inout), padding 220ms var(--hof-inout)'});   // the fold glides (220 ms, motion 2026-12-04)
 const sidebarScroll = (collapsed) => ({flex:1, minHeight:0, overflowY:'auto', margin: collapsed ? '0 -8px' : '0 -12px', padding: collapsed ? '0 8px 8px' : '0 12px 8px'});
 
 function CrmSidebar({active, setActive, onBack, nav, setNav}){

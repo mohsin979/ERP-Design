@@ -1206,7 +1206,7 @@ function QuotesPage(){
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <ToolStatusHead plural="Quotes" scope={scope} onScope={setScope} statuses={['sent', 'signed', 'draft', 'expired']} map={QUOTE_STATUS} status={status} onStatus={setStatus}
         right={<>
-          {templateCan('services', 'create') && <button onClick={()=>setNewService(true)} style={toolbarButton}><Icon name="services" size={13} color={T.gray600}/> New service</button>}
+          {templateCan('services', 'create') && <button className="hof-press" onClick={()=>setNewService(true)} style={toolbarButton}><Icon name="services" size={13} color={T.gray600}/> New service</button>}
           {canAddAny('quote') && <NewButton label="New Quote" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}
         </>}/>
       {/* The status views of before (Drafts, Sent, Signed) are the filled tabs now (withoutStatusViews). */}

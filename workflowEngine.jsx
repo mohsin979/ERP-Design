@@ -3307,7 +3307,7 @@ function ConditionsEditor({value, onChange, data, workflow, embedded}){
         );
       })}
       <div>
-        <button onClick={()=>set({rules:[...cond.rules, {id:wfNewId('cr'), field:'', op:'', value:''}]})} style={toolbarButton}>
+        <button className="hof-press" onClick={()=>set({rules:[...cond.rules, {id:wfNewId('cr'), field:'', op:'', value:''}]})} style={toolbarButton}>
           <Icon name="plus" size={13} color={T.gray600}/> Add Condition
         </button>
       </div>
@@ -3332,7 +3332,7 @@ function WorkflowRuns({workflowId}){
         return (
           <div key={r.id} style={{borderTop: i ? `1px solid ${T.border}` : 'none'}}>
             <div onClick={()=>setOpen(on ? null : r.id)} style={{display:'flex', alignItems:'center', gap:12, padding:'12px 4px', cursor:'pointer'}}>
-              <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform 120ms'}}/>
+              <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-fast) var(--hof-out)'}}/>
               <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.dealName}</span>
               {/* The branch that ran (a workflow with ELSE IFs). */}
               {r.ifBranch && <span style={{fontSize:11, fontWeight:600, letterSpacing:.4, color:T.gray600, background:T.headerBg, border:`1px solid ${T.border}`, borderRadius:6, padding:'1px 6px', whiteSpace:'nowrap'}}>{r.ifBranch}</span>}
@@ -4013,7 +4013,7 @@ function EventRecordLink({dealId, name, keepEvent, style}){
   );
 }
 const journeyButton = (onClick) => (
-  <button onClick={onClick} style={toolbarButton}><Icon name="workflows" size={13} color={T.gray600}/> View workflow journey</button>
+  <button className="hof-press" onClick={onClick} style={toolbarButton}><Icon name="workflows" size={13} color={T.gray600}/> View workflow journey</button>
 );
 // `sections`: more left-column sections after the event's own, each {key, title, body} (the Automatic Action card's).
 // `lead`: under the workflow's name (a Workflow Violation's violated requirement).
@@ -4184,7 +4184,7 @@ function WorkflowTrace({trace, now, actions, restriction, replay}){
             <React.Fragment key={c.id}>
               {i > 0 && <span style={{alignSelf:'center', fontSize:11, fontWeight:600, letterSpacing:.4, color:T.attioMuted}}>{join}</span>}
               <div ref={el => refs.current.rows[c.id] = el} style={{border:`1.5px solid ${reached[`row:${c.id}`] ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', background:'#fff',
-                opacity: c.status === 'false' ? .7 : 1, transition:'border-color 200ms ease'}}>
+                opacity: c.status === 'false' ? .7 : 1, transition:'border-color var(--hof-base) var(--hof-out)'}}>
                 {blockLine(c.icon, c.title, c.summary, traceStatusPill(c.status))}
               </div>
             </React.Fragment>
@@ -4341,7 +4341,7 @@ function EventLink({label, onClick}){
   const [h, setH] = React.useState(false);
   return (
     <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} className={LINK_CLASS} style={{alignSelf:'flex-start', border:'none', background:'transparent', padding:0, cursor:'pointer',
-      fontFamily:'inherit', fontSize:14, textAlign:'left', color: h ? T.black : T.attioText, transition:'color 120ms ease'}}>{label}</button>
+      fontFamily:'inherit', fontSize:14, textAlign:'left', color: h ? T.black : T.attioText, transition:'color var(--hof-fast) var(--hof-out)'}}>{label}</button>
   );
 }
 /* Enforce Rules — the triggers as actions: each condition that's blocking (as the trigger says it),
@@ -4378,7 +4378,7 @@ function ExplainWorkflow({children}){
     <div style={{display:'flex', flexDirection:'column', gap:12}}>
       <button aria-expanded={open} onClick={()=>setOpen(o => !o)} style={{alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:6, border:'none', background:'transparent',
         padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:14, color:T.attioText}}>
-        <Icon name="plus" size={13} color={T.attioText} style={{transform: open ? 'rotate(45deg)' : 'none', transition:'transform 120ms ease'}}/>Explain This Workflow
+        <Icon name="plus" size={13} color={T.attioText} style={{transform: open ? 'rotate(45deg)' : 'none', transition:'transform var(--hof-fast) var(--hof-out)'}}/>Explain This Workflow
       </button>
       {open && children}
     </div>
@@ -4591,15 +4591,15 @@ function ViolationsButton({active, onClick, object = 'deals', pipelines}){
   if(!violationsAvailable(ctx, object, pipelines)) return null;
   const n = dealViolations(ctx, object, pipelines).length;
   if(!n) return (
-    <button disabled aria-disabled="true" title="No workflow violations" style={{...toolbarButton, border:`1px solid ${T.border}`, background:'#fff', color:T.gray400, fontWeight:500, cursor:'default'}}>
+    <button className="hof-press" disabled aria-disabled="true" title="No workflow violations" style={{...toolbarButton, border:`1px solid ${T.border}`, background:'#fff', color:T.gray400, fontWeight:500, cursor:'default'}}>
       <Icon name="warning" size={13} color={T.gray400}/> Workflow Violations
     </button>
   );
   return (
-    <button onClick={onClick} aria-pressed={active} style={{...toolbarButton, border:`1px solid ${VIOLATION_TONE.border}`, background: active ? VIOLATION_TONE.bg : '#fff', color:T.red, fontWeight:500}}>
+    <button className="hof-press" onClick={onClick} aria-pressed={active} style={{...toolbarButton, border:`1px solid ${VIOLATION_TONE.border}`, background: active ? VIOLATION_TONE.bg : '#fff', color:T.red, fontWeight:500}}>
       <Icon name="warning" size={13} color={T.red}/> Workflow Violations
-      {n > 0 && <span style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff', fontSize:11, fontWeight:700,
-        display:'inline-flex', alignItems:'center', justifyContent:'center'}}>{n}</span>}
+      {n > 0 && <PopCount n={n} style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff', fontSize:11, fontWeight:700,
+        display:'inline-flex', alignItems:'center', justifyContent:'center'}}/>}
     </button>
   );
 }
@@ -4916,6 +4916,9 @@ function WorkflowBell(){
   const prompts = pendingPrompts(ctx, p => p.userId === me);
   const notes = ctx ? ctx.state.notifications.filter(n => n.userId === me && (!n.channels || n.channels.inApp)) : [];
   const unread = prompts.length + notes.filter(n => !n.read).length;
+  // Motion (2026-12-04): a new notification swings the bell once (600 ms) and pops its count.
+  const bellIcon = React.useRef(null);
+  useBump(bellIcon, unread, BELL_SWING, 600, (was, now) => now > was);
   const items = [...prompts.map(p => ({kind:'prompt', at:p.createdAt, p})), ...notes.map(n => ({kind:'note', at:n.at, n}))].sort((a, b) => b.at - a.at).slice(0, 30);
   /* A sale (2026-11-23 — notifications.jsx, "<name> made a sale"): the bell sits on an orange ground,
      the Time Clock's on-break orange, until the panel is opened. */
@@ -4926,9 +4929,9 @@ function WorkflowBell(){
       <button title="Notifications" aria-label="Notifications" onMouseDown={e=>e.stopPropagation()} onClick={toggle}
         style={{position:'relative', display:'flex', border:'none', background:'transparent', padding:0, cursor:'pointer'}}>
         {saleNew.length > 0 && <span aria-hidden="true" style={{position:'absolute', inset:-5, borderRadius:8, background:'#FFE8D4'}}/>}
-        <Icon name="notification" size={15} color={saleNew.length ? '#000' : T.gray600} style={{position:'relative'}}/>
-        {unread > 0 && <div style={{position:'absolute', top:-5, right:-6, minWidth:13, height:13, padding:'0 3px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff',
-          fontSize:8, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center'}}>{unread}</div>}
+        <span ref={bellIcon} style={{position:'relative', display:'flex', transformOrigin:'50% 1px'}}><Icon name="notification" size={15} color={saleNew.length ? '#000' : T.gray600}/></span>
+        {unread > 0 && <PopCount n={unread} style={{position:'absolute', top:-5, right:-6, minWidth:13, height:13, padding:'0 3px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff',
+          fontSize:8, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center'}}/>}
       </button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={380}>
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'6px 10px 8px'}}>

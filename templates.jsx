@@ -201,7 +201,7 @@ function EnrolledMenu({list, onOpen, onView, onExit}){
                 <span><ContactName name={e.record.name || '—'} onOpen={()=>{ close(); onOpen(e); }} style={{fontSize:13, fontWeight:500}}/></span>
                 <div style={{display:'flex', alignItems:'center', gap:8}}>
                   <div role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={e.sent} style={{flex:1, minWidth:0, height:6, borderRadius:9999, background:'#ECEDF0', overflow:'hidden'}}>
-                    <div style={{width:`${total ? e.sent / total * 100 : 0}%`, height:'100%', borderRadius:9999, background:T.black}}/></div>
+                    <div className="hof-fill" style={{width:`${total ? e.sent / total * 100 : 0}%`, height:'100%', borderRadius:9999, background:T.black}}/></div>
                   <span style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{e.sent} of {total} emails sent</span>
                 </div>
               </div>
@@ -351,7 +351,7 @@ function SentProgress({sent, total, width}){
   return (
     <div style={{display:'flex', alignItems:'center', gap:8, minWidth:0, width}}>
       <div role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={sent} style={{flex:1, minWidth:40, height:6, borderRadius:9999, background:'#ECEDF0', overflow:'hidden'}}>
-        <div style={{width:`${total ? sent / total * 100 : 0}%`, height:'100%', borderRadius:9999, background:T.black}}/></div>
+        <div className="hof-fill" style={{width:`${total ? sent / total * 100 : 0}%`, height:'100%', borderRadius:9999, background:T.black}}/></div>
       <span style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{sent} of {total} emails sent</span>
     </div>
   );

@@ -112,7 +112,7 @@ const DEFAULT_SETTINGS_DATA = () => ({
 /* Tools settings are personal: each user's own accounts and numbers, kept under
    `personal[<user id>]`. Nothing saved yet: none connected. `history` (2026-11-30): the person's own
    changes on every Settings → Tools page, newest first (see "Settings → Tools: one frame" below). */
-const PERSONAL_SETTING_KEYS = ['emails', 'phones', 'meetings', 'calendars', 'history', 'bookingLink'];   // bookingLink: the design copy's (booking.jsx)
+const PERSONAL_SETTING_KEYS = ['emails', 'phones', 'meetings', 'calendars', 'history', 'bookingLink', 'springEverywhere', 'springForgetBefore'];   // bookingLink: the design copy's (booking.jsx); spring…: Spring Everywhere's switch and Clear Memory (springEverywhere.jsx)
 // (The company's connections, `company`, were dropped on 2026-11-30: kept as saved, never shown — gmail.jsx reads it once to move a mailbox's settings.)
 // The company's task defaults (Settings → Defaults → Tasks): one's own, saved before, until the company sets them.
 const companyTaskDefaults = (data) => ({...PERSONAL_DEFAULTS().tasks, ...((data && data.taskDefaults) || {})});
@@ -156,23 +156,31 @@ const stTextB = {fontSize:13, color:T.gray600, lineHeight:1.4};
 
 // Without a label: the icon-only filled button (Add on the Templates tabs), named by `title`.
 // `busy` (2026-11-19): while its action works — the spinner before the label, and disabled.
+/* A button that was busy shows a check for 0.8 s once the work is done (2026-12-04, motion: Save → spinner → check). */
+function useDoneCheck(busy){
+  const was = React.useRef(!!busy), [done, setDone] = React.useState(false);
+  React.useEffect(() => { const before = was.current; was.current = !!busy; if(before && !busy){ setDone(true); const t = setTimeout(() => setDone(false), 800); return () => clearTimeout(t); } }, [busy]);
+  return done;
+}
+const DoneMark = ({color}) => <span className="hof-card-in" style={{display:'inline-flex'}}><Icon name="check" size={14} color={color}/></span>;
 function StCta({icon, label, title, onClick, disabled, busy}){
-  const off = disabled || busy;
+  const off = disabled || busy, done = useDoneCheck(busy);
   return (
-    <button onClick={onClick} disabled={off} aria-busy={busy || undefined} title={title} aria-label={title} style={{
+    <button className="hof-press" onClick={onClick} disabled={off} aria-busy={busy || undefined} title={title} aria-label={title} style={{
       display:'inline-flex', alignItems:'center', justifyContent:'center', gap:6, height:29, padding: label ? '0 12px' : 0, width: label ? undefined : 29,
       borderRadius:8, border:'none', background: disabled && !busy ? T.gray400 : T.black, color:'#fff', opacity: busy ? .85 : 1,
       fontSize:14, fontWeight:500, fontFamily:'inherit', cursor: off ? 'default' : 'pointer', flexShrink:0,
     }}>
-      {busy ? <Spinner size={13} color="#fff"/> : icon && <Icon name={icon} size={16} color="#fff"/>}{label}
+      {busy ? <Spinner size={13} color="#fff"/> : done ? <DoneMark color="#fff"/> : icon && <Icon name={icon} size={16} color="#fff"/>}{label}
     </button>
   );
 }
-function StSecondary({label, onClick, disabled, busy}){
-  const off = disabled || busy;
+// `done`: a check before the label (a copy button for 1.2 s — 2026-12-04 motion).
+function StSecondary({label, onClick, disabled, busy, done:doneIn}){
+  const off = disabled || busy, done = useDoneCheck(busy) || !!doneIn;
   return (
-    <button onClick={onClick} disabled={off} aria-busy={busy || undefined} style={{display:'inline-flex', alignItems:'center', gap:6, height:29, padding:'0 12px', borderRadius:8, border:`1px solid ${T.borderStrong}`,
-      background:'#fff', color: off ? T.gray400 : T.gray800, fontSize:13, fontFamily:'inherit', cursor: off ? 'default' : 'pointer', flexShrink:0}}>{busy && <Spinner size={13} color={T.gray600}/>}{label}</button>
+    <button className="hof-press" onClick={onClick} disabled={off} aria-busy={busy || undefined} style={{display:'inline-flex', alignItems:'center', gap:6, height:29, padding:'0 12px', borderRadius:8, border:`1px solid ${T.borderStrong}`,
+      background:'#fff', color: off ? T.gray400 : T.gray800, fontSize:13, fontFamily:'inherit', cursor: off ? 'default' : 'pointer', flexShrink:0}}>{busy ? <Spinner size={13} color={T.gray600}/> : done && <DoneMark color={T.gray800}/>}{label}</button>
   );
 }
 /* Quiet text action, as the Figma table's "Edit". */
@@ -347,10 +355,13 @@ function StEmpty({title}){
 // `zIndex`: a modal opened over another modal (Table Settings → Merge Columns) sits above it.
 function StModal({title, children, primary, canSubmit = true, onSubmit, onCancel, danger, width = 440, textAction, cancelLabel, secondary, hideCancel, zIndex = 100}){
   useEscapeClose(onCancel);
+  // Motion (2026-12-04): the background fades in and the card scales up gently (180 ms); closing, it fades out (140 ms).
+  const root = React.useRef(null);
+  useExitGhost(root, [{opacity:1}, {opacity:0}], 140);
   return (
-    <div style={{position:'fixed', inset:0, zIndex, display:'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onCancel}>
-      <div style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
-      <div onMouseDown={e=>e.stopPropagation()} style={{position:'relative', width, maxWidth:'calc(100vw - 32px)', background:'#fff',
+    <div ref={root} style={{position:'fixed', inset:0, zIndex, display:'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onCancel}>
+      <div className="hof-backdrop-in" style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
+      <div className="hof-card-in" onMouseDown={e=>e.stopPropagation()} style={{position:'relative', width, maxWidth:'calc(100vw - 32px)', background:'#fff',
                                                         borderRadius:12, boxShadow:'0 16px 40px rgba(16,24,40,.2)'}}>
         <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'16px 20px', borderBottom:`1px solid ${T.border}`}}>
           <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>

@@ -574,7 +574,7 @@ function PersonName({kind, name}){
     <span onClick={open} role={open ? 'button' : undefined} onMouseEnter={internal ? ()=>setH(true) : undefined} onMouseLeave={internal ? ()=>setH(false) : undefined}
       className={internal ? LINK_CLASS : undefined}
       style={{minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:1000,
-              color: internal && h ? T.attioText : T.attioMuted, cursor: internal ? 'pointer' : 'default', transition:'color 120ms ease'}}>{name}</span>
+              color: internal && h ? T.attioText : T.attioMuted, cursor: internal ? 'pointer' : 'default', transition:'color var(--hof-fast) var(--hof-out)'}}>{name}</span>
   );
 }
 

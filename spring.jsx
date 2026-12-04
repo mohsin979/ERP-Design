@@ -24,14 +24,37 @@
    noteTools.jsx), until clicked again.
    Spring is mocked: springReply reads the request's words and answers in a few words and a CRM
    piece (SpringBlock) read live from the records — a stand-in for the model. A workflow block may
-   carry `branches` (IF / ELSE IF, 2026-11-27), drawn side by side as the builder does. */
+   carry `branches` (IF / ELSE IF, 2026-11-27), drawn side by side as the builder does.
+   Spring Everywhere (2026-12-04, springEverywhere.jsx): the header's Spring icon opens Spring full
+   screen on a new chat; the full screen's header has Available Everywhere (the person's own switch)
+   and Clear Memory before Exit Spring; a chat begun from the floating field keeps the screen it
+   started on (`context`, shown after its title), and its follow-ups here are answered from it. */
 
-let SPRING_HOST = null;   // the mounted SpringHost's open({text, files})
+let SPRING_HOST = null;   // the mounted SpringHost's open(start, chatId)
+let SPRING_OPEN_NOW = false;   // Spring full screen is open (SpringHost; the floating field hides meanwhile)
 const openSpring = (text, files) => { if(SPRING_HOST) SPRING_HOST({text, files:files || []}); };
+const openSpringChat = (id) => { if(SPRING_HOST) SPRING_HOST(null, id); };
 const springNewId = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 const springChatsOf = (data, userId) => ((data && data.springChats) || []).filter(c => c.userId === userId).sort((a, b) => b.updatedAt - a.updatedAt);
 const springTitle = (text) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > 48 ? `${t.slice(0, 46).trimEnd()}…` : t || 'New chat'; };
 const springFileSize = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+// A chat saved — `fn(chat | null)` → the chat (a new one goes first). Chats are the branch's settings data.
+const springSaveChat = (hub, id, fn) => hub.setData(d => { const list = d.springChats || [];
+  return {...d, springChats: list.some(c => c.id === id) ? list.map(c => c.id === id ? fn(c) : c) : [fn(null), ...list]}; });
+/* A message sent in a chat (`chatId`, else a new chat titled by it, with `extra` on it — the screen
+   it started on): saved, then, after a short thinking moment, Spring's reply (`reply(text)` →
+   {text, block}); `onDone(chatId)` once it's in. → the chat's id (null: nothing to send). */
+const springSendIn = (hub, me, chatId, body, attached, {reply = springReply, extra = null, onDone} = {}) => {
+  const t = String(body || '').trim(), files = attached || [];
+  if(!t && !files.length) return null;
+  const id = chatId || springNewId('sc'), now = Date.now();
+  const msg = {id:springNewId('sm'), role:'user', text:t, files, at:now};
+  springSaveChat(hub, id, (c) => c ? {...c, updatedAt:now, messages:[...c.messages, msg]}
+    : {id, userId:me.id, title:springTitle(t || (files[0] || {}).name), createdAt:now, updatedAt:now, ...(extra || {}), messages:[msg]});
+  setTimeout(() => { const r = reply(t) || {}, m = {id:springNewId('sm'), role:'spring', text:r.text || '', files:[], at:Date.now(), ...(r.block ? {block:r.block} : {})};
+    springSaveChat(hub, id, (c) => ({...c, updatedAt:m.at, messages:[...((c && c.messages) || []), m]})); if(onDone) onDone(id); }, 900);
+  return id;
+};
 
 /* Voice: speech typed into a textarea while on (Web Speech API). → {on, toggle} */
 function useSpringVoice(ref, onText){
@@ -72,11 +95,11 @@ function SpringControls({voice, files, setFiles, ready, onSend, blue}){
         ))}
       </div>
       <input ref={input} type="file" multiple style={{display:'none'}} onChange={e=>{ const picked = [...(e.target.files || [])].map(f => ({name:f.name, size:f.size})); e.target.value = ''; if(picked.length) setFiles(fs => [...fs, ...picked]); }}/>
-      <button type="button" title="Attach" aria-label="Attach" onClick={()=>input.current.click()} style={springCtl}><Icon name="paperclip" size={16} color={T.gray600}/></button>
-      <button type="button" title={voice.on ? 'Stop Voice' : 'Voice'} aria-label={voice.on ? 'Stop voice' : 'Voice'} aria-pressed={voice.on} onMouseDown={e=>e.preventDefault()} onClick={voice.toggle}
+      <button type="button" className="hof-press" title="Attach" aria-label="Attach" onClick={()=>input.current.click()} style={springCtl}><Icon name="paperclip" size={16} color={T.gray600}/></button>
+      <button type="button" className="hof-press" title={voice.on ? 'Stop Voice' : 'Voice'} aria-label={voice.on ? 'Stop voice' : 'Voice'} aria-pressed={voice.on} onMouseDown={e=>e.preventDefault()} onClick={voice.toggle}
         style={{...springCtl, background: voice.on ? T.red : T.pageBg, boxShadow: voice.on ? `0 0 0 4px ${T.red}22` : 'none'}}><Icon name="mic" size={15} color={voice.on ? '#fff' : T.gray600}/></button>
-      <button type="button" title="Send" aria-label="Send" onClick={onSend} disabled={!ready}
-        style={{...springCtl, background: ready ? (blue ? DASH_BLUE : T.black) : (blue ? T.blueLight : T.headerBg), cursor: ready ? 'pointer' : 'default', transition:'background 140ms'}}>
+      <button type="button" className="hof-press" title="Send" aria-label="Send" onClick={onSend} disabled={!ready}
+        style={{...springCtl, background: ready ? (blue ? DASH_BLUE : T.black) : (blue ? T.blueLight : T.headerBg), cursor: ready ? 'pointer' : 'default', transition:'background var(--hof-fast) var(--hof-out)'}}>
         <Icon name="arrowUp" size={14} color={ready ? '#fff' : blue ? T.blue : T.gray400}/>
       </button>
     </div>
@@ -267,7 +290,69 @@ function SpringBlock({b, hub, me}){
       <div style={{padding:'12px 14px', fontSize:13.5, lineHeight:1.6, color:T.attioText}} dangerouslySetInnerHTML={{__html:body}}/>
       <div style={{padding:'10px 14px', borderTop:`1px solid ${T.attioLine}`, display:'flex', justifyContent:'flex-end'}}><StSecondary label="Open in Composer" onClick={()=>hub.composeEmail({object:b.object, id:r.id, draft:{subject, body}})}/></div>
     </div>; }
+  /* Spring Everywhere (2026-12-04, springEverywhere.jsx). What a list on screen holds, grouped
+     (kept as it was asked: {groupLabel, noun, groups:[[name, count]]}). */
+  if(b.kind === 'screenList') return <SpringTable columns={[{key:'g', label:b.groupLabel || 'Group'}, {key:'n', label:b.noun || 'Records', num:true}]}
+    rows={(b.groups || []).map(([g, n]) => ({g, n:Number(n).toLocaleString('en-US')}))}/>;
+  // The record on screen, as its side panel's rows (read live).
+  if(b.kind === 'screenRecord'){ const r = springRecord(hub, b.object, b.id); if(!r) return null;
+    const row = (label, value) => <div style={{display:'flex', alignItems:'baseline', gap:12, padding:'7px 0', borderTop:`1px solid ${T.attioLine}`}}><span style={{width:130, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>{label}</span><span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{value || '—'}</span></div>;
+    const noun = typeSingular(b.object, 'Record'), stage = b.object === 'contacts' ? r.contactType : stageLabelOf(hub.data, r.pipeline, r.stage);
+    return <div style={{border:`1px solid ${T.borderStrong}`, borderRadius:12, padding:'12px 14px 6px', background:'#fff', maxWidth:460}}>
+      <div style={{paddingBottom:10}}>{springName(b.object, r)}</div>
+      {row(b.object === 'contacts' ? 'Type of Lead' : `${noun} Stage`, stage)}{row(`${noun} Owner`, userLabel(r.owner))}{row('Email', r.email)}{row('Phone Number', r.phone)}
+    </div>; }
+  // What the person did: where they went and what they recorded, newest first ({rows:[{at, what}]}).
+  if(b.kind === 'trail') return <SpringTable empty="Nothing yet" columns={[{key:'when', label:'When'}, {key:'what', label:'What'}]}
+    rows={(b.rows || []).map(x => ({when:fmtActStamp(new Date(x.at)), what:x.what}))}/>;
   return null;
+}
+/* A Spring reply that has just arrived (motion, 2026-12-04): its words write themselves in — about
+   30 ms a word, never more than 0.6 s in all — then its CRM piece rises in. One from before shows whole. */
+function SpringReply({m, fresh, hub, me}){
+  const tokens = React.useMemo(() => String(m.text || '').split(/(\s+)/), [m.text]);
+  const total = tokens.filter(w => w.trim()).length, live = fresh && !reduceMotion();
+  const [n, setN] = React.useState(live ? 0 : total), [blockIn, setBlockIn] = React.useState(!live);
+  React.useEffect(() => {
+    if(n >= total){ if(!blockIn){ const t = setTimeout(() => setBlockIn(true), 60); return () => clearTimeout(t); } return; }
+    const t = setTimeout(() => setN(x => x + 1), Math.min(30, 600 / Math.max(1, total))); return () => clearTimeout(t);
+  }, [n, total, blockIn]);
+  let seen = 0; const text = n >= total ? m.text : tokens.filter(w => { if(!w.trim()) return seen < n; seen++; return seen <= n; }).join('');
+  return <>
+    {m.text && <div style={{fontSize:14, lineHeight:1.65, color:T.attioText, whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{text}</div>}
+    {m.block && blockIn && <div className={live ? 'hof-rise-in' : undefined}><SpringBlock b={m.block} hub={hub} me={me}/></div>}
+  </>;
+}
+/* A conversation's messages — the person's on the right, Spring's on the left with its mark — and,
+   while `thinking`, Spring reading: "Reading…" with an orange sheen passing over it (2026-12-04; it
+   was three bouncing dots). The full screen's and the floating field's panel. */
+function SpringMessages({messages, thinking, hub, me}){
+  // The replies already there when the conversation opened show whole; the ones arriving write themselves in.
+  const known = React.useRef(null);
+  if(!known.current) known.current = new Set((messages || []).map(m => m.id));
+  return <>
+    {(messages || []).map(m => m.role === 'user' ? (
+      <div key={m.id} style={{alignSelf:'flex-end', maxWidth:'78%', display:'flex', flexDirection:'column', alignItems:'flex-end', gap:6}}>
+        {m.text && <div style={{background:T.headerBg, border:`1px solid ${T.attioLine}`, borderRadius:'16px 16px 4px 16px', padding:'10px 14px', fontSize:14, lineHeight:1.55, color:T.attioText, whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{m.text}</div>}
+        {(m.files || []).length > 0 && <div style={{display:'flex', flexWrap:'wrap', gap:6, justifyContent:'flex-end'}}>{m.files.map((f, i) => (
+          <span key={i} style={{display:'inline-flex', alignItems:'center', gap:6, height:26, padding:'0 10px', borderRadius:8, background:'#fff', border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioText}}>
+            <Icon name="paperclip" size={11} color={T.gray600}/>{f.name}<span style={{color:T.attioMuted}}>{springFileSize(f.size || 0)}</span></span>))}</div>}
+      </div>
+    ) : (
+      <div key={m.id} style={{display:'flex', gap:12, alignItems:'flex-start', width:'100%'}}>
+        <span style={{width:30, height:30, borderRadius:9, background:SPRING.tint, border:`1px solid ${SPRING.line}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><SpringMark w={18}/></span>
+        <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:10, paddingTop:4}}>
+          <SpringReply m={m} fresh={!known.current.has(m.id)} hub={hub} me={me}/>
+        </div>
+      </div>
+    ))}
+    {thinking && (
+      <div role="status" aria-label="Spring is thinking" style={{display:'flex', gap:12, alignItems:'center'}}>
+        <span style={{width:30, height:30, borderRadius:9, background:SPRING.tint, border:`1px solid ${SPRING.line}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><SpringMark w={18}/></span>
+        <span className="hof-text-shimmer" style={{fontSize:14, lineHeight:1.65}}>Reading…</span>
+      </div>
+    )}
+  </>;
 }
 /* Sample chats (2026-11-24), once per person in the sample CRM — workflows, reports, leads, a
    deal, an email, tasks. Short words; the answer is the CRM piece (SpringBlock). */
@@ -301,10 +386,10 @@ function SpringChatRow({c, on, onOpen, onPin, onRename, onArchive, onDelete, arc
   const items = [...(archivedRow ? [] : [{label: c.pinned ? 'Unpin Chat' : 'Pin Chat', onClick:onPin}]), {label:'Rename Chat', onClick:onRename},
     {label: archivedRow ? 'Unarchive Chat' : 'Archive Chat', onClick:onArchive}, {label:'Delete Chat', danger:true, onClick:onDelete}];
   return (
-    <div onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} onClick={onOpen}
+    <div data-motion-id={c.id} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} onClick={onOpen}
       style={{display:'flex', alignItems:'center', gap:6, minHeight:34, padding:'0 4px 0 10px', borderRadius:8, cursor:'pointer', background: on ? '#E6E7EB' : h ? '#EEEFF2' : 'transparent'}}>
       <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight: on ? 500 : 400, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{c.title}</span>
-      <span onClick={e=>e.stopPropagation()} style={{display:'flex', flexShrink:0, opacity: h || on ? 1 : 0, transition:'opacity 120ms'}}><RowActionsMenu title="Chat Actions" width={170} items={items}/></span>
+      <span onClick={e=>e.stopPropagation()} style={{display:'flex', flexShrink:0, opacity: h || on ? 1 : 0, transition:'opacity var(--hof-fast) var(--hof-out)'}}><RowActionsMenu title="Chat Actions" width={170} items={items}/></span>
     </div>
   );
 }
@@ -331,8 +416,7 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
   // The chat on screen goes into the address (SpringHost); Back / Forward to another chat (`want`) opens it.
   React.useEffect(() => { if(onChat) onChat(chat ? chat.id : null); }, [chat && chat.id]);
   React.useEffect(() => { if(want) setChatId(want.id === 'new' ? null : want.id); }, [want && want.nonce]);
-  const saveChat = (id, fn) => hub.setData(d => { const list = d.springChats || [];
-    return {...d, springChats: list.some(c => c.id === id) ? list.map(c => c.id === id ? fn(c) : c) : [fn(null), ...list]}; });
+  const saveChat = (id, fn) => springSaveChat(hub, id, fn);
   // The chat menu's actions.
   const [renaming, setRenaming] = React.useState(null), [deleting, setDeleting] = React.useState(null), [showArchived, setShowArchived] = React.useState(false);
   const [listOpen, setListOpen] = React.useState(true);   // the chats list, collapsed with its button
@@ -341,14 +425,15 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
   const patchChat = (id, patch) => saveChat(id, (c) => ({...c, ...patch}));
   const removeChat = (id) => { hub.setData(d => ({...d, springChats:(d.springChats || []).filter(c => c.id !== id)})); if(chatId === id) setChatId(null); };
   const pinned = chats.filter(c => c.pinned && !c.archived), recent = chats.filter(c => !c.pinned && !c.archived), archived = chats.filter(c => c.archived);
+  // Motion (2026-12-04): a new chat fades in at the top, the others glide, a deleted one fades away (motion.jsx useListMotion).
+  const chatList = React.useRef(null);
+  useListMotion(chatList, [...pinned, ...recent, ...archived].map(c => c.id).join(','));
   const send = (body, attached) => {
-    const t = String(body || '').trim(); if(!t && !(attached || []).length) return;
-    const id = chatId || springNewId('sc'), now = Date.now();
-    const msg = {id:springNewId('sm'), role:'user', text:t, files:attached || [], at:now};
-    saveChat(id, (c) => c ? {...c, updatedAt:now, messages:[...c.messages, msg]} : {id, userId:me.id, title:springTitle(t || (attached[0] || {}).name), createdAt:now, updatedAt:now, messages:[msg]});
+    // A chat begun from the floating field (Spring Everywhere) is answered from the screen it started on.
+    const reply = chat && chat.context ? (t) => springScreenReply(t, chat.context, hub, me) : springReply;
+    const id = springSendIn(hub, me, chatId, body, attached, {reply, onDone:(cid) => setThinking(x => x === cid ? null : x)});
+    if(!id) return;
     setChatId(id); setText(''); setFiles([]); setThinking(id);
-    setTimeout(() => { const r = springReply(t), reply = {id:springNewId('sm'), role:'spring', text:r.text, files:[], at:Date.now(), ...(r.block ? {block:r.block} : {})};
-      saveChat(id, (c) => ({...c, updatedAt:reply.at, messages:[...((c && c.messages) || []), reply]})); setThinking(x => x === id ? null : x); }, 900);
   };
   // Opened with a question from a Spring box: a new chat that starts with it.
   const started = React.useRef(false);
@@ -379,7 +464,7 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
           {sideBtn('Collapse Chats', ()=>setListOpen(false))}
         </div>
         <div style={{height:1, background:T.border, margin:'0 10px 6px'}}/>
-        <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'0 10px 12px', display:'flex', flexDirection:'column', gap:2}}>
+        <div ref={chatList} style={{flex:1, minHeight:0, overflowY:'auto', padding:'0 10px 12px', display:'flex', flexDirection:'column', gap:2}}>
           {pinned.length > 0 && <><SpringListLabel>Pinned</SpringListLabel>{pinned.map(c => <SpringChatRow key={c.id} c={c} on={c.id === chatId} onOpen={()=>setChatId(c.id)}
             onPin={()=>patchChat(c.id, {pinned:false})} onRename={()=>setRenaming(c)} onArchive={()=>{ patchChat(c.id, {archived:true, pinned:false}); if(chatId === c.id) setChatId(null); }} onDelete={()=>setDeleting(c)}/>)}</>}
           {pinned.length > 0 && recent.length > 0 && <SpringListLabel>Chats</SpringListLabel>}
@@ -389,9 +474,9 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
           {archived.length > 0 && <>
             <button type="button" onClick={()=>setShowArchived(o => !o)} aria-expanded={showArchived}
               style={{display:'flex', alignItems:'center', gap:6, border:'none', background:'transparent', cursor:'pointer', fontFamily:'inherit', padding:'14px 10px 6px', fontSize:12, fontWeight:500, color:T.attioMuted}}>
-              Archived <Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: showArchived ? 'none' : 'rotate(-90deg)', transition:'transform 120ms'}}/></button>
-            {showArchived && archived.map(c => <SpringChatRow key={c.id} c={c} on={c.id === chatId} onOpen={()=>setChatId(c.id)} archivedRow
-              onRename={()=>setRenaming(c)} onArchive={()=>patchChat(c.id, {archived:false})} onDelete={()=>setDeleting(c)}/>)}
+              Archived <Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: showArchived ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/></button>
+            <Collapse open={showArchived} style={{display:'flex', flexDirection:'column', gap:2}}>{archived.map(c => <SpringChatRow key={c.id} c={c} on={c.id === chatId} onOpen={()=>setChatId(c.id)} archivedRow
+              onRename={()=>setRenaming(c)} onArchive={()=>patchChat(c.id, {archived:false})} onDelete={()=>setDeleting(c)}/>)}</Collapse>
           </>}
         </div>
       </aside>}
@@ -399,34 +484,15 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
       <section style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', minHeight:0}}>
         <div style={{display:'flex', alignItems:'center', gap:12, padding: listOpen ? '12px 20px' : '6px 20px 6px 10px', minHeight:61, boxSizing:'border-box', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           {!listOpen && sideBtn('Expand Chats', ()=>setListOpen(true))}
-          <span style={{flex:1, minWidth:0, fontSize:14, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{chat ? chat.title : 'New Chat'}</span>
+          <span style={{flex:1, minWidth:0, fontSize:14, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{chat ? chat.title : 'New Chat'}
+            {chat && chat.context && chat.context.label && <span style={{fontWeight:400, color:T.attioMuted}}> · {chat.context.label}</span>}</span>
+          {springEverywhereAllowed() && <SpringEverywhereControls/>}
           <StSecondary label="Exit Spring" onClick={onExit}/>
         </div>
         {chat ? <>
           <div ref={scroller} style={{flex:1, minHeight:0, overflowY:'auto'}}>
             <div style={{maxWidth:760, margin:'0 auto', padding:'28px 24px 12px', display:'flex', flexDirection:'column', gap:18}}>
-              {chat.messages.map(m => m.role === 'user' ? (
-                <div key={m.id} style={{alignSelf:'flex-end', maxWidth:'78%', display:'flex', flexDirection:'column', alignItems:'flex-end', gap:6}}>
-                  {m.text && <div style={{background:T.headerBg, border:`1px solid ${T.attioLine}`, borderRadius:'16px 16px 4px 16px', padding:'10px 14px', fontSize:14, lineHeight:1.55, color:T.attioText, whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{m.text}</div>}
-                  {(m.files || []).length > 0 && <div style={{display:'flex', flexWrap:'wrap', gap:6, justifyContent:'flex-end'}}>{m.files.map((f, i) => (
-                    <span key={i} style={{display:'inline-flex', alignItems:'center', gap:6, height:26, padding:'0 10px', borderRadius:8, background:'#fff', border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioText}}>
-                      <Icon name="paperclip" size={11} color={T.gray600}/>{f.name}<span style={{color:T.attioMuted}}>{springFileSize(f.size || 0)}</span></span>))}</div>}
-                </div>
-              ) : (
-                <div key={m.id} style={{display:'flex', gap:12, alignItems:'flex-start', width:'100%'}}>
-                  <span style={{width:30, height:30, borderRadius:9, background:SPRING.tint, border:`1px solid ${SPRING.line}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><SpringMark w={18}/></span>
-                  <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:10, paddingTop:4}}>
-                    {m.text && <div style={{fontSize:14, lineHeight:1.65, color:T.attioText, whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{m.text}</div>}
-                    <SpringBlock b={m.block} hub={hub} me={me}/>
-                  </div>
-                </div>
-              ))}
-              {thinking === chat.id && (
-                <div role="status" aria-label="Spring is thinking" style={{display:'flex', gap:12, alignItems:'center'}}>
-                  <span style={{width:30, height:30, borderRadius:9, background:SPRING.tint, border:`1px solid ${SPRING.line}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><SpringMark w={18}/></span>
-                  <span style={{display:'inline-flex', gap:4}}>{[0, 1, 2].map(i => <span key={i} className="hof-spring-dot" style={{width:6, height:6, borderRadius:9, background:SPRING.accent, animationDelay:`${i * 0.15}s`}}/>)}</span>
-                </div>
-              )}
+              <SpringMessages key={chat.id} messages={chat.messages} thinking={thinking === chat.id} hub={hub} me={me}/>
             </div>
           </div>
           <div style={{flexShrink:0, padding:'8px 24px 20px'}}><div style={{maxWidth:760, margin:'0 auto'}}>{composer}</div></div>
@@ -444,7 +510,6 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
       {deleting && <StModal title="Delete Chat" primary="Delete Chat" danger onCancel={()=>setDeleting(null)} onSubmit={()=>{ removeChat(deleting.id); setDeleting(null); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.title} will be deleted. This can't be undone.</div>
       </StModal>}
-      <style>{'@keyframes hof-spring-dot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}.hof-spring-dot{animation:hof-spring-dot 1s ease-in-out infinite}@media (prefers-reduced-motion: reduce){.hof-spring-dot{animation:none}}'}</style>
     </div>
   );
 }
@@ -457,12 +522,13 @@ const springRouteOf = (page) => { const r = routeNow(); return r && r.area === '
 function SpringHost({page}){
   const [open, setOpen] = React.useState(() => { const c = springRouteOf(page); return c ? {key:Date.now(), start:null, chat:c} : null; });   // {key, start, chat?, want?}
   const [chat, setChat] = React.useState(null);   // the chat on screen (SpringScreen)
-  React.useEffect(() => { SPRING_HOST = (start) => setOpen({key:Date.now(), start}); return () => { SPRING_HOST = null; }; }, []);
+  // Opened by a Spring box (`start`: its question), the header's Spring icon, or Open in Spring on the floating field (`chatId`).
+  React.useEffect(() => { SPRING_HOST = (start, chatId) => setOpen(chatId ? {key:Date.now(), start:null, chat:chatId} : {key:Date.now(), start}); return () => { SPRING_HOST = null; }; }, []);
   const first = React.useRef(true);
   // Another page closes it — unless the address opened that page with Spring on it (Back / Forward).
   React.useEffect(() => { if(first.current){ first.current = false; return; } const c = springRouteOf(page); setOpen(c ? {key:Date.now(), start:null, chat:c} : null); }, [page]);
   // The CRM navigation folds while Spring is open (nav.jsx CrmSidebar listens).
-  React.useEffect(() => { window.dispatchEvent(new CustomEvent('hof-spring', {detail:{open:!!open}})); }, [!!open]);
+  React.useEffect(() => { SPRING_OPEN_NOW = !!open && springCan('dashboard'); window.dispatchEvent(new CustomEvent('hof-spring', {detail:{open:SPRING_OPEN_NOW}})); }, [!!open]);
   const value = open ? chat || 'new' : null, prev = React.useRef(undefined);
   React.useEffect(() => {
     // Opening, leaving and picking a chat are places; a new chat's first message isn't one.
@@ -476,4 +542,4 @@ function SpringHost({page}){
   return open && springCan('dashboard') ? <SpringScreen key={open.key} start={open.start} chatAt={open.chat} want={open.want} onChat={setChat} onExit={()=>setOpen(null)}/> : null;
 }
 
-Object.assign(window, {openSpring, SpringHost, SpringScreen, SpringControls, SpringBlock, useSpringVoice, springAppend, springReply, springChatsOf});
+Object.assign(window, {openSpring, openSpringChat, SpringHost, SpringScreen, SpringControls, SpringBlock, SpringMessages, springSaveChat, springSendIn, useSpringVoice, springAppend, springReply, springChatsOf});

@@ -379,6 +379,9 @@ function NoteEdited({n, contact}){
    reply notify and email the people tagged (noteTools.jsx). Deleting a reply deletes its answers. */
 function NoteReplies({a, onUpdate, canReply, canRemove}){
   const hub = useRecordHub(), tagged = useMentionNotify();
+  // Motion (2026-12-04): a new reply fades in, a removed one fades away (motion.jsx useListMotion).
+  const repliesBox = React.useRef(null);
+  useListMotion(repliesBox, (a.replies || []).map(r => r.id).join(','));
   const users = React.useMemo(() => hub ? mentionUsers(hub.data) : [], [hub && hub.data.users]);
   const [text, setText] = React.useState('');
   const [files, setFiles] = React.useState([]);
@@ -406,7 +409,7 @@ function NoteReplies({a, onUpdate, canReply, canRemove}){
   );
   // An answer is answered in its reply's thread (one level).
   const item = (r, threadId) => (
-    <div key={r.id} style={{display:'flex', flexDirection:'column', gap:6}}>
+    <div key={r.id} data-motion-id={r.id} style={{display:'flex', flexDirection:'column', gap:6}}>
       <div style={{display:'flex', alignItems:'center', gap:8, minHeight:28}}>
         <div style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:6, fontSize:13, color:T.attioMuted}}>
           <PersonAvatar kind="team" name={r.by}/><PersonName kind="team" name={r.by}/>
@@ -421,7 +424,7 @@ function NoteReplies({a, onUpdate, canReply, canRemove}){
     </div>
   );
   return (
-    <div style={{marginTop:8, paddingTop:16, borderTop:`1px solid ${T.border}`, display:'flex', flexDirection:'column', gap:12}}>
+    <div ref={repliesBox} style={{marginTop:8, paddingTop:16, borderTop:`1px solid ${T.border}`, display:'flex', flexDirection:'column', gap:12}}>
       <div style={{display:'flex', alignItems:'center', gap:8}}>
         <span style={{fontSize:14, fontWeight:600, color:T.attioText}}>Replies ({replies.length})</span>
         {canReply && writing !== 'top' && <button title="Reply" aria-label="Reply" onClick={()=>{ setText(''); setFiles([]); setWriting('top'); }} style={{...btnSecondarySm, padding:'5px 7px'}}><Icon name="plus" size={13} color={T.attioText}/></button>}
@@ -1175,10 +1178,14 @@ const PANEL_LARGE = '75vw';
    home) hides its panels with it (PageVisibleCtx), so they never show over another page. */
 const APP_HEADER_H = 45;
 const PageVisibleCtx = React.createContext(true);
+/* Motion (2026-12-04, motion.jsx): every side panel slides in from the right (240 ms) and slides
+   away (180 ms) — a still copy of it, as it closes. */
 function ContentSidePanel({width, zIndex = 80, style, children}){
   const visible = React.useContext(PageVisibleCtx);
+  const root = React.useRef(null);
+  useExitGhost(root, [{transform:'translateX(0)'}, {transform:'translateX(100%)'}], 180);
   return ReactDOM.createPortal(
-    <div onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:APP_HEADER_H, right:0, bottom:0, width, maxWidth:'100%', zIndex, ...style, ...(visible ? {} : {display:'none'})}}>{children}</div>,
+    <div ref={root} className="hof-panel-in" onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:APP_HEADER_H, right:0, bottom:0, width, maxWidth:'100%', zIndex, ...style, ...(visible ? {} : {display:'none'})}}>{children}</div>,
     document.body);
 }
 /* `width`: PANEL_SMALL, or PANEL_LARGE for a builder with several columns; `flush`: the body lays itself out (its own columns and scrolling). */
@@ -1468,7 +1475,7 @@ function ActivityNavItem({a, contact, context, selected, onSelect, record, count
   return (
     <div onClick={onSelect} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', position:'relative',
-              padding:'4px 20px', cursor:'pointer', transition:'background 120ms ease'}}>
+              padding:'4px 20px', cursor:'pointer', transition:'background var(--hof-fast) var(--hof-out)'}}>
       <ActivityRow a={a} contact={contact} context={context} compact first record={record}/>
       {count > 1 && <span title={`${count} emails in this thread`} style={{position:'absolute', right:20, bottom:10, fontSize:11, fontWeight:600, color:T.gray600, background:T.headerBg, borderRadius:9999, padding:'1px 7px'}}>{count}</span>}
     </div>
@@ -1539,19 +1546,22 @@ const TRAIL_TIME_W = 84;
 // `actions` false: no row action (the Tools pages, whose detail is beside the trail).
 // `pick` {can(a), has(a), toggle(a)}: a tick before each row that can be picked (Notes: for Spring — noteTools.jsx).
 function ActivityTrail({list, contact, contactOf, recordOf, selectedId, onOpen, onAction, canDo, empty, context = 'all', countOf, envOf, actions = true, pick}){
+  // Motion (2026-12-04): a new activity fades in, the rows below glide down, a deleted one fades away (motion.jsx useListMotion).
+  const trailBox = React.useRef(null);
+  useListMotion(trailBox, list.map(a => a.id).join(','), {attr:'data-act-id'});
   const now = Date.now();
   const groups = new Map();
   list.forEach(a => { const d = new Date(a.at);
     const key = d.getTime() > now ? 'Upcoming' : d.toLocaleDateString('en-US', {month:'long', year:'numeric'});
     if(!groups.has(key)) groups.set(key, []); groups.get(key).push(a); });
   if(!list.length) return <EmptyState compact title={empty}/>;
-  return [...groups].map(([key, items]) => (
+  return <div ref={trailBox}>{[...groups].map(([key, items]) => (
     <section key={key} style={{paddingBottom:8}}>
       <div style={{padding:'14px 20px 6px', fontSize:13, fontWeight:600, color:T.attioText}}>{key}</div>
       {items.map((a, i) => <TrailRow key={a.id} a={a} contact={contactOf ? contactOf(a) : contact} upcoming={key === 'Upcoming'} first={i === 0} last={i === items.length - 1} context={context}
         count={countOf ? countOf(a) : 1} record={recordOf && recordOf(a)} selected={selectedId === a.id} onOpen={onOpen} onAction={onAction} canDo={canDo} env={envOf ? envOf(a) : undefined} actions={actions} pick={pick}/>)}
     </section>
-  ));
+  ))}</div>;
 }
 function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, onAction, canDo, context = 'all', count = 1, env, actions = true, pick}){
   const [h, setH] = React.useState(false);
@@ -1560,7 +1570,7 @@ function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, 
   const action = actions ? trailAction(a, env) : null, shownAction = action && canDo(a, action) ? action : null;
   return (
     <div data-act-id={a.id} onClick={()=>onOpen(a)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', transition:'background 120ms ease'}}>
+      style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', transition:'background var(--hof-fast) var(--hof-out)'}}>
       {pick && <div style={{width:20, flexShrink:0, paddingTop:15}}>{pick.can(a) && <RowCheckbox checked={pick.has(a)} onChange={()=>pick.toggle(a)}/>}</div>}
       <div style={{width: pick ? TRAIL_TIME_W - 12 : TRAIL_TIME_W, flexShrink:0, textAlign:'right', padding:'14px 0 10px', whiteSpace:'nowrap'}}>
         <div style={{fontSize:12.5, fontWeight:600, color:T.attioText, lineHeight:'17px'}}>{fmtActTime(d)}</div>

@@ -170,12 +170,13 @@ function RecordHighlights({object, record, view, acts, contact}){
         <SectionHeader title="Highlights" inline={
           <button onClick={toggle} aria-expanded={open} aria-label={open ? 'Collapse Highlights' : 'Expand Highlights'} title={open ? 'Collapse' : 'Expand'}
             style={{border:'none', background:'transparent', cursor:'pointer', padding:2, display:'flex', borderRadius:4}}>
-            <Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform 150ms ease'}}/>
+            <Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>
           </button>}/>
       </div>
-      {open && <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(180px, 100%), 1fr))', gap:12}}>
+      {/* Opens and closes by height (motion.jsx Collapse, 200 ms). */}
+      <Collapse open={open}><div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(180px, 100%), 1fr))', gap:12}}>
         {settings.pinned.map(id => <HighlightCard key={id} id={id} item={poolItem(pool, id)} object={object} ctx={ctx}/>)}
-      </div>}
+      </div></Collapse>
     </section>
   );
 }
@@ -243,22 +244,26 @@ function RecordSmartSummary({object, record, view, acts}){
   React.useEffect(() => { const t = setInterval(() => tick(n => n + 1), 10000); return () => clearInterval(t); }, []);
   // The summary as it was when last refreshed.
   const summary = React.useMemo(() => on ? smartSummaryOf(hub, object, record, view, acts) : null, [on, at, record && record.id]);
+  /* Refreshing (motion, 2026-12-04): a sheen passes once over the card (900 ms), then the new summary fades in. */
+  const [refreshing, setRefreshing] = React.useState(false);
+  const refresh = () => { if(refreshing) return; if(reduceMotion()){ setAt(Date.now()); return; } setRefreshing(true); setTimeout(() => { setAt(Date.now()); setRefreshing(false); }, 900); };
   if(!on || !summary) return null;
   const toggle = () => setOpen(o => { try { localStorage.setItem(SUMMARY_OPEN_KEY, o ? '0' : '1'); } catch(e){} return !o; });
   const cell = {padding:'9px 0', fontSize:13, lineHeight:1.45, minWidth:0};
   return (
     /* A Spring feature (2026-11-23): Spring's mark before the title; a white card (Mohsin, the same day: no orange ground here). */
-    <section style={{marginTop:20, padding:'14px 16px 16px', borderRadius:12, background:'#fff', border:`1px solid ${T.border}`}}>
+    <section style={{marginTop:20, padding:'14px 16px 16px', borderRadius:12, background:'#fff', border:`1px solid ${T.border}`, position:'relative', overflow:'hidden'}}>
+      {refreshing && <span className="hof-glint" aria-hidden="true"/>}
       <SectionHeader title={<span style={{display:'inline-flex', alignItems:'center', gap:8}}><SpringMark w={20}/>Smart Summary</span>} right={<span style={{display:'flex', alignItems:'center', gap:8}}>
         <span style={{fontSize:12.5, color:T.attioMuted}}>Refreshed {agoText(Date.now() - at)}</span>
-        <button onClick={()=>setAt(Date.now())} title="Refresh" aria-label="Refresh" style={{...iconBtn, width:26, height:26, background:'#fff'}}><Icon name="refresh" size={13} color={T.gray600}/></button>
+        <button className="hof-press" onClick={refresh} title="Refresh" aria-label="Refresh" aria-busy={refreshing || undefined} style={{...iconBtn, width:26, height:26, background:'#fff'}}><Icon name="refresh" size={13} color={T.gray600}/></button>
       </span>}/>
-      <div style={{fontSize:14, lineHeight:1.55, color:T.attioText}}>{summary.sentence}</div>
+      <div key={at} className="hof-fade-in" style={{fontSize:14, lineHeight:1.55, color:T.attioText}}>{summary.sentence}</div>
       {summary.rows.length > 0 && <>
         <button onClick={toggle} aria-expanded={open} style={{display:'flex', alignItems:'center', gap:6, marginTop:12, padding:0, border:'none', background:'transparent', cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:500, color:T.attioText}}>
-          Insights<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform 150ms ease'}}/>
+          Insights<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>
         </button>
-        {open && <div role="table" aria-label="Insights" style={{marginTop:6, maxHeight:280, overflowY:'auto'}}>
+        <Collapse open={open}><div role="table" aria-label="Insights" style={{marginTop:6, maxHeight:280, overflowY:'auto'}}>
           <div role="row" style={{display:'grid', gridTemplateColumns:SUMMARY_COLS, columnGap:16, borderBottom:`1px solid ${T.attioLine}`}}>
             {['Insight Type', 'Insight Detail', 'Source'].map(h => <div key={h} role="columnheader" style={{...cell, padding:'6px 0', fontSize:12.5, color:T.attioMuted}}>{h}</div>)}
           </div>
@@ -270,7 +275,7 @@ function RecordSmartSummary({object, record, view, acts}){
               <div role="cell" style={{...cell, color:T.attioMuted, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.source}</div>
             </div>
           ))}
-        </div>}
+        </div></Collapse>
       </>}
     </section>
   );

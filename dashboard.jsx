@@ -377,17 +377,21 @@ const DASH_BLUE = '#3A5BF9';
 /* A KPI figure counting up from zero to its value — on load and whenever the range changes
    (`replay`). Quick and eased (ease-out, ~0.7s); every frame is a whole number in the figure's own
    format, so separators never jump. Reduced motion: the value at once. */
-function CountUp({value, replay, suffix = '', duration = 700}){
+/* Motion (2026-12-04): 400 ms; a figure that changes (the date filter) counts from what it showed
+   to its new value, not from 0 — from 0 only as the card first appears. */
+function CountUp({value, replay, suffix = '', duration = 400}){
   const [v, setV] = React.useState(0);
+  const cur = React.useRef(0);
   React.useEffect(() => {
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if(reduce || !value){ setV(value || 0); return; }
+    const to = value || 0, from = cur.current;
+    if(reduce || from === to){ cur.current = to; setV(to); return; }
     // A ~60fps timer, not requestAnimationFrame — that pauses in background tabs and some frames,
-    // which would leave the figure at 0; the timer always lands on the value.
+    // which would leave the figure part-way; the timer always lands on the value.
     const t0 = performance.now();
     let timer;
-    const step = () => { const p = Math.min(1, (performance.now() - t0) / duration); setV(value * (1 - Math.pow(1 - p, 3))); if(p < 1) timer = setTimeout(step, 16); };
-    setV(0); timer = setTimeout(step, 16);
+    const step = () => { const p = Math.min(1, (performance.now() - t0) / duration), x = from + (to - from) * (1 - Math.pow(1 - p, 3)); cur.current = x; setV(x); if(p < 1) timer = setTimeout(step, 16); };
+    timer = setTimeout(step, 16);
     return () => clearTimeout(timer);
   }, [value, replay]);
   return <>{formatAmount(Math.round(v))}{suffix}</>;
@@ -544,7 +548,7 @@ function SpringAsk({onAsk, placeholder = 'Ask Spring what’s wrong and what can
   return (
     <div onClick={()=>ref.current && ref.current.focus()} data-no-dictation="1" style={{background:'#fff', borderRadius:18, border:`1px solid ${focus ? '#C9CCD3' : T.borderStrong}`,
       boxShadow: focus ? '0 0 0 4px rgba(58,91,249,.08), 0 8px 24px rgba(16,24,40,.06)' : '0 2px 10px rgba(16,24,40,.04)', padding:'18px 20px 12px', cursor:'text',
-      transition:'border-color 140ms, box-shadow 140ms'}}>
+      transition:'border-color var(--hof-fast) var(--hof-out), box-shadow var(--hof-fast) var(--hof-out)'}}>
       <div style={{display:'flex', alignItems:'flex-start', gap:12}}>
         <span style={{width:28, height:28, borderRadius:8, border:`1px solid ${T.borderStrong}`, background:'#fff', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, marginTop:1}}>
           <img src="assets/brand/spring-logo.svg" alt="Spring" width={18} height={9} style={{display:'block'}}/>
@@ -564,8 +568,10 @@ function SpringAsk({onAsk, placeholder = 'Ask Spring what’s wrong and what can
 /* KPIs / Graph — the view switcher (top right): icon segments, the active one filled. */
 function DashViewSwitch({value, onChange}){
   const opts = [{id:'kpis', icon:'dashboard', label:'KPIs'}, {id:'graph', icon:'analytical', label:'Graph'}];
+  const row = React.useRef(null);
+  usePillSlide(row, value);   // the selected segment's ground glides (motion.jsx)
   return (
-    <div role="radiogroup" aria-label="Dashboard view" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
+    <div ref={row} role="radiogroup" aria-label="Dashboard view" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
       {opts.map(o => {
         const on = value === o.id;
         return (
@@ -1138,7 +1144,7 @@ function DashWidgetGrid({items, ctx, arrange}){
           <div key={w.id} ref={live.register(w.id)} {...(arrange ? live.itemProps(w.id) : {})}
             style={{gridColumn:`span ${Math.min(3, Math.max(1, w.width || 1))}`, gridRowEnd:`span ${h != null ? Math.max(1, Math.ceil((h + DASH_GRID_GAP) / DASH_GRID_ROW)) : 1}`,
               alignSelf:'start', minWidth:0, position:'relative', cursor: arrange ? 'grab' : undefined}}>
-            <div ref={el => { inner.current[w.id] = el; }} style={{position:'relative', borderRadius:24, opacity: dragged ? .4 : 1, transition:'opacity 120ms',
+            <div ref={el => { inner.current[w.id] = el; }} style={{position:'relative', borderRadius:24, opacity: dragged ? .4 : 1, transition:'opacity var(--hof-fast) var(--hof-out)',
               ...(arrange ? {outline:`2px dashed ${dragged ? T.attioBlue : T.borderStrong}`, outlineOffset:4} : {})}}>
               {arrange && (
                 <div style={{position:'absolute', inset:0, zIndex:2, borderRadius:22, background:'rgba(250,251,252,.55)', display:'flex', alignItems:'flex-start', justifyContent:'flex-end', padding:12}}>

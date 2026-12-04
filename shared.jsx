@@ -245,8 +245,9 @@ function RowCheckbox({checked, onChange, indeterminate}){
         border:`1.5px solid ${checked||indeterminate ? T.attioBlue : '#C1BFC6'}`,
         background: checked||indeterminate ? T.attioBlue : '#fff',
         display:'flex', alignItems:'center', justifyContent:'center',
+        transition:'background-color 160ms var(--hof-out), border-color 160ms var(--hof-out)',   // the tick draws itself (motion.jsx hof-tick)
       }}>
-      {checked && <svg width={10} height={10} viewBox="0 0 20 20" fill="none"><path d="M4 10.5L8 14.5L16 5.5" stroke="#fff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"/></svg>}
+      {checked && <svg className="hof-tick" width={10} height={10} viewBox="0 0 20 20" fill="none"><path d="M4 10.5L8 14.5L16 5.5" stroke="#fff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"/></svg>}
       {indeterminate && !checked && <div style={{width:8, height:2, background:'#fff', borderRadius:1}}/>}
     </div>
   );
@@ -296,9 +297,12 @@ function MenuShell({open, onClose, anchorRight, up, width=200, children}){
     document.addEventListener('mousedown', h);
     return ()=>document.removeEventListener('mousedown', h);
   }, [open]);
+  // Motion (2026-12-04): it grows from its trigger (140 ms) and fades away when it closes.
+  useCloseGhost(ref, open);
   if(!open) return null;
   return (
-    <div ref={ref} style={{
+    <div ref={ref} className={up ? 'hof-menu-in-up' : 'hof-menu-in'} style={{
+      transformOrigin:`${up ? 'bottom' : 'top'} ${anchorRight ? 'right' : 'left'}`,
       position:'absolute', [up ? 'bottom' : 'top']:'calc(100% + 4px)', [anchorRight?'right':'left']:0, width,
       background:'#fff', border:`1px solid ${T.border}`, borderRadius:10,
       /* Opened last, on top (useFloatZ) — e.g. Save View over the filter panel. */
@@ -322,7 +326,7 @@ function MenuItem({icon, label, onClick, danger, disabled}){
         display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6,
         fontSize:13, color: disabled ? T.gray400 : danger ? T.red : '#1A1A1A',
         cursor: disabled ? 'default' : 'pointer',
-        background: h && !disabled ? T.headerBg : 'transparent',
+        background: h && !disabled ? T.headerBg : 'transparent', transition:'background-color var(--hof-fast) var(--hof-out)',
       }}>
       {icon}<span title={typeof label === 'string' ? label : undefined} style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{label}</span>
     </div>
@@ -342,9 +346,10 @@ function ActionsMenu({title = 'Actions', width = 196, height = 200, visible = tr
   const menuRef = React.useRef(null);
   const open = () => {
     const r = btnRef.current.getBoundingClientRect();
-    const top = window.innerHeight - r.bottom < height + 8 ? Math.max(8, r.top - height - 4) : r.bottom + 4;
-    setPos({top, left:Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))});
+    const up = window.innerHeight - r.bottom < height + 8, top = up ? Math.max(8, r.top - height - 4) : r.bottom + 4;
+    setPos({top, up, left:Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))});
   };
+  useCloseGhost(menuRef, !!pos);
   const close = () => setPos(null);
   React.useEffect(()=>{
     if(!pos) return;
@@ -363,7 +368,7 @@ function ActionsMenu({title = 'Actions', width = 196, height = 200, visible = tr
         <Icon name="moreDots" size={15} color={T.attioMuted}/>
       </button>
       {pos && ReactDOM.createPortal(
-        <div ref={menuRef} onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:pos.top, left:pos.left, width, zIndex:z,
+        <div ref={menuRef} className={pos.up ? 'hof-menu-in-up' : 'hof-menu-in'} onMouseDown={e=>e.stopPropagation()} style={{transformOrigin:`${pos.up ? 'bottom' : 'top'} right`, position:'fixed', top:pos.top, left:pos.left, width, zIndex:z,
           background:'#fff', border:`1px solid ${T.border}`, borderRadius:10, padding:6,
           boxShadow:'0 4px 16px rgba(16,24,40,.12)', fontWeight:400, textAlign:'left'}}>
           {children(close)}
@@ -376,14 +381,14 @@ const menuDivider = <div style={{height:1, background:T.border, margin:'4px 2px'
 /* "+ New <thing>" — every list's create button (2026-11-18: named, not a bare +): filled, the
    toolbar's height. `children`: a menu under it (several things to create). */
 function NewButton({label, onClick, title}){
-  return <button onClick={onClick} title={title || label} aria-label={title || label} style={{display:'inline-flex', alignItems:'center', gap:6, height:32, padding:'0 12px', border:'none', borderRadius:8,
+  return <button className="hof-press" onClick={onClick} title={title || label} aria-label={title || label} style={{display:'inline-flex', alignItems:'center', gap:6, height:32, padding:'0 12px', border:'none', borderRadius:8,
     background:T.black, color:'#fff', fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer', flexShrink:0, whiteSpace:'nowrap'}}><Icon name="plus" size={13} color="#fff"/>{label}</button>;
 }
 /* Layout Settings entry point — the one button pattern for it (Table / Board toolbar, Contact
    Overview). */
 function ViewSettingsButton({onClick}){
   return (
-    <button onClick={onClick} style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, padding:'7px 12px', fontSize:13, color:T.gray800, cursor:'pointer', flexShrink:0}}>
+    <button className="hof-press" onClick={onClick} style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, padding:'7px 12px', fontSize:13, color:T.gray800, cursor:'pointer', flexShrink:0}}>
       <Icon name="settingsGear" size={13} color={T.gray600}/> Layout Settings
     </button>
   );
@@ -559,6 +564,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
     setActive(Math.max(0, all.findIndex(x => !x.header && same(x.value))));
   };
   const close = () => setPos(null);
+  useCloseGhost(panelRef, !!pos);   // motion: it fades away as it closes (it grows from its trigger as it opens)
   const pick = (i) => { if(!pickable(i)) return; close(); if(!same(rows[i].value) && !(rows[i].muted && !value)) onChange(rows[i].value); btnRef.current && btnRef.current.focus(); };
   React.useEffect(() => {
     if(!pos) return;
@@ -597,7 +603,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
           {loading ? <Spinner size={12} color={T.gray600}/> : <Icon name="chevDown" size={T.chevronSize} color={T.gray600}/>}</span>
       </button>
       {pos && ReactDOM.createPortal(
-        <div ref={panelRef} data-hof-floating="" role="listbox" onMouseDown={e=>{ if(e.target !== searchRef.current) e.preventDefault(); e.stopPropagation(); }}
+        <div ref={panelRef} className={pos.bottom != null ? 'hof-menu-in-up' : 'hof-menu-in'} data-hof-floating="" role="listbox" onMouseDown={e=>{ if(e.target !== searchRef.current) e.preventDefault(); e.stopPropagation(); }}
           style={{position:'fixed', top:pos.top, bottom:pos.bottom, left:pos.left, width:pos.width, maxHeight:PANEL_MAX, zIndex:z, boxSizing:'border-box', display:'flex', flexDirection:'column',
             background:'#fff', border:`1px solid ${T.border}`, borderRadius:10, padding:6, boxShadow:'0 4px 16px rgba(16,24,40,.12)', fontFamily:"'DM Sans', sans-serif"}}>
           {withSearch && <div style={{position:'relative', marginBottom:4, flexShrink:0}}>
@@ -629,7 +635,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
 /* ── Loading (2026-11-19, from the dev build; shown only where something really loads) ──
    Spinner: the CircleNotch, turning — in a button while it works (StCta / StSecondary `busy`), in
    place of a dropdown's chevron, a pager arrow. SkeletonLines: grey rounded lines 12px tall, 10px
-   apart, of uneven widths, softly pulsing — in place of every "Loading…". LoadingBar: a 2px blue
+   apart, of uneven widths, a soft sheen passing over them (2026-12-04, motion.jsx hof-shimmer) — in place of every "Loading…". LoadingBar: a 2px blue
    bar along the top of a list, a 40%-wide segment sweeping across every 1.1s, shown after 150ms.
    For anyone who prefers reduced motion, they keep still. */
 if(!document.getElementById('hof-loading-css')){
@@ -652,7 +658,7 @@ const SKELETON_WIDTHS = [92, 78, 86, 64, 88, 72];
 function SkeletonLines({lines = 3, style}){
   return (
     <div role="status" aria-label="Loading" style={{display:'flex', flexDirection:'column', gap:10, ...style}}>
-      {Array.from({length:lines}, (_, i) => <div key={i} className="hof-pulse" style={{height:12, borderRadius:6, background:'#EEEEF0', width:`${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}%`}}/>)}
+      {Array.from({length:lines}, (_, i) => <div key={i} className="hof-shimmer" style={{height:12, borderRadius:6, background:'#EEEEF0', width:`${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}%`}}/>)}
     </div>
   );
 }
@@ -886,7 +892,7 @@ const Req = () => <span aria-hidden="true" style={{color:T.red}}> *</span>;
 const SPRING = {tint:'#FFF7F0', line:'#FBE2CC', soft:'#FDEBDD', accent:'#F07B1A', deep:'#9A4A0C'};
 const SpringMark = ({w = 20}) => <img src="assets/brand/spring-logo.svg" alt="" width={w} height={w / 2} style={{display:'block', flexShrink:0}}/>;
 function SpringButton({label = 'Ask Spring', onClick, disabled}){
-  return <button type="button" onClick={onClick} disabled={disabled}
+  return <button type="button" className="hof-press" onClick={onClick} disabled={disabled}
     style={{display:'inline-flex', alignItems:'center', gap:8, height:32, padding:'0 12px', borderRadius:8, border:`1px solid ${SPRING.line}`, background:SPRING.tint,
       color:T.attioText, fontSize:13, fontWeight:500, fontFamily:'inherit', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? .5 : 1, whiteSpace:'nowrap', flexShrink:0}}>
     <SpringMark w={20}/>{label}</button>;

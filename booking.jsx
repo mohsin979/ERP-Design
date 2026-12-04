@@ -456,7 +456,7 @@ function BookingPagePreview({link, onClose}){
   return (
     <PageSidePanel title="Booking Page" onClose={onClose}>
       {doc == null ? <div style={{padding:24}}><SkeletonLines lines={6}/></div>
-        : doc ? <iframe title="Booking page" srcDoc={doc} sandbox="allow-scripts allow-forms" style={{flex:1, width:'100%', border:'none'}}/>
+        : doc ? <iframe className="hof-fade-in-slow" title="Booking page" srcDoc={doc} sandbox="allow-scripts allow-forms" style={{flex:1, width:'100%', border:'none'}}/>
         : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>The booking page couldn’t be opened.</div>}
     </PageSidePanel>
   );
@@ -525,7 +525,8 @@ function BookingLinkSettings({data, setData}){
     setSt(s => ({...s, tunnel:res}));
     if(start && !res.running) say(res.error || 'Sharing could not start');
   };
-  const copy = () => { try { const p = navigator.clipboard.writeText(url); if(p && p.catch) p.catch(() => {}); } catch(e){} say('Link copied'); };
+  const [copiedLink, flagCopied] = useBriefFlag();   // Copy Link shows a check for 1.2 s (motion, 2026-12-04)
+  const copy = () => { try { const p = navigator.clipboard.writeText(url); if(p && p.catch) p.catch(() => {}); } catch(e){} flagCopied(); say('Link copied'); };
   return head(dirty ? <><StSecondary label="Cancel" onClick={()=>{ setHours(null); setWords(null); }}/>
       <StCta label="Save" disabled={!valid} busy={busy === 'hours'} onClick={()=>save({hours:draft, heading:wordsDraft.heading.trim(), title:wordsDraft.title.trim()}, 'hours')}/></> : null,
     <div style={{display:'flex', flexDirection:'column', gap:28, maxWidth:560}}>
@@ -539,7 +540,7 @@ function BookingLinkSettings({data, setData}){
       {on && <div style={{display:'flex', flexDirection:'column', gap:10}}>
         <div style={{display:'flex', alignItems:'center', gap:8}}>
           <input readOnly value={url} aria-label="Booking link" onFocus={e=>e.target.select()} style={{...stInput, flex:1, minWidth:0, cursor:'text', color:T.attioText}}/>
-          <StSecondary label="Copy Link" onClick={copy}/>
+          <StSecondary label="Copy Link" onClick={copy} done={copiedLink}/>
         </div>
         {st.design ? <div style={{display:'flex', alignItems:'center', minHeight:29}}>{textAction('Preview Page', ()=>setPreview(true))}</div>
           : cloud ? <div style={{display:'flex', alignItems:'center', minHeight:29}}>

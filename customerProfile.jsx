@@ -488,7 +488,7 @@ function PfRunProgress({current, total, onBack}){
       </button>
       <span style={{fontSize:14, fontWeight:600, color:T.attioText, fontVariantNumeric:'tabular-nums', minWidth:16}}>{current}</span>
       <div style={{flex:1, height:3, borderRadius:9999, background:T.attioLine, overflow:'hidden'}}>
-        <div style={{height:3, width:`${(current / Math.max(1, total)) * 100}%`, background:T.attioText, borderRadius:9999, transition:'width 220ms ease'}}/>
+        <div style={{height:3, width:`${(current / Math.max(1, total)) * 100}%`, background:T.attioText, borderRadius:9999, transition:'width var(--hof-base) var(--hof-inout)'}}/>
       </div>
       <span style={{fontSize:14, color:T.attioMuted, fontVariantNumeric:'tabular-nums', minWidth:16, textAlign:'right'}}>{total}</span>
     </div>
@@ -812,10 +812,10 @@ function CustomerProfileTab({contact}){
               style={{height:26, padding:'0 10px', borderRadius:9999, border:`1px solid ${on ? T.black : T.borderStrong}`, background: on ? T.black : '#fff',
                 color: on ? '#fff' : T.gray800, fontSize:12.5, fontWeight:500, cursor:'pointer', fontFamily:'inherit'}}>{f.name}</button>; })}
         </div>
-        {can('create') && <button onClick={()=>setEnabling(true)} title="Customer Profile Settings" aria-label="Customer Profile Settings" style={toolbarIconButton}>
+        {can('create') && <button className="hof-press" onClick={()=>setEnabling(true)} title="Customer Profile Settings" aria-label="Customer Profile Settings" style={toolbarIconButton}>
           <Icon name="settingsGear" size={14} color={T.gray800}/></button>}
         <span style={{flex:1}}/>
-        {current && can('edit') && <button onClick={()=>setMode('edit')} title="Edit customer profile" aria-label="Edit customer profile" style={toolbarIconButton}><Icon name="edit" size={14} color={T.gray800}/></button>}
+        {current && can('edit') && <button className="hof-press" onClick={()=>setMode('edit')} title="Edit customer profile" aria-label="Edit customer profile" style={toolbarIconButton}><Icon name="edit" size={14} color={T.gray800}/></button>}
         {current && can('run') && <StCta label="Run Customer Profile" onClick={()=>setMode('run')}/>}
       </div>
       {current ? (

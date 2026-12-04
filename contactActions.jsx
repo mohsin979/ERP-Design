@@ -36,16 +36,20 @@ const contactCopyText = (c) => [c.name, c.phone, c.email].filter(Boolean).join('
 /* `action`: an optional link after the message ({label, onClick}), e.g. Open deal. Every toast
    stays TOAST_MS (one with an action TOAST_ACTION_MS, time to reach it). */
 const TOAST_MS = 2500, TOAST_ACTION_MS = 5000;
+/* Motion (2026-12-04): a toast rises and fades in (200 ms) and fades away as it goes. */
 function CopyToast({message, action}){
+  const box = React.useRef(null);
+  useCloseGhost(box, !!message, [{opacity:1}, {opacity:0}], 160);
   if(!message) return null;
   return (
-    <div style={{
-      position:'fixed', left:'50%', bottom:28, transform:'translateX(-50%)', zIndex:120,
+    <div style={{position:'fixed', left:'50%', bottom:28, transform:'translateX(-50%)', zIndex:120, pointerEvents: action ? 'auto' : 'none'}}>
+    <div ref={box} key={message} className="hof-rise-in" style={{
       background:T.attioText, color:'#fff', fontSize:12.5, padding:'8px 14px', borderRadius:8,
-      boxShadow:'0 8px 20px rgba(16,24,40,.2)', pointerEvents: action ? 'auto' : 'none',
+      boxShadow:'0 8px 20px rgba(16,24,40,.2)', zIndex:120,
       display:'flex', alignItems:'center', gap:12,
     }}>{message}
       {action && <button onClick={action.onClick} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:12.5, fontWeight:600, color:'#fff', textDecoration:'underline', textUnderlineOffset:2, fontFamily:'inherit'}}>{action.label}</button>}
+    </div>
     </div>
   );
 }

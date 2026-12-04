@@ -133,8 +133,10 @@ function activityFilterRows(entries){
 /* The second navigation level (Emails, Meetings): smaller pills under the toolbar — what the
    first level shows, by record type. */
 function SubPills({items, active, onSelect}){
+  const row = React.useRef(null);
+  usePillSlide(row, active);   // the selected pill's ground glides (motion.jsx)
   return (
-    <div role="tablist" style={{display:'flex', flexWrap:'wrap', gap:6, padding:'0 24px 10px'}}>
+    <div ref={row} role="tablist" style={{display:'flex', flexWrap:'wrap', gap:6, padding:'0 24px 10px'}}>
       {items.map(it => { const on = it.id === active;
         return <button key={it.id} role="tab" aria-selected={on} onClick={()=>onSelect(it.id)}
           style={{height:26, padding:'0 10px', borderRadius:9999, border:`1px solid ${on ? T.black : T.borderStrong}`, background: on ? T.black : '#fff',
@@ -174,8 +176,10 @@ const RECORD_TAB_PRIMARY = {
 // `inset` 'page': the Tools pages' wider side padding.
 // `right`: what sits at the row's right (a record tab's Add — the pills are its first row since 2026-11-26).
 function SecondaryPills({items, active, onSelect, inset, right}){
+  const row = React.useRef(null);
+  usePillSlide(row, active);   // the selected pill's ground glides (motion.jsx)
   // Clear of the toolbar's line above them (Mohsin 2026-11-23: they stuck to it).
-  return <div role="tablist" style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:8, padding: inset === 'page' ? '12px 20px 12px' : right ? '12px 16px 0' : '12px 16px 4px'}}>
+  return <div ref={row} role="tablist" style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:8, padding: inset === 'page' ? '12px 20px 12px' : right ? '12px 16px 0' : '12px 16px 4px'}}>
     {items.map(it => <button key={it.id} role="tab" aria-selected={it.id === active} onClick={()=>onSelect(it.id)} style={viewPillStyle(it.id === active)}>
       {/* A Spring feature carries Spring's logo (Call Reviews). */}
       {it.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{it.name}</button>)}

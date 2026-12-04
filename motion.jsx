@@ -1,0 +1,293 @@
+/* HOF Pulse ERP — Motion (2026-12-04, Mohsin: "polished interaction … smooth and contemporary",
+   the 30 enhancements he kept on the Pulse Motion Demo page).
+
+   One motion system for the whole product. Rules:
+     · fast — most moves are 120–240 ms; nothing makes anyone wait;
+     · things decelerate as they arrive (`out`) and leave a little faster than they came;
+     · a menu grows from its trigger; a side panel comes from the right; a toast rises;
+     · nothing loops but loading and Spring thinking;
+     · keyboard repetition (arrow keys in a menu) never animates;
+     · the system's Reduce Motion turns all of it off (CSS below; JS through `motionAnimate`);
+     · only transform, opacity and colour move (smooth on slower laptops).
+   Speeds: fast 120 ms, base 200 ms, slow 320 ms; curves: `out` (arriving) and `inout` (moving
+   across). CSS custom properties --hof-fast / --hof-base / --hof-slow / --hof-out / --hof-inout.
+
+   What it gives the rest of the code (loaded right after shared.jsx):
+     · classes: hof-press (a button shrinks to 97% while held), hof-fade-in (page content, 120 ms),
+       hof-panel-in (a side panel slides in from the right, 240 ms), hof-modal-in with its
+       hof-backdrop-in / hof-card-in, hof-menu-in / hof-menu-in-up (from the trigger, 140 ms),
+       hof-rise-in (a toast, 200 ms), hof-shimmer (a skeleton's sheen, 1.4 s), hof-fill (a progress
+       bar filling, 400 ms), hof-text-shimmer (Spring's "Reading…", 1.2 s);
+     · a keyboard focus ring (focus-visible only) and hover colours that fade (120 ms) on buttons,
+       tabs, menu items and rows;
+     · motionAnimate(el, frames, opts) — Element.animate unless Reduce Motion;
+     · useExitGhost(ref, frames, ms) — on unmount, a still copy of the element animates out (a
+       panel sliding away, a modal fading) — the callers don't keep anything mounted;
+     · useCloseGhost(ref, open) — the same when `open` ends in a component that stays (a menu, a toast);
+     · hof-tick — a checkbox's tick drawing itself (160 ms);
+     · useFlashOnChange(ref, value, identity) — a value that changed flashes light blue (600 ms);
+     · useBump(ref, value, frames, ms) — an element moves once when a value changes (bell, badges);
+     · useCountUp(number) — a number counting to its new value (400 ms);
+     · Collapse({open}) — an accordion's body opening and closing by height (200 ms);
+     · useListMotion(ref, key, opts) — in a list whose items carry data-motion-id: new items fade
+       in, the others glide to their new places, removed ones fade away (200 ms; boards 300 ms);
+     · SlidingIndicator — a tab's underline or a pill's fill gliding to the selected one (200 ms). */
+
+const MOTION = {fast:120, base:200, slow:320, out:'cubic-bezier(.2,.8,.2,1)', inout:'cubic-bezier(.4,0,.2,1)'};
+const reduceMotion = () => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch(e){ return false; } };
+// Element.animate, unless the person asked for less motion. → the Animation, or null.
+const motionAnimate = (el, frames, opts) => { if(!el || !el.animate || reduceMotion()) return null; try { return el.animate(frames, opts); } catch(e){ return null; } };
+
+if(!document.getElementById('hof-motion-css')){
+  const st = document.createElement('style'); st.id = 'hof-motion-css';
+  st.textContent = [
+    `:root{--hof-fast:${MOTION.fast}ms;--hof-base:${MOTION.base}ms;--hof-slow:${MOTION.slow}ms;--hof-out:${MOTION.out};--hof-inout:${MOTION.inout}}`,
+    // Hover colours fade instead of snapping (an inline transition of the element's own wins).
+    `button,a,[role="tab"],[role="row"],[role="radio"],[data-hof-hover]{transition-property:background-color,border-color,color,box-shadow,opacity;transition-duration:var(--hof-fast);transition-timing-function:var(--hof-out)}`,
+    // Press feedback.
+    `.hof-press{transition:transform var(--hof-fast) var(--hof-out),background-color var(--hof-fast) var(--hof-out),border-color var(--hof-fast) var(--hof-out),color var(--hof-fast) var(--hof-out)}`,
+    `.hof-press:not(:disabled):active{transform:scale(.97)}`,
+    // The keyboard focus ring: only from the keyboard, over any inline outline:none.
+    `:where(button,a,[role="button"],[role="tab"],[role="switch"],[role="radio"],[role="checkbox"],[role="menuitem"],[role="option"],[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid rgba(24,105,236,.45)!important;outline-offset:2px;transition:outline-offset var(--hof-fast) var(--hof-out)}`,
+    // Surfaces arriving.
+    `@keyframes hof-fade-in{from{opacity:0}}.hof-fade-in{animation:hof-fade-in var(--hof-fast) var(--hof-out)}.hof-fade-in-slow{animation:hof-fade-in 160ms var(--hof-out)}`,
+    `@keyframes hof-panel-in{from{transform:translateX(100%)}}.hof-panel-in{animation:hof-panel-in 240ms var(--hof-out)}`,
+    `@keyframes hof-backdrop-in{from{opacity:0}}.hof-backdrop-in{animation:hof-backdrop-in 180ms var(--hof-out)}`,
+    `@keyframes hof-card-in{from{opacity:0;transform:scale(.96)}}.hof-card-in{animation:hof-card-in 180ms var(--hof-out)}`,
+    `@keyframes hof-menu-in{from{opacity:0;transform:translateY(-4px) scale(.98)}}.hof-menu-in{transform-origin:top center;animation:hof-menu-in 140ms var(--hof-out)}`,
+    `@keyframes hof-menu-in-up{from{opacity:0;transform:translateY(4px) scale(.98)}}.hof-menu-in-up{transform-origin:bottom center;animation:hof-menu-in-up 140ms var(--hof-out)}`,
+    `@keyframes hof-rise-in{from{opacity:0;transform:translateY(8px)}}.hof-rise-in{animation:hof-rise-in var(--hof-base) var(--hof-out)}`,
+    // Loading and filling.
+    `@keyframes hof-shimmer{from{background-position:100% 0}to{background-position:0 0}}`,
+    `.hof-shimmer{background:linear-gradient(90deg,#EEEEF0 0%,#EEEEF0 35%,#F7F7F9 50%,#EEEEF0 65%,#EEEEF0 100%)!important;background-size:300% 100%!important;animation:hof-shimmer 1.4s linear infinite}`,
+    `@keyframes hof-fill{from{transform:scaleX(0)}}.hof-fill{transform-origin:left center;animation:hof-fill 400ms var(--hof-out)}`,
+    // A sheen passing once over a card while it refreshes (Smart Summary, 900 ms).
+    `@keyframes hof-glint{to{transform:translateX(350%)}}.hof-glint{position:absolute;top:0;bottom:0;left:-40%;width:40%;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,236,220,.85),rgba(255,255,255,0));pointer-events:none;animation:hof-glint 900ms ease-in-out forwards}`,
+    // A checkbox's tick draws itself (160 ms).
+    `@keyframes hof-tick{from{stroke-dashoffset:24}}.hof-tick path{stroke-dasharray:24;animation:hof-tick 160ms var(--hof-out)}`,
+    `.hof-text-shimmer{background:linear-gradient(90deg,#6B6A70 0%,#6B6A70 35%,#F07B1A 50%,#6B6A70 65%,#6B6A70 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:hof-shimmer 1.2s linear infinite}`,
+    // Reduce Motion: everything still.
+    `@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.hof-text-shimmer{color:#6B6A70;background:none}}`,
+  ].join('');
+  document.head.appendChild(st);
+}
+
+/* A still copy of `node` (still in the page or just taken out of it) where it stood (`r`), animating
+   out and then removed — never left behind (a tab in the background pauses animations). */
+function ghostOut(node, r, z, frames, ms){
+  if(!node || !r || !r.width || !r.height || reduceMotion() || !node.animate) return;
+  const g = node.cloneNode(true);
+  g.removeAttribute('id'); g.setAttribute('aria-hidden', 'true'); g.inert = true;
+  Object.assign(g.style, {position:'fixed', left:`${r.left}px`, top:`${r.top}px`, width:`${r.width}px`, height:`${r.height}px`, right:'auto', bottom:'auto', margin:'0',
+    pointerEvents:'none', zIndex: z && z !== 'auto' ? z : '200', animation:'none'});
+  document.body.appendChild(g);
+  const a = g.animate(frames, {duration:ms, easing:MOTION.out, fill:'forwards'});
+  a.onfinish = a.oncancel = () => g.remove();
+  setTimeout(() => g.remove(), ms + 400);
+}
+/* On unmount, a still copy of the element animates out (`frames`, `ms`) where it stood — a panel
+   sliding away, a modal fading. Nothing for an element not on screen. */
+function useExitGhost(ref, frames, ms = 160){
+  const live = React.useRef(null); live.current = {frames, ms};
+  React.useLayoutEffect(() => () => {
+    const el = ref.current; if(!el || !el.isConnected) return;
+    ghostOut(el, el.getBoundingClientRect(), getComputedStyle(el).zIndex, live.current.frames, live.current.ms);
+  }, []);
+}
+/* The same for an element shown while `open` (a menu, a toast) in a component that stays mounted:
+   when `open` ends, a still copy fades out where it last stood (100 ms). */
+function useCloseGhost(ref, open, frames = [{opacity:1}, {opacity:0}], ms = 100){
+  const last = React.useRef(null), live = React.useRef(null); live.current = {frames, ms};
+  React.useLayoutEffect(() => { const el = ref.current; if(open && el) last.current = {node:el, rect:el.getBoundingClientRect(), z:el.style.zIndex}; });
+  React.useLayoutEffect(() => { if(!open) return; return () => { const l = last.current; last.current = null; if(l) ghostOut(l.node, l.rect, l.z, live.current.frames, live.current.ms); }; }, [open]);
+}
+
+/* A value that changed flashes a soft light blue (600 ms) — an edit in place, a bulk action, a
+   workflow's change. `identity`: what the value belongs to (a cell reused for another record doesn't flash). */
+const FLASH_FRAMES = [{backgroundColor:'rgba(24,105,236,.16)'}, {backgroundColor:'rgba(24,105,236,.16)', offset:.25}, {backgroundColor:'rgba(24,105,236,0)'}];
+function useFlashOnChange(ref, value, identity){
+  const prev = React.useRef(null);
+  const key = typeof value === 'string' || typeof value === 'number' || value == null ? String(value ?? '') : JSON.stringify(value);
+  React.useEffect(() => {
+    const was = prev.current; prev.current = {key, identity};
+    if(!was || was.identity !== identity || was.key === key) return;
+    motionAnimate(ref.current, FLASH_FRAMES, {duration:600, easing:'ease-out'});
+  }, [key, identity]);
+}
+/* An element moving once when `value` changes (not when it first shows): the bell's swing, a badge's pop. */
+const BUMP_POP = [{transform:'scale(1)'}, {transform:'scale(1.25)'}, {transform:'scale(1)'}];
+const BELL_SWING = [{transform:'rotate(0)'}, {transform:'rotate(14deg)'}, {transform:'rotate(-10deg)'}, {transform:'rotate(6deg)'}, {transform:'rotate(-3deg)'}, {transform:'rotate(0)'}];
+function useBump(ref, value, frames = BUMP_POP, ms = 220, only){
+  const prev = React.useRef(value);
+  React.useEffect(() => { const was = prev.current; prev.current = value; if(was === value || (only && !only(was, value))) return; motionAnimate(ref.current, frames, {duration:ms, easing:MOTION.out}); }, [value]);
+}
+/* A number counting from what it showed to its new value (400 ms, decelerating). → the number to show (not rounded). */
+function useCountUp(target, ms = 400){
+  const [shown, setShown] = React.useState(target);
+  const now = React.useRef(target), raf = React.useRef(0), first = React.useRef(true);
+  React.useEffect(() => {
+    if(first.current){ first.current = false; return; }
+    cancelAnimationFrame(raf.current);
+    const from = now.current;
+    if(typeof target !== 'number' || !isFinite(target) || typeof from !== 'number' || !isFinite(from) || reduceMotion()){ now.current = target; setShown(target); return; }
+    const t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3), v = from + (target - from) * e; now.current = v; setShown(k < 1 ? v : target); if(k < 1) raf.current = requestAnimationFrame(step); };
+    raf.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf.current);
+  }, [target]);
+  return shown;
+}
+/* An accordion's body: opens and closes by height (200 ms); closed, it isn't rendered. */
+function Collapse({open, children, style}){
+  const ref = React.useRef(null), anim = React.useRef(null), first = React.useRef(true);
+  const [mounted, setMounted] = React.useState(!!open);
+  if(open && !mounted) setMounted(true);
+  React.useLayoutEffect(() => {
+    if(first.current){ first.current = false; return; }
+    const el = ref.current; if(!el) return;
+    if(anim.current){ anim.current.cancel(); anim.current = null; }
+    if(reduceMotion() || !el.animate){ if(!open) setMounted(false); return; }
+    const h = el.scrollHeight;
+    el.style.overflow = 'hidden';
+    const a = el.animate(open ? [{height:'0px', opacity:0}, {height:`${h}px`, opacity:1}] : [{height:`${h}px`, opacity:1}, {height:'0px', opacity:0}], {duration:MOTION.base, easing:MOTION.inout});
+    anim.current = a;
+    a.onfinish = () => { anim.current = null; el.style.overflow = ''; if(!open) setMounted(false); };
+  }, [open]);
+  return mounted ? <div ref={ref} style={style}>{children}</div> : null;
+}
+/* A list whose items carry data-motion-id (`key` changes when the items do): new items fade in, the
+   others glide to their new places, removed ones fade away where they stood. `opts.x`: items may move
+   sideways too (a board's columns); `opts.ms`: 200, a board's 300; `opts.enter`: false — no fade-in;
+   `opts.attr`: another id attribute (data-act-id); `opts.skip()`: ids left alone (a card being dropped). */
+function useListMotion(ref, key, opts = {}){
+  const before = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const box = ref.current; if(!box) return;
+    const boxRect = box.getBoundingClientRect(), shown = boxRect.width > 0;
+    const attr = opts.attr || 'data-motion-id';
+    const items = [...box.querySelectorAll(`[${attr}]`)];
+    // Where each item stands in its list's content (scrolling a list moves nothing), and on screen.
+    const at = (el) => { const r = el.getBoundingClientRect(); let sx = 0, sy = 0;
+      for(let n = el.parentElement; n; n = n.parentElement){ sx += n.scrollLeft; sy += n.scrollTop; if(n === box) break; }
+      return {x:r.left - boxRect.left + sx, y:r.top - boxRect.top + sy, w:r.width, h:r.height, vx:r.left, vy:r.top}; };
+    const now = new Map(items.map(el => [el.getAttribute(attr), {el, r:at(el)}]));
+    const was = before.current;
+    before.current = now;
+    if(!was || !shown || reduceMotion()) return;
+    const ms = opts.ms || MOTION.base, skip = new Set((opts.skip && opts.skip()) || []);
+    now.forEach(({el, r}, id) => {
+      if(skip.has(id)) return;
+      const old = was.get(id);
+      if(!old){ if(opts.enter !== false) motionAnimate(el, [{opacity:0, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}], {duration:ms, easing:MOTION.out}); return; }
+      const dx = opts.x ? old.r.x - r.x : 0, dy = old.r.y - r.y;
+      if(Math.abs(dx) > 1 || Math.abs(dy) > 1) motionAnimate(el, [{transform:`translate(${dx}px, ${dy}px)`}, {transform:'none'}], {duration:ms, easing:MOTION.out});
+    });
+    was.forEach(({el, r}, id) => {
+      if(now.has(id) || skip.has(id) || opts.exit === false) return;
+      const g = el.cloneNode(true); g.removeAttribute(attr); g.setAttribute('aria-hidden', 'true'); g.inert = true;
+      Object.assign(g.style, {position:'fixed', left:`${r.vx}px`, top:`${r.vy}px`, width:`${r.w}px`, height:`${r.h}px`, margin:'0', pointerEvents:'none', zIndex:'5'});
+      document.body.appendChild(g);
+      const a = g.animate([{opacity:1}, {opacity:0}], {duration:ms, easing:MOTION.out, fill:'forwards'}); a.onfinish = a.oncancel = () => g.remove(); setTimeout(() => g.remove(), ms + 400);
+    });
+  }, [key]);
+}
+/* A tab's underline or a pill's fill that glides to the selected one (200 ms). Put it inside the
+   tabs' container (position: relative); the selected tab carries data-tab-on="1". `kind`
+   'line' (a 2px underline at the bottom) or 'fill' (the selected pill's ground, behind it). */
+function SlidingIndicator({box, kind = 'line', color = '#15141B', radius = 6, inset = 0, deps}){
+  const [pos, setPos] = React.useState(null), ready = React.useRef(false);
+  const measure = React.useCallback(() => {
+    const b = box.current, el = b && b.querySelector('[data-tab-on="1"]');
+    if(!el || !el.offsetWidth){ setPos(null); return; }
+    const p = {left:el.offsetLeft, width:el.offsetWidth, top:el.offsetTop, height:el.offsetHeight};
+    setPos(o => o && o.left === p.left && o.width === p.width && o.top === p.top && o.height === p.height ? o : p);
+  }, [box]);
+  React.useLayoutEffect(measure);
+  React.useEffect(() => {
+    const b = box.current; if(!b || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure); ro.observe(b); return () => ro.disconnect();
+  }, [measure]);
+  React.useEffect(() => { if(pos && !ready.current){ const t = requestAnimationFrame(() => { ready.current = true; }); return () => cancelAnimationFrame(t); } }, [pos]);
+  if(!pos) return null;
+  const move = ready.current ? `left var(--hof-base) var(--hof-inout), width var(--hof-base) var(--hof-inout), top var(--hof-base) var(--hof-inout), height var(--hof-base) var(--hof-inout)` : 'none';
+  return kind === 'fill'
+    ? <span aria-hidden="true" style={{position:'absolute', left:pos.left + inset, width:pos.width - inset * 2, top:pos.top + inset, height:pos.height - inset * 2, background:color, borderRadius:radius, transition:move, pointerEvents:'none', zIndex:0}}/>
+    : <span aria-hidden="true" style={{position:'absolute', left:pos.left, width:pos.width, bottom:0, height:2, background:color, borderRadius:2, transition:move, pointerEvents:'none'}}/>;
+}
+
+/* A tab's underline gliding from the tab that was open to the one opened (200 ms) — UtTab and the
+   record's workspace tabs. `ref`: the underline; its tab row is two levels up. */
+const TAB_LINES = new WeakMap();
+function useTabLine(ref, active){
+  React.useLayoutEffect(() => {
+    const el = ref.current, row = el && el.parentElement && el.parentElement.parentElement;
+    if(!active || !row) return;
+    const rr = row.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if(!r.width) return;
+    const now = {x:r.left - rr.left + row.scrollLeft, w:r.width}, was = TAB_LINES.get(row);
+    TAB_LINES.set(row, now);
+    if(!was || (Math.abs(was.x - now.x) < 1 && Math.abs(was.w - now.w) < 1)) return;
+    el.style.transformOrigin = 'left center';
+    motionAnimate(el, [{transform:`translateX(${was.x - now.x}px) scaleX(${was.w / now.w})`}, {transform:'none'}], {duration:MOTION.base, easing:MOTION.inout});
+  }, [active]);
+}
+/* A filled pill's ground gliding from the pill that was selected to the one selected (200 ms) — view
+   pills, secondary pills, the Table / Board switch. `row`: the pills' container; the selected pill is a
+   direct child with aria-selected / aria-checked "true" or data-tab-on="1". While it moves, a copy of the
+   pill's ground slides under the pills and the pill itself waits transparent. */
+const PILL_LAST = new WeakMap();
+function usePillSlide(rowRef, key){
+  React.useLayoutEffect(() => {
+    const row = rowRef.current; if(!row) return;
+    const el = [...row.children].find(c => c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || c.getAttribute('data-tab-on') === '1');
+    if(!el) return;
+    const rr = row.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if(!r.width) return;
+    const now = {x:r.left - rr.left + row.scrollLeft, y:r.top - rr.top + row.scrollTop, w:r.width, h:r.height}, was = PILL_LAST.get(row);
+    PILL_LAST.set(row, now);
+    if(!was || reduceMotion() || (Math.abs(was.x - now.x) < 1 && Math.abs(was.y - now.y) < 1)) return;
+    const cs = getComputedStyle(el), bg = cs.backgroundColor;
+    if(!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return;
+    const fill = document.createElement('span');
+    Object.assign(fill.style, {position:'absolute', left:`${now.x}px`, top:`${now.y}px`, width:`${now.w}px`, height:`${now.h}px`, background:bg, borderRadius:cs.borderRadius, zIndex:'0', pointerEvents:'none'});
+    const staticRow = getComputedStyle(row).position === 'static';
+    if(staticRow) row.style.position = 'relative';
+    const kids = [...row.children], kept = kids.map(c => [c, c.style.position, c.style.zIndex]);
+    kids.forEach(c => { if(getComputedStyle(c).position === 'static') c.style.position = 'relative'; c.style.zIndex = '1'; });
+    const other = kids.find(c => c !== el && c.tagName === el.tagName), was2 = {bg:el.style.backgroundColor, bc:el.style.borderColor, color:el.style.color};
+    el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('border-color', 'transparent', 'important');
+    if(other) el.style.setProperty('color', getComputedStyle(other).color, 'important');
+    row.insertBefore(fill, row.firstChild);
+    const a = fill.animate([{transform:`translate(${was.x - now.x}px, ${was.y - now.y}px)`, width:`${was.w}px`, height:`${was.h}px`}, {transform:'none', width:`${now.w}px`, height:`${now.h}px`}], {duration:MOTION.base, easing:MOTION.inout});
+    const tColor = setTimeout(() => { el.style.color = was2.color; }, MOTION.base / 2);
+    let done = false;
+    const finish = () => { if(done) return; done = true; clearTimeout(tColor); fill.remove(); el.style.backgroundColor = was2.bg; el.style.borderColor = was2.bc; el.style.color = was2.color;
+      kept.forEach(([c, p, z]) => { c.style.position = p; c.style.zIndex = z; }); if(staticRow) row.style.position = ''; };
+    a.onfinish = a.oncancel = finish; setTimeout(finish, MOTION.base + 400);
+  }, [key]);
+}
+
+/* A CRM page's content fading in as the page opens (120 ms; no slide) — app.jsx, around the pages that
+   aren't kept alive (the kept-alive record pages fade in through hof-fade-in). */
+function PageFade({page, children}){
+  const ref = React.useRef(null);
+  React.useLayoutEffect(() => { motionAnimate(ref.current, [{opacity:0}, {opacity:1}], {duration:MOTION.fast, easing:MOTION.out}); }, [page]);
+  return <div ref={ref} style={{display:'flex', flex:1, flexDirection:'column', minWidth:0, minHeight:0}}>{children}</div>;
+}
+
+/* A count badge that pops (to 125 % and back, 220 ms) when its number changes — Merge Cases,
+   Workflow Violations, the bell's unread count. */
+function PopCount({n, style}){
+  const ref = React.useRef(null);
+  useBump(ref, n, BUMP_POP, 220);
+  return <span ref={ref} style={style}>{n}</span>;
+}
+
+/* A flag that turns itself off (`ms`) — a copy button's check (1.2 s). → [on, set] */
+function useBriefFlag(ms = 1200){
+  const [on, setOn] = React.useState(false), t = React.useRef(null);
+  React.useEffect(() => () => clearTimeout(t.current), []);
+  return [on, () => { setOn(true); clearTimeout(t.current); t.current = setTimeout(() => setOn(false), ms); }];
+}
+
+Object.assign(window, {useBriefFlag, PopCount, PageFade, useTabLine, usePillSlide, MOTION, reduceMotion, motionAnimate, ghostOut, useExitGhost, useCloseGhost, FLASH_FRAMES, useFlashOnChange, BUMP_POP, BELL_SWING, useBump, useCountUp, Collapse, useListMotion, SlidingIndicator});

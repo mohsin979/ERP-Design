@@ -31,7 +31,7 @@
    owner takes its piece; another CRM branch reloads the page into it (store.jsx reloadInto).
    The last address is kept per browser (BROWSER_KEY `lastRoute`, store.jsx) — opened with no
    route, the app goes there (store.jsx `ROUTE_HASH_AT_LOAD`). Forms, modals and menus aren't
-   places. */
+   places. Every new place is told to `ROUTER.watch` (2026-12-04: Spring Everywhere's trail). */
 
 const ROUTE_REC_SLUG = {contacts:'leads', deals:'deals', customers:'customers'};
 const ROUTE_PAGE_SLUG = {contacts:'leads', myDay:'my-day', callPerformance:'call-performance'};
@@ -89,7 +89,8 @@ function formatRoute(r){
 
 /* The router: the pieces reported, the address composed from them, Back / Forward read back. */
 const ROUTER = (() => {
-  const parts = new Map(), subs = new Set();
+  const parts = new Map(), subs = new Set(), watchers = new Set();   // watchers: told of every new place (Spring Everywhere's trail)
+  const told = (r) => watchers.forEach(f => { try { f(r); } catch(e){} });
   let now = parseRoute(typeof ROUTE_HASH_AT_LOAD === 'string' ? ROUTE_HASH_AT_LOAD : window.location.hash);
   let current = null, timer = null, wantPush = false, started = false, input = 0, inputAtPush = 0;
   // A click or a key: what changes next is the person's navigation (a new entry); without one, a replacement.
@@ -127,8 +128,10 @@ const ROUTER = (() => {
       try { window.history[push ? 'pushState' : 'replaceState'](null, '', h); } catch(e){}
       if(push) inputAtPush = input;
     }
+    const moved = h !== current;
     started = true; current = h; now = parseRoute(h);
     remember(h);
+    if(moved) told(now);
   };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(flush, 60); };
   const set = (key, value, opts) => {
@@ -146,6 +149,7 @@ const ROUTER = (() => {
     current = h; now = r; inputAtPush = input; wantPush = false;
     clearTimeout(timer); timer = null;
     subs.forEach(f => { try { f(r); } catch(e){ console.warn('HOF ERP: could not open', h, e); } });
+    told(r);
     schedule();
   };
   window.addEventListener('popstate', onPop);
@@ -156,6 +160,7 @@ const ROUTER = (() => {
     // Removes a piece only while it is still `owner`'s (the next page may have reported it already).
     drop:(key, owner) => { const p = parts.get(key); if(p && (!owner || p.owner === owner)) set(key, null); },
     listen:(f) => { subs.add(f); return () => subs.delete(f); },
+    watch:(f) => { watchers.add(f); return () => watchers.delete(f); },   // every place the address takes, the person's or not
     remember,
   };
 })();

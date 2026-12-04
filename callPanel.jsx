@@ -322,7 +322,7 @@ function CallPanel({contact, onEnded, onClose, onRunProfile}){
           {phase !== 'ended' ? (
             <>
               <span style={{width:8, height:8, borderRadius:9999, background: listening ? T.red : T.attioMuted,
-                            boxShadow: listening ? `0 0 0 ${2 + level * 6}px rgba(217,45,32,.18)` : 'none', transition:'box-shadow 80ms'}}/>
+                            boxShadow: listening ? `0 0 0 ${2 + level * 6}px rgba(217,45,32,.18)` : 'none', transition:'box-shadow var(--hof-fast) var(--hof-out)'}}/>
               <span style={{color:T.attioText, fontWeight:500}}>
                 {error ? 'Live transcription unavailable' : muted ? 'Muted — not transcribing' : phase === 'live' ? 'Live transcription' : 'Waiting to connect'}
               </span>

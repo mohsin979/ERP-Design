@@ -144,7 +144,7 @@ const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties
 /* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
    Spring anywhere for the person) and a toggle for each place Spring appears. */
 const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
-  {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
+  {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}, {key:'everywhere', label:'Spring Everywhere'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
 /* ── Dashboard ── which KPIs and widgets a person may have on their dashboard, at each level
    (2026-11-17): Personal (the records they own), Team (their team's) and Company (every record).
    Per level {default, items:{<KPI or widget id>: on}} — an id not listed follows `default`, so a
@@ -1295,13 +1295,15 @@ const utInitials = (name) => name.split(' ').filter(w => w && w[0] === w[0].toUp
 /* ── Small pieces ─────────────────────────────────────────────────────────────────────── */
 
 function UtTab({icon, label, active, onClick}){
+  const line = React.useRef(null);
+  useTabLine(line, active);   // the underline glides to the tab opened (motion.jsx)
   return (
     <div onClick={onClick} style={{display:'flex', flexDirection:'column', gap:8, cursor:'pointer'}}>
       <div style={{display:'flex', alignItems:'center', gap:8, height:30, padding:'4px 12px', borderRadius:8, background: active ? T.headerBg : 'transparent'}}>
         {icon && <Icon name={icon} size={14} color={active ? T.black : T.gray600}/>}
         <span style={{fontSize:13, color: active ? T.black : T.gray600, whiteSpace:'nowrap'}}>{label}</span>
       </div>
-      <div style={{height:1, background: active ? T.black : 'transparent'}}/>
+      <div ref={line} style={{height:1, background: active ? T.black : 'transparent'}}/>
     </div>
   );
 }
@@ -1310,8 +1312,9 @@ function UtTab({icon, label, active, onClick}){
 function UtToggle({on, onChange, disabled}){
   return (
     <span role="switch" aria-checked={on} aria-disabled={disabled || undefined} onClick={disabled ? undefined : ()=>onChange(!on)} style={{width:24, height:14, borderRadius:14, padding:1.75, boxSizing:'border-box', flexShrink:0,
-      background: on ? '#0A77FF' : T.borderStrong, display:'flex', justifyContent: on ? 'flex-end' : 'flex-start', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? .5 : 1, transition:'background 120ms'}}>
-      <span style={{width:10.5, height:10.5, borderRadius:112, background:'#fff', boxShadow:'0 0.7px 2.1px rgba(16,24,40,.1)'}}/>
+      background: on ? '#0A77FF' : T.borderStrong, display:'flex', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? .5 : 1, transition:'background-color 160ms var(--hof-out)'}}>
+      {/* The knob glides (160 ms, 2026-12-04 motion). */}
+      <span style={{width:10.5, height:10.5, borderRadius:112, background:'#fff', boxShadow:'0 0.7px 2.1px rgba(16,24,40,.1)', transform: on ? 'translateX(10px)' : 'none', transition:'transform 160ms var(--hof-out)'}}/>
     </span>
   );
 }
@@ -1483,12 +1486,16 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   const viewInfo = {mode: board && st.viewMode === 'board' ? 'board' : 'table', pipelineId: board ? st.pipelineId || board.defaultPipelineId : null, rows:filtered};
   // Export (the second argument to `actions`): this view's rows and columns as CSV, named after the view.
   const exportCsv = () => ({count:exportViewCsv({schema, rows:filtered, columnOrder:st.columnOrder, search:st.search, sort:st.sort, fileName:activeView.name, mergedColumns:st.mergedColumns}), name:activeView.name});
+  // What's on screen, for Spring Everywhere (springEverywhere.jsx): this view (or the scope tab) and what it lists.
+  const springRoot = React.useRef(null), springTab = scopeTabs && (scopeTabs.items || []).find(x => x.id === scopeTabs.active);
+  useSpringScreen(springRoot, {label:springTab ? springTab.name : activeView.name, noun:schema.noun, nounPlural:schema.nounPlural, object:schema.recordObject, search:st.search, filterCount:appliedFilterCount,
+    rows:() => viewRowsOf(rows, st.filters, st.search, schema)});
 
   return (
     <RecordSchema.Provider value={{boards:!!board, selectable:true, ...schema}}>
       {/* Edge to edge like the Contacts table: no outer border, and the page's side / bottom
           padding is cancelled so the toolbar and grid run flush to the Settings navigation. */}
-      <div style={{display:'flex', flexDirection:'column', position:'relative', flex:1, minHeight:0, ...(inset === 'settings' ? {margin:`${flushTop ? -12 : 0}px -16px -16px`} : {minWidth:0, overflow:'hidden'})}}>
+      <div ref={springRoot} style={{display:'flex', flexDirection:'column', position:'relative', flex:1, minHeight:0, ...(inset === 'settings' ? {margin:`${flushTop ? -12 : 0}px -16px -16px`} : {minWidth:0, overflow:'hidden'})}}>
         {/* The one record toolbar (contacts.jsx), as on Contacts. */}
         <RecordToolbar inset={inset} primaryViews={inset === 'settings' && !!flushTop && !searchOnly} views={searchOnly ? [] : scopeTabs ? scopeTabs.items : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={scopeTabs ? scopeTabs.active : activeViewId} onSelectView={scopeTabs ? scopeTabs.onSelect : setActiveViewId} searchPlaceholder={recordSearchLabel(schema)}
           viewControls={savedViews && <>
@@ -2660,17 +2667,17 @@ function ProfilePropsEditor({edit, view, forms, disabled, viewOnly, onChange}){
               <div key={f.id}>
                 <div onClick={flip} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'9px 12px', borderTop:line, cursor:'pointer', fontSize:13, fontWeight:500, color:T.black}}>
                   <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
-                    <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform .15s'}}/>
+                    <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>
                     <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{f.name}</span>
                   </span>
                   {box('view', ids)}{box('edit', ids)}
                 </div>
-                {on && (f.fields || []).map(fd => { const id = `${f.id}:${fd.id}`;
+                <Collapse open={on}>{(f.fields || []).map(fd => { const id = `${f.id}:${fd.id}`;
                   return (
                     <div key={id} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 12px 8px 34px', borderTop:line, fontSize:13, color:T.attioText}}>
                       <span style={{minWidth:0}}>{fd.label}</span>{box('view', [id])}{box('edit', [id])}
                     </div>
-                  ); })}
+                  ); })}</Collapse>
               </div>
             ); })}
         </div>
@@ -2837,16 +2844,16 @@ function ReportTogglesEditor({value, viewOnly, onChange}){
             {/* The group: its accordion header, and a tick per column for the whole group. */}
             <div onClick={flip} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'10px 14px', borderTop:line, cursor:'pointer', fontSize:13, fontWeight:500, color:T.black}}>
               <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
-                <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: isOpen ? 'none' : 'rotate(-90deg)', transition:'transform .15s'}}/>{g.label}
+                <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: isOpen ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>{g.label}
                 <span style={{fontWeight:400, color:T.attioMuted}}>{g.reports.length}</span></span>
               {REPORT_PERMISSION_COLS.map(c => <span key={c.key}>{box(c.key, ids)}</span>)}
             </div>
-            {isOpen && g.reports.map(r => (
+            <Collapse open={isOpen}>{g.reports.map(r => (
               <div key={r.id} style={{display:'grid', gridTemplateColumns:cols, alignItems:'center', padding:'8px 14px 8px 36px', borderTop:line, fontSize:13, color:T.attioText}}>
                 <span style={{minWidth:0}}>{r.name}</span>
                 {REPORT_PERMISSION_COLS.map(c => <span key={c.key}>{box(c.key, [r.id])}</span>)}
               </div>
-            ))}
+            ))}</Collapse>
           </div>); })}
     </div>
   );

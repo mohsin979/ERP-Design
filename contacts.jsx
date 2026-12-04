@@ -829,7 +829,7 @@ function FilterJoin({op, onChange}){
               fontSize:12, fontWeight:600, letterSpacing:.3, fontFamily:'inherit',
               background: on ? T.attioBlue : 'transparent',
               color: on ? '#fff' : T.gray600,
-              transition:'background 120ms, color 120ms',
+              transition:'background var(--hof-fast) var(--hof-out), color var(--hof-fast) var(--hof-out)',
             }}>{v}</button>
           );
         })}
@@ -973,7 +973,7 @@ function ThreeDotMenu({onMoveLeft, onMoveRight, onSortAsc, onSortDesc, onRename,
       <button onClick={(e)=>{e.stopPropagation(); setOpen(o=>!o);}} onMouseDown={e=>e.stopPropagation()} style={{
         border:'none', background:'transparent', cursor:'pointer', color:T.gray400, padding:2,
         display:'flex', alignItems:'center',
-        opacity: shown ? 1 : 0, pointerEvents: shown ? 'auto' : 'none', transition:'opacity 120ms',
+        opacity: shown ? 1 : 0, pointerEvents: shown ? 'auto' : 'none', transition:'opacity var(--hof-fast) var(--hof-out)',
       }}>
         <Icon name="moreDots" size={15}/>
       </button>
@@ -1326,13 +1326,13 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
               borderBottom:`1px solid ${T.attioLine}`,
               borderLeft: actionsFrozen && frozenRight===0
                 ? `2px solid ${stickyBorderColor}` : `1px solid ${T.attioLine}`,
-              padding:'0 12px', textAlign:'left', transition:'border-color 120ms',
+              padding:'0 12px', textAlign:'left', transition:'border-color var(--hof-fast) var(--hof-out)',
             }}>
               <span style={{fontWeight:500, color:T.attioMuted, whiteSpace:'nowrap'}}>Actions</span>
             </th>}
           </tr>
         </thead>
-        <tbody style={loading ? {opacity:.55, transition:'opacity 120ms'} : undefined}>
+        <tbody style={loading ? {opacity:.55, transition:'opacity var(--hof-fast) var(--hof-out)'} : undefined}>
           {pagedRows.map((row, rowIdx) => (
             <tr key={row.id} ref={isFocusRow(row) ? focusRowRef : undefined} {...(onRowReorder ? rowDrag.props(rowIdx) : {})}
               style={onRowReorder && rowDrag.over === rowIdx ? {background:T.blueLight} : isFocusRow(row) ? {background:VIOLATION_TONE.bg, outline:`1px solid ${VIOLATION_TONE.color}`, outlineOffset:-1} : undefined}>
@@ -1348,7 +1348,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
 
               {displayOrder.map((key, i) => { const mc = propByKey(key), merged = !!(mc && mc.merged);
                 return (
-                <td key={key} style={{
+                <FlashTd key={key} flashId={`${row.id}:${key}`} flashValue={merged ? mc.keys.map(k => row[k]) : row[key]} style={{
                   width:colWidth(key), minWidth:colWidth(key), height:ROW_H,
                   borderBottom:`1px solid ${T.attioLine}`, borderRight:`1px solid ${T.attioLine}`,
                   padding: merged ? '6px 12px' : '0 12px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis',
@@ -1364,7 +1364,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                     return <div key={k} style={{height:MERGE_LINE_H, lineHeight:`${MERGE_LINE_H}px`, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
                       ...(moneyCol(k) ? {textAlign:'right', fontVariantNumeric:'tabular-nums'} : {}),
                       color: empty ? T.attioFaint : (k==='email' || (recordObject && k==='phone') ? T.attioBlue : T.attioText)}}>{cellContent(k, row)}</div>; }) : cellContent(key, row)}
-                </td>
+                </FlashTd>
               ); })}
 
               {!noActions && <td style={{
@@ -1374,7 +1374,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                 borderBottom:`1px solid ${T.attioLine}`,
                 borderLeft: actionsFrozen && frozenRight===0
                   ? `2px solid ${stickyBorderColor}` : `1px solid ${T.attioLine}`,
-                padding:'0 12px', transition:'border-color 120ms', ...focusBg(row),
+                padding:'0 12px', transition:'border-color var(--hof-fast) var(--hof-out)', ...focusBg(row),
               }}>
                 {renderActions ? renderActions(row) : <ContactActionsMenu contact={row} {...actions}/>}
               </td>}
@@ -1923,12 +1923,21 @@ const toolbarIconButton = {width:32, height:32, display:'flex', alignItems:'cent
   border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, cursor:'pointer', flexShrink:0};
 const TOOLBAR_INSETS = {page:{row1:'16px 20px 12px', row2:'12px 20px'}, settings:{row1:'12px 16px', row2:'12px 16px'}};
 
+/* A table cell whose value flashes light blue when it changes in place — an edit, Bulk Actions, a
+   workflow (motion.jsx useFlashOnChange; a cell reused for another record doesn't flash). */
+function FlashTd({flashId, flashValue, children, ...rest}){
+  const ref = React.useRef(null);
+  useFlashOnChange(ref, flashValue, flashId);
+  return <td ref={ref} {...rest}>{children}</td>;
+}
 /* Table / Board switcher — the toolbar's segmented control. */
 function TableBoardSwitch({mode, onChange}){
+  const row = React.useRef(null);
+  usePillSlide(row, mode);   // the selected segment's ground glides (motion.jsx)
   return (
-    <div style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
+    <div ref={row} style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
       {[['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']].map(([m, icon, title]) => (
-        <button key={m} onClick={()=>onChange(m)} title={title} style={{border:'none', borderRadius:6, padding:'6px 8px', cursor:'pointer', display:'flex',
+        <button key={m} data-tab-on={mode === m ? '1' : undefined} onClick={()=>onChange(m)} title={title} style={{border:'none', borderRadius:6, padding:'6px 8px', cursor:'pointer', display:'flex',
           background: mode === m ? T.headerBg : 'transparent'}}>
           <Icon name={icon} size={15} color={mode === m ? T.gray800 : T.gray400}/>
         </button>
@@ -1941,10 +1950,11 @@ function TableBoardSwitch({mode, onChange}){
    Shown in brackets after the view's name on Contacts, Deals and Customers — "All Contacts (1,089)" —
    for every view, new ones included (decided 2026-11-16). It's the view as saved: a search or a
    filter not saved to it yet doesn't change its number. */
-const viewRowCount = (rows, filters, search, schema) => {
+const viewRowsOf = (rows, filters, search, schema) => {
   const list = applyFilters(rows, filters || EMPTY_FILTERS(), schema.filterProps), q = String(search || '').trim().toLowerCase();
-  return !q ? list.length : list.filter(r => (schema.searchKeys || CONTACTS_SCHEMA.searchKeys).some(k => String(r[k] || '').toLowerCase().includes(q))).length;
+  return !q ? list : list.filter(r => (schema.searchKeys || CONTACTS_SCHEMA.searchKeys).some(k => String(r[k] || '').toLowerCase().includes(q)));
 };
+const viewRowCount = (rows, filters, search, schema) => viewRowsOf(rows, filters, search, schema).length;
 // A view pill (the toolbar's views; also status tabs that work like them, e.g. Payment Plans' Active / Paid / Frozen).
 const viewPillStyle = (isActive) => ({
   border:`1px solid ${isActive ? T.black : T.borderStrong}`,
@@ -1996,10 +2006,12 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
 function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false}){
   const [showFilters, setShowFilters] = React.useState(false);
   const pad = TOOLBAR_INSETS[inset] || TOOLBAR_INSETS.page;
+  const pillRow = React.useRef(null);
+  usePillSlide(pillRow, activeViewId);   // the selected view pill's ground glides (motion.jsx)
   const filterButton = (<>
       {/* The modal opens where the button is, so it is anchored inside this wrapper. */}
       <div style={{position:'relative', flexShrink:0}}>
-        <button onClick={()=>setShowFilters(o=>!o)} style={{...toolbarButton,
+        <button className="hof-press" onClick={()=>setShowFilters(o=>!o)} style={{...toolbarButton,
           border:`1px solid ${appliedFilterCount ? T.attioBlue : T.borderStrong}`,
           background: appliedFilterCount ? T.blueLight : '#fff',
           color: appliedFilterCount ? T.attioBlue : T.gray800,
@@ -2019,8 +2031,8 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
   if(oneRow) return (
     <div style={{display:'flex', alignItems:'center', gap:8, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       {searchInRow && <ToolbarSearch search={search} onSearch={onSearch} placeholder={searchPlaceholder}/>}
-      <div style={{display:'flex', alignItems:'center', gap:8, flex:'0 1 auto', minWidth:0, overflowX:'auto'}}>
-        {views.map(v => <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>)}
+      <div ref={pillRow} style={{display:'flex', alignItems:'center', gap:8, flex:'0 1 auto', minWidth:0, overflowX:'auto'}}>
+        {views.map(v => <button key={v.id} data-tab-on={activeViewId === v.id ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>)}
       </div>
       {filterButton}
       <div style={{flex:1}}/>
@@ -2045,11 +2057,11 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
       </div>
     ) :
     <div style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
-      <div style={{display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
+      <div ref={pillRow} style={{display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
         {views.map(v => {
           const isActive = activeViewId === v.id;
           return (
-            <button key={v.id} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>
+            <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>
           );
         })}
       </div>
@@ -2486,6 +2498,10 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     }});
   const contactViolationMode = !!engineCtx && engineCtx.violationMode === 'contacts';
   const setContactViolationMode = (on) => engineCtx && engineCtx.setViolationMode(on ? 'contacts' : false);
+  // What's on screen, for Spring Everywhere (springEverywhere.jsx): this view and the leads it lists.
+  const springRoot = React.useRef(null);
+  useSpringScreen(springRoot, {label:activeView.name, noun:typeNoun('contacts', 'lead'), object:'contacts', search, filterCount:appliedFilterCount,
+    rows:() => viewRowsOf(filterRows, filters, search, objectSchema)});
 
   return (
     <RecordSchema.Provider value={{...objectSchema, noun:typeNoun('contacts', 'lead'), bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts',
@@ -2494,7 +2510,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           <ContactName name={r.name} onOpen={()=>openContact(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
         : key === 'referrer' && r.referrer && r.referredBy ? <HubRecordLink object={r.referredBy.object} id={r.referredBy.id} name={r.referrer}/>
         : key === 'leadStatus' && r.leadStatus ? <StatusPill status={r.leadStatus} map={STATUS_PILLS}/> : undefined}}>
-    <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, overflow:'hidden', position:'relative'}}>
+    <div ref={springRoot} style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, overflow:'hidden', position:'relative'}}>
       <RecordToolbar inset="page" views={visibleViews} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel({noun:typeNoun('contacts', 'lead')})}
         viewControls={<>
           <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
@@ -2678,5 +2694,5 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   );
 }
 
-Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
+Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, viewRowsOf, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
   TableSettingsModal, MergeColumnsModal, isMergedKey, mergedOf, ViewSettingsDrawer, ConfirmOverwriteModal, SaveAsCopyModal, applyFilters, countAppliedFilters, EMPTY_FILTERS});

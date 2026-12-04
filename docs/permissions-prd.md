@@ -206,7 +206,7 @@ Per report: **View · Download & Export · Send · Share**, grouped as Leads, De
 
 ### 4.10 Spring (the AI assistant)
 
-A master toggle, then one tick per place: Dashboard (the Ask Spring box and full-screen chat), Notes, Reports, Workflows, My Day Brief & Draft Email, Smart Summary, Call Copilot, Call Reviews, Team Call Performance, Ask Spring in Searches. Off hides Spring entirely, including My Day's Spring ordering, reasons and signals, and the answer extraction in Run Customer Profile. Dictation stays.
+A master toggle, then one tick per place: Dashboard (the Ask Spring box and full-screen chat), Notes, Reports, Workflows, My Day Brief & Draft Email, Smart Summary, Call Copilot, Call Reviews, Team Call Performance, Ask Spring in Searches, Spring Everywhere (the person's Available Everywhere switch and the floating Spring field on every page; Clear Memory with it). Off hides Spring entirely, including My Day's Spring ordering, reasons and signals, and the answer extraction in Run Customer Profile. Dictation stays.
 
 ### 4.11 Settings & Administration (one tab per Settings page)
 

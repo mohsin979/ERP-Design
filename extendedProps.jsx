@@ -109,7 +109,7 @@ function ExtendedPropertyGroups({query, renderItem, keep}){
   const [open, setOpen] = React.useState({});
   const q = (query || '').trim().toLowerCase();
   const toggle = (id) => setOpen(o => ({...o, [id]:!o[id]}));
-  const chevron = (on) => <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform 120ms ease', flexShrink:0}}/>;
+  const chevron = (on) => <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-fast) var(--hof-out)', flexShrink:0}}/>;
   const head = (id, label, count, on, sub) => (
     <button type="button" onClick={()=>toggle(id)} aria-expanded={on}
       style={{display:'flex', alignItems:'center', gap:8, width:'100%', border:'none', background:'transparent', cursor:'pointer', fontFamily:'inherit', textAlign:'left',

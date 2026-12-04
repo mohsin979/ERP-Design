@@ -347,7 +347,7 @@ function TimeClockWidget({session, setSession, bare}){
   return (
     <div style={{background:TC.bg, border: bare ? 'none' : `1px solid ${TC.border}`, borderRadius: bare ? 0 : 10, color:TC.text, overflow:'hidden'}}>
       <div style={{height:181, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:8,
-                   background:TC_STATE_BG[status], color:TC.text, transition:'background 160ms ease',
+                   background:TC_STATE_BG[status], color:TC.text, transition:'background var(--hof-base) var(--hof-out)',
                    borderBottom: TC_STATE_BG[status] === '#fff' ? `1px solid ${TC.line}` : 'none'}}>
         <span style={{fontSize:13}}>Time Clock</span>
         <span style={{fontFamily:"'Fira Sans Extra Condensed', 'DM Sans', sans-serif", fontWeight:700, fontSize:48, lineHeight:1,
@@ -390,7 +390,7 @@ function TimeClockControl({session, setSession}){
     <div ref={ref} style={{position:'relative', display:'flex'}}>
       <button title={`Time Clock · ${label}`} aria-label={`Time Clock — ${label}`} onClick={()=>setOpen(o=>!o)}
         style={{width:24, height:24, borderRadius:8, border: bg === '#fff' ? `1px solid ${TC.border}` : 'none', background:bg, boxSizing:'border-box',
-                display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', padding:0, transition:'background 160ms ease'}}>
+                display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', padding:0, transition:'background var(--hof-base) var(--hof-out)'}}>
         <Icon name="clock" size={14} color="#000"/>
       </button>
       {open && (
@@ -543,13 +543,14 @@ function HeaderRightIcons({context, session, setSession}){
       <div style={{display:'flex', alignItems:'center', gap:16, flexShrink:0}}>
         <ActingAsChip/>
         {context === 'crm' && springCan() && (
-          /* Spring, the AI assistant: its logo (designer-supplied, assets/brand/spring-logo.svg)
-             and name in a bordered chip, the height of the Time Clock control beside it. */
-          <div style={{display:'flex', alignItems:'center', gap:6, height:24, padding:'0 8px', boxSizing:'border-box',
-                       border:`1px solid ${T.borderStrong}`, borderRadius:8, background:'#fff'}}>
-            <img src="assets/brand/spring-logo.svg" alt="" width={20} height={10} style={{display:'block'}}/>
-            <span style={{fontSize:12, color:T.gray600}}>Spring</span>
-          </div>
+          /* Spring, the AI assistant: its logo (designer-supplied, assets/brand/spring-logo.svg) on an
+             icon button, the height of the Time Clock control beside it (2026-12-04: an icon, no name).
+             It opens Spring full screen on a new chat (Spring → Dashboard's, as the full screen is). */
+          <button type="button" title="Spring" aria-label="Spring" onClick={springCan('dashboard') ? ()=>openSpring('') : undefined}
+            style={{width:28, height:24, padding:0, boxSizing:'border-box', border:`1px solid ${T.borderStrong}`, borderRadius:8, background:'#fff',
+                    display:'flex', alignItems:'center', justifyContent:'center', cursor: springCan('dashboard') ? 'pointer' : 'default'}}>
+            <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'block'}}/>
+          </button>
         )}
         {/* For testing: the app as the Manager, a Team Lead or an Employee (the sample CRM's personas). */}
         {context === 'crm' && (ACTIVE_CRM.sample || isErpAdmin()) && <PersonaSwitcher/>}
@@ -624,7 +625,7 @@ function ModuleTile({tile, onClick}){
         display:'flex', alignItems:'center', justifyContent:'center',
         boxShadow: hover ? '0 8px 16px rgba(24,105,236,.18)' : '0 1px 2px rgba(16,24,40,.08)',
         transform: hover ? 'translateY(-2px) scale(1.05)' : 'none',
-        transition:'all 140ms ease',
+        transition:'all var(--hof-fast) var(--hof-out)',
       }}>
         <ModuleIcon id={tile.icon} size={26}/>
       </div>
@@ -1672,7 +1673,7 @@ function App(){
   React.useEffect(() => { if(screen === 'crm') setCrmOpened(true); }, [screen]);
   const kept = KEEP_ALIVE.filter(id => visited.has(id) || id === crmActive);
   const keepAlivePane = (id, el) => kept.includes(id) && (
-    <div key={id} style={{display: crmActive === id ? 'flex' : 'none', flex:1, flexDirection:'column', minWidth:0, minHeight:0}}>
+    <div key={id} className={crmActive === id ? 'hof-fade-in' : undefined} style={{display: crmActive === id ? 'flex' : 'none', flex:1, flexDirection:'column', minWidth:0, minHeight:0}}>
       <PageVisibleCtx.Provider value={screen === 'crm' && crmActive === id}>{el}</PageVisibleCtx.Provider></div>
   );
 
@@ -1792,6 +1793,8 @@ function App(){
         <CrmHeader session={session} setSession={setSession}/>
         {/* Spring full screen over the content, under the header; leaves when another page is picked (spring.jsx). */}
         <SpringHost page={crmActive}/>
+        {/* Spring Everywhere: the floating field at the bottom of every CRM page, while the person's switch is on (springEverywhere.jsx). */}
+        <SpringEverywhere/>
         {keepAlivePane('contacts', <ContactsModule contactProperties={objectFormProperties(settingsData, 'contacts')} contacts={visContacts} setContacts={engine.setContacts}
           activities={contactActivities} setActivities={setContactActivities} profileStore={profileStore}
           dealData={settingsData} deals={visDeals} dealsFor={dealsFor} onCreateDeal={createDeal} onLinkDeal={linkDeal} onOpenDeal={(id, mode)=>openRecord('deals', id, mode)}
@@ -1810,8 +1813,7 @@ function App(){
           onAddCustomer={saveCustomer} onCreateDeal={createDealRecord} onRecordDeleted={unlinkDeleted}
           updateContactActivity={patchActivityIn(setContactActivities)}
           addActivity={(id, act) => engine.value.api.addDealActivity(id, act)} updateActivity={(actId, patch) => engine.value.api.updateDealActivity(actId, patch)}/>)}
-        {KEEP_ALIVE.includes(crmActive) ? null
-          : SETTINGS_PAGES[crmActive] ? <CrmSettingsPage pageId={crmActive} data={settingsData} setData={setSettingsData} navigate={setCrmActive} records={{contacts, deals, customers}} nav={crmNavWithObjects}
+        {KEEP_ALIVE.includes(crmActive) ? null : <PageFade page={crmActive}>{SETTINGS_PAGES[crmActive] ? <CrmSettingsPage pageId={crmActive} data={settingsData} setData={setSettingsData} navigate={setCrmActive} records={{contacts, deals, customers}} nav={crmNavWithObjects}
               updateRecords={(object, fn) => object === 'contacts' ? setContacts(fn) : object === 'deals' ? setDealsRaw(fn) : object === 'customers' ? setCustomersRaw(fn) : null} setNav={setMyNav}
               branchNav={branchNavWithObjects} setBranchNav={setCrmNav}
               onWorkflowOpen={(open)=>setSettingsNavOpen(!open)} target={settingsTarget} onTargetDone={()=>setSettingsTarget(null)}/>
@@ -1838,7 +1840,7 @@ function App(){
           : crmActive === 'myDay' && navCan('myDay') ? <DashboardPage key="myDay" part="day"/>
           // Team Call Performance: Spring AI's — the placeholder for the dev team (2026-11-26).
           : crmActive === 'callPerformance' && navCan('callPerformance') ? <SpringPlaceholder title="Team Call Performance"/>
-          : <EmptyCrmCanvas activeId={crmActive} label={(settingsData.objects.find(o => o.id === crmActive) || {}).name}/>}
+          : <EmptyCrmCanvas activeId={crmActive} label={(settingsData.objects.find(o => o.id === crmActive) || {}).name}/>}</PageFade>}
       </div>
       </RoutePageCtx.Provider>
       {customerForm && <CustomerFormModal data={settingsData} initial={customerForm.initial} links={customerForm.links} contacts={contactsWithDeals} deals={deals} customers={customers}

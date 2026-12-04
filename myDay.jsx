@@ -262,12 +262,12 @@ function MyDayCounts({hub, me, shown}){
                   </span>
                   {m.text != null ? <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:30, lineHeight:'38px', fontWeight:600, color:T.attioText, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{m.text}</span>
                     : <span style={{display:'flex', alignItems:'baseline', gap:8, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>
-                        <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:38, lineHeight:1, fontWeight:600, color: done ? T.good : T.attioText}}>{m.value.toLocaleString('en-US')}</span>
+                        <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:38, lineHeight:1, fontWeight:600, color: done ? T.good : T.attioText}}><CountUp value={m.value}/></span>
                         {m.of > 0 && <span style={{fontSize:15, fontWeight:500, color:T.gray600}}>of {m.of.toLocaleString('en-US')}</span>}
                       </span>}
                   {m.text == null && m.of > 0 && <span role="progressbar" aria-valuemin={0} aria-valuemax={m.of} aria-valuenow={Math.min(m.value, m.of)} aria-label={`${m.label}: ${m.value} of ${m.of}`}
                     style={{height:6, borderRadius:9999, background:T.headerBg, overflow:'hidden'}}>
-                    <span style={{display:'block', height:'100%', width:`${Math.min(100, Math.round(m.value / m.of * 100))}%`, minWidth: m.value > 0 ? 6 : 0, background: done ? T.good : T.black, borderRadius:9999, transition:'width 300ms'}}/></span>}
+                    <span className="hof-fill" style={{display:'block', height:'100%', width:`${Math.min(100, Math.round(m.value / m.of * 100))}%`, minWidth: m.value > 0 ? 6 : 0, background: done ? T.good : T.black, borderRadius:9999, transition:'width var(--hof-slow) var(--hof-inout)'}}/></span>}
                 </div>
               ); })}
           </div>
@@ -352,10 +352,10 @@ function MyDayAction({icon, label, onClick, spring}){
   const [h, setH] = React.useState(false);
   if(spring) return <button type="button" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
     style={{width:32, height:32, borderRadius:9999, border:`1px solid ${h ? SPRING.accent : SPRING.line}`, background:SPRING.tint, display:'inline-flex', alignItems:'center', justifyContent:'center',
-      cursor:'pointer', flexShrink:0, transition:'border-color 120ms'}}><SpringMark w={18}/></button>;
+      cursor:'pointer', flexShrink:0, transition:'border-color var(--hof-fast) var(--hof-out)'}}><SpringMark w={18}/></button>;
   return <button type="button" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
     style={{width:32, height:32, borderRadius:9999, border:`1px solid ${h ? T.black : T.borderStrong}`, background: h ? T.black : '#fff', display:'inline-flex', alignItems:'center', justifyContent:'center',
-      cursor:'pointer', flexShrink:0, transition:'background 120ms, border-color 120ms'}}><Icon name={icon} size={14} color={h ? '#fff' : T.gray800}/></button>;
+      cursor:'pointer', flexShrink:0, transition:'background var(--hof-fast) var(--hof-out), border-color var(--hof-fast) var(--hof-out)'}}><Icon name={icon} size={14} color={h ? '#fff' : T.gray800}/></button>;
 }
 /* One row — a soft card that lifts on hover: its order (To Contact), the person's avatar (a task: its
    mark), the name and one quiet line (`lead`: its first words, in a tone — the fit, a due date),
@@ -364,7 +364,7 @@ function MyDayRow({order, avatar, name, onOpen, lead, leadTone, sub, right, righ
   const [h, setH] = React.useState(false);
   return (
     <div onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{display:'flex', alignItems:'center', gap:12, minHeight:56, padding:'8px 12px', borderRadius:14, background: h ? T.headerBg : 'transparent', transition:'background 140ms'}}>
+      style={{display:'flex', alignItems:'center', gap:12, minHeight:56, padding:'8px 12px', borderRadius:14, background: h ? T.headerBg : 'transparent', transition:'background var(--hof-fast) var(--hof-out)'}}>
       {order !== undefined && <span style={{width:16, flexShrink:0, fontSize:12, color:T.attioFaint, textAlign:'right', fontVariantNumeric:'tabular-nums'}}>{order || ''}</span>}
       {avatar}
       <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:3}}>
@@ -383,6 +383,8 @@ function MyDayRow({order, avatar, name, onOpen, lead, leadTone, sub, right, righ
 function MyDayWidget({hub, title = 'My Day'}){
   const me = accessUser() || (hub.data.users || []).find(u => u.name === CURRENT_USER.name) || null;
   const [tab, setTab] = React.useState('toContact');
+  const tabsRow = React.useRef(null);
+  usePillSlide(tabsRow, tab);   // the selected list's ground glides (motion.jsx)
   const [task, setTask] = React.useState(null);   // the task open in its panel: {actId}
   const [brief, setBrief] = React.useState(null); // the row whose brief is open
   const lists = React.useMemo(() => me ? myDayLists(hub, me) : {toContact:[], followUps:[], contacted:[]}, [hub.records, hub.activities, hub.quotes, hub.data, me && me.id]);
@@ -413,11 +415,11 @@ function MyDayWidget({hub, title = 'My Day'}){
     /* No Spring logo in the header (Mohsin 2026-11-23): each row's Brief carries it. */
     <DashWidgetCard title={title} icon={MYDAY_ICONS.myDay}>
       {/* The three lists: one segmented control, each with its count. */}
-      <div role="radiogroup" aria-label="My Day" style={{display:'flex', gap:2, padding:3, borderRadius:12, background:T.headerBg, alignSelf:'flex-start', maxWidth:'100%', overflowX:'auto'}}>
+      <div ref={tabsRow} role="radiogroup" aria-label="My Day" style={{display:'flex', gap:2, padding:3, borderRadius:12, background:T.headerBg, alignSelf:'flex-start', maxWidth:'100%', overflowX:'auto'}}>
         {MYDAY_TABS.map(t => { const on = t.id === tab;
           return <button key={t.id} type="button" role="radio" aria-checked={on} onClick={()=>setTab(t.id)}
             style={{height:30, padding:'0 12px', borderRadius:9, border:'none', background: on ? '#fff' : 'transparent', boxShadow: on ? '0 1px 2px rgba(16,24,40,.10)' : 'none', color: on ? T.attioText : T.gray600,
-              fontSize:12.5, fontWeight: on ? 600 : 500, fontFamily:'inherit', cursor:'pointer', display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap', transition:'background 140ms'}}>
+              fontSize:12.5, fontWeight: on ? 600 : 500, fontFamily:'inherit', cursor:'pointer', display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap', transition:'background var(--hof-fast) var(--hof-out)'}}>
             {t.label}<span style={{fontVariantNumeric:'tabular-nums', fontWeight:500, color: on ? T.attioMuted : T.attioFaint}}>{lists[t.id].length.toLocaleString('en-US')}</span></button>; })}
       </div>
       {page.long && <DashSearch value={page.query} onChange={page.setQuery} placeholder="Search"/>}
@@ -496,7 +498,7 @@ function MyDayCommission({hub, me}){
       <span style={{fontSize:12.5, color:T.attioMuted}}>{c.rate}% of {amt(c.cash)} received this month</span>
       {c.next && <div style={{display:'flex', flexDirection:'column', gap:8, marginTop:4}}>
         <span role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(part * 100)} aria-label="To the next slab" style={{height:3, borderRadius:9999, background:T.headerBg, overflow:'hidden'}}>
-          <span style={{display:'block', height:'100%', width:`${Math.round(part * 100)}%`, background:T.black, borderRadius:9999}}/></span>
+          <span className="hof-fill" style={{display:'block', height:'100%', width:`${Math.round(part * 100)}%`, background:T.black, borderRadius:9999}}/></span>
         <span style={{fontSize:12.5, color:T.attioText}}>{amt(c.next.toGo)} to {c.next.rate}%</span>
       </div>}
     </DashWidgetCard>

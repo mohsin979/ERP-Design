@@ -1178,7 +1178,7 @@ function WorkflowCard({tab, icon, accent, dark, selected, onSelect, children, wi
     <div style={{width, maxWidth:'100%'}}>
       {tabEnd ? <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', height:WORKFLOW_TAB_H, flexShrink:0}}>{tabEl}{tabEnd}</div> : tabEl}
       <div ref={bodyRef} onClick={onSelect} style={{background:'#fff', border:`1.5px solid ${selected ? T.blue : T.borderStrong}`, borderRadius:'0 10px 10px 10px', padding:10,
-        display:'flex', flexDirection:'column', gap:8, boxShadow:'0 1px 2px rgba(16,24,40,.05)', cursor: onSelect ? 'pointer' : 'default', transition:'border-color 200ms ease', ...(bodyStyle || {})}}>{children}</div>
+        display:'flex', flexDirection:'column', gap:8, boxShadow:'0 1px 2px rgba(16,24,40,.05)', cursor: onSelect ? 'pointer' : 'default', transition:'border-color var(--hof-base) var(--hof-out)', ...(bodyStyle || {})}}>{children}</div>
     </div>
   );
 }
@@ -1281,7 +1281,7 @@ function ScheduleRows({value, onChange, disabled}){
   const v = {...newSchedule(), ...value};
   return (
     <div aria-disabled={disabled || undefined} {...(disabled ? {inert:''} : {})}
-      style={{display:'flex', flexDirection:'column', gap:8, opacity: disabled ? .45 : 1, pointerEvents: disabled ? 'none' : 'auto', transition:'opacity 120ms'}}>
+      style={{display:'flex', flexDirection:'column', gap:8, opacity: disabled ? .45 : 1, pointerEvents: disabled ? 'none' : 'auto', transition:'opacity var(--hof-fast) var(--hof-out)'}}>
       {/* A sequence's Specific Date (templates.jsx): the day this email counts from. */}
       {v.date && <div style={{display:'flex', alignItems:'center', gap:8}}>
         {cfgRowLabel('On')}
@@ -1322,7 +1322,7 @@ const entryHead = (title, onRemove) => (
   </div>
 );
 const addEntryBtn = (noun, onAdd) => (
-  <button title={`Add ${noun}`} onClick={onAdd} style={{...toolbarIconButton, width:28, height:28}}><Icon name="plus" size={13} color={T.gray800}/></button>
+  <button className="hof-press" title={`Add ${noun}`} onClick={onAdd} style={{...toolbarIconButton, width:28, height:28}}><Icon name="plus" size={13} color={T.gray800}/></button>
 );
 function useEntries(config, setConfig, listKey, make){
   const items = entriesOf(config, listKey, make);
@@ -1391,7 +1391,7 @@ function UnderlineAction({label, onClick}){
   const [h, setH] = React.useState(false);
   return (
     <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer',
-      fontFamily:'inherit', fontSize:13, fontWeight:500, color: h ? T.black : T.attioText, transition:'color 120ms ease', alignSelf:'flex-start'}}>{label}</button>
+      fontFamily:'inherit', fontSize:13, fontWeight:500, color: h ? T.black : T.attioText, transition:'color var(--hof-fast) var(--hof-out)', alignSelf:'flex-start'}}>{label}</button>
   );
 }
 
@@ -1410,7 +1410,7 @@ function EmailPickerModal({title, items, empty, searchPlaceholder, createLabel, 
           <div style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none', display:'flex'}}><Icon name="search" size={13} color={T.gray400}/></div>
           <input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder={searchPlaceholder} aria-label={searchPlaceholder} style={{...fieldInput, paddingLeft:30}}/>
         </div>
-        <button title={createLabel} aria-label={createLabel} onClick={onCreate} style={{...toolbarIconButton, width:35, height:35}}>
+        <button className="hof-press" title={createLabel} aria-label={createLabel} onClick={onCreate} style={{...toolbarIconButton, width:35, height:35}}>
           <Icon name="plus" size={14} color={T.gray800}/>
         </button>
       </div>
@@ -2041,7 +2041,7 @@ function ContextSection({data, context, onChange}){
       {WORKFLOW_CONTEXT_LEVELS.some(canAdd) && (
         <div style={{display:'flex', flexWrap:'wrap', gap:8, marginTop:4}}>
           {WORKFLOW_CONTEXT_LEVELS.filter(canAdd).map(k => (
-            <button key={k} onClick={()=>onChange({...ctx, [k]:''})} style={toolbarButton}>
+            <button className="hof-press" key={k} onClick={()=>onChange({...ctx, [k]:''})} style={toolbarButton}>
               <Icon name="plus" size={13} color={T.gray600}/> {WORKFLOW_CONTEXT_FIELDS[k].label}
             </button>
           ))}
@@ -2055,7 +2055,7 @@ const attentionNote = (issue, onFix) => issue && (
   <div role="alert" style={{display:'flex', flexDirection:'column', alignItems:'flex-start', gap:6, padding:'10px 12px', borderRadius:8, border:`1px solid ${T.red}`, background:'#fff'}}>
     <span style={{fontSize:12.5, fontWeight:600, color:T.red}}>Needs attention</span>
     <span style={{fontSize:13, color:T.attioText, lineHeight:1.45}}>{issue.message}</span>
-    {issue.fix && onFix && <button onClick={onFix} style={toolbarButton}>{issue.fix.label}</button>}
+    {issue.fix && onFix && <button className="hof-press" onClick={onFix} style={toolbarButton}>{issue.fix.label}</button>}
   </div>
 );
 // The flag on a node row.
@@ -2606,7 +2606,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
                         )}
                         {/* Clicks in the menu (portalled submenus too) stay here, not the card's own select. */}
                         {!readOnly && <div onClick={e=>e.stopPropagation()} style={{position:'relative', alignSelf:'flex-start'}}>
-                          <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setChoosingTrigger(o => o === bid ? false : bid)} style={toolbarButton}>
+                          <button className="hof-press" onMouseDown={e=>e.stopPropagation()} onClick={()=>setChoosingTrigger(o => o === bid ? false : bid)} style={toolbarButton}>
                             <Icon name="plus" size={13} color={T.gray600}/> Add Trigger
                           </button>
                           <MenuShell open={choosingTrigger === bid} onClose={()=>setChoosingTrigger(false)} width={240}>
@@ -2635,7 +2635,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
                           );
                         })}
                         {!readOnly && <div style={{position:'relative', alignSelf:'flex-start'}}>
-                          <button onMouseDown={e=>e.stopPropagation()} onClick={()=>setAdding(o => o === bid ? false : bid)} style={toolbarButton}>
+                          <button className="hof-press" onMouseDown={e=>e.stopPropagation()} onClick={()=>setAdding(o => o === bid ? false : bid)} style={toolbarButton}>
                             <Icon name="plus" size={13} color={T.gray600}/> Add Action
                           </button>
                           {/* With a type chosen (Workflow Control), only the actions that run its way. */}

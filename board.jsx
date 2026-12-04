@@ -461,7 +461,7 @@ const boardSearchText = (r, k) => String((k === 'owner' ? userLabel(r.owner) : r
    record type's stage actions (see the header); without it the column menu is Select All alone. */
 function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onStub, onCardDragStart, draggingId, actions, onAddToStage, cardSettings, cardProperties,
                       selected, selectionOn, onSelectAll, onDeselectAll, onToggleSelect, onOpenContact,
-                      renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk}){
+                      renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk, dropBefore, dropH = 0}){
   const [menuOpen, setMenuOpen] = React.useState(false);
 
   /* Column search — narrows this column only, on top of the page search and filters. Same
@@ -493,7 +493,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
       width:COLUMN_WIDTH, flexShrink:0, display:'flex', flexDirection:'column', minHeight:0,
       background: isDropTarget ? T.blueLight : COLUMN_BG,
       border:`1px solid ${isDropTarget ? T.attioBlue : 'transparent'}`,
-      borderRadius:14, transition:'background 120ms ease, border-color 120ms ease',
+      borderRadius:14, transition:'background var(--hof-fast) var(--hof-out), border-color var(--hof-fast) var(--hof-out)',
     }}>
       <div style={{display:'flex', alignItems:'center', gap:8, padding:'14px 12px 12px 16px', flexShrink:0}}>
         {selecting && (
@@ -564,13 +564,20 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
 
       {/* Each column scrolls on its own vertical axis. */}
       <div style={{flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:'0 10px 14px', display:'flex', flexDirection:'column', gap:12}}>
-        {shown.map(c => renderCard ? <React.Fragment key={c.id}>{renderCard(c, {
-            dragging:draggingId===c.id, selectable:selecting, checked:selected.has(c.id), onToggleSelect:()=>onToggleSelect(c.id), onDragStart:(e)=>onCardDragStart(e, c)})}</React.Fragment> : (
-          <ContactCard key={c.id} contact={c} acts={activities[c.id] || []} dragging={draggingId===c.id} actions={actions}
-            selectable={selecting} checked={selected.has(c.id)} onToggleSelect={()=>onToggleSelect(c.id)} onOpen={onOpenContact}
-            settings={cardSettings} properties={cardProperties}
-            onStub={onStub} onDragStart={(e)=>onCardDragStart(e, c)}/>
-        ))}
+        {/* Motion (2026-12-04): each card carries its id (the board's cards glide to their new
+            places, board.jsx useListMotion); while a card is dragged over this column, the others
+            make room where it will land (`dropBefore`: before that card, null: at the end). */}
+        {(() => { const at = dropBefore === undefined ? undefined : dropBefore && shown.some(c => c.id === dropBefore) ? dropBefore : null;
+          const room = <div data-motion-id="__drop" aria-hidden="true" style={{height:dropH, borderRadius:10, border:'1.5px dashed #C9CBD1', flexShrink:0, boxSizing:'border-box'}}/>;
+          return <>{shown.map(c => <React.Fragment key={c.id}>
+            {at === c.id && room}
+            <div data-motion-id={c.id}>{renderCard ? renderCard(c, {
+              dragging:draggingId===c.id, selectable:selecting, checked:selected.has(c.id), onToggleSelect:()=>onToggleSelect(c.id), onDragStart:(e)=>onCardDragStart(e, c)}) : (
+              <ContactCard contact={c} acts={activities[c.id] || []} dragging={draggingId===c.id} actions={actions}
+                selectable={selecting} checked={selected.has(c.id)} onToggleSelect={()=>onToggleSelect(c.id)} onOpen={onOpenContact}
+                settings={cardSettings} properties={cardProperties}
+                onStub={onStub} onDragStart={(e)=>onCardDragStart(e, c)}/>)}</div>
+          </React.Fragment>)}{at === null && room}</>; })()}
         {shown.length === 0 && (
           <div style={{
             border:`1px dashed #DCDDE1`, borderRadius:10, padding:'18px 12px',
@@ -609,9 +616,14 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
      column reorder is: listeners are attached synchronously on mousedown, so a fast gesture
      can't start before React has committed the drag state. Dragging writes the stage through
      `withStage` (via onChangeStage) — it is the same write path automation would use later. */
-  const [drag, setDrag] = React.useState(null); // {id, x, y, overStageId}
+  const [drag, setDrag] = React.useState(null); // {id, x, y, overStageId, h}
   const colRefs = React.useRef({});
   const dragRef = React.useRef(null);
+  /* Motion (2026-12-04): the card dragged lifts (a copy of it, 102 % with a shadow, follows the
+     pointer); the target column makes room where it will land; on the drop the copy settles into
+     the card's place (180 ms) — or back, when the move doesn't happen (the same column, a Lost
+     Reason asked, a workflow's block). Cards moved another way (Move to Stage) glide (300 ms). */
+  const boardRef = React.useRef(null), settle = React.useRef(null);
 
   const searched = React.useMemo(()=>{
     const q = (search || '').trim().toLowerCase();
@@ -634,19 +646,29 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
 
   const beginDrag = (e, contact) => {
     if(e.button !== 0) return;
-    const startX = e.clientX, startY = e.clientY;
-    let started = false;
+    const startX = e.clientX, startY = e.clientY, src = e.currentTarget;
+    let started = false, lift = null;
 
     const move = (ev) => {
       if(!started && Math.hypot(ev.clientX-startX, ev.clientY-startY) < 4) return;
+      if(!started && src && src.getBoundingClientRect){
+        const r = src.getBoundingClientRect();
+        lift = src.cloneNode(true); lift.removeAttribute('data-motion-id'); lift.setAttribute('aria-hidden', 'true'); lift.inert = true;
+        Object.assign(lift.style, {position:'fixed', left:`${r.left}px`, top:`${r.top}px`, width:`${r.width}px`, margin:'0', zIndex:'95', pointerEvents:'none', opacity:'1',
+          transition:'scale var(--hof-fast) var(--hof-out), box-shadow var(--hof-fast) var(--hof-out)'});
+        lift.dataset.x = r.left; lift.dataset.y = r.top; lift.dataset.h = r.height;
+        document.body.appendChild(lift);
+        requestAnimationFrame(() => { lift.style.scale = '1.02'; lift.style.boxShadow = '0 10px 24px rgba(16,24,40,.16)'; });
+      }
       started = true;
+      if(lift) lift.style.translate = `${ev.clientX - startX}px ${ev.clientY - startY}px`;
       let over = null;
       for(const [sid, el] of Object.entries(colRefs.current)){
         if(!el) continue;
         const r = el.getBoundingClientRect();
         if(ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom){ over = sid; break; }
       }
-      const next = {id:contact.id, name:contact.name, x:ev.clientX, y:ev.clientY, overStageId:over};
+      const next = {id:contact.id, name:contact.name, x:ev.clientX, y:ev.clientY, overStageId:over, h: lift ? Number(lift.dataset.h) : 0};
       dragRef.current = next;
       setDrag(next);
     };
@@ -655,6 +677,7 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
       const d = dragRef.current;
+      if(lift) settle.current = {id:contact.id, lift};   // settled into the card's place on the next render (below)
       if(d && d.overStageId && d.overStageId !== stageIdOf(pipeline, contact)){
         onChangeStage(contact.id, d.overStageId);
       }
@@ -668,6 +691,28 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
 
   const columns = pipeline.stages.map(s => ({stage:s, contacts:buckets.m.get(s.id) || []}));
   if(buckets.orphans.length) columns.push({stage:{id:'__unmapped', label:'No stage'}, contacts:buckets.orphans});
+  // Where the dragged card will land in the column it's over: its place in the list's order.
+  const orderIdx = React.useMemo(() => new Map(searched.map((r, i) => [r.id, i])), [searched]);
+  const dropBeforeIn = (stage, list) => {
+    if(!drag || !drag.overStageId || drag.overStageId !== stage.id || stage.id === '__unmapped') return undefined;
+    const dragged = searched.find(r => r.id === drag.id);
+    if(!dragged || stageIdOf(pipeline, dragged) === stage.id) return undefined;
+    const mine = orderIdx.get(drag.id), next = list.find(c => (orderIdx.get(c.id) ?? 0) > mine);
+    return next ? next.id : null;
+  };
+  const motionKey = columns.map(c => `${c.stage.id}:${c.contacts.map(x => x.id).join(',')}:${dropBeforeIn(c.stage, c.contacts) ?? '-'}`).join('|');
+  useListMotion(boardRef, motionKey, {x:true, ms: drag ? 180 : 300, skip:() => settle.current ? [settle.current.id] : []});
+  React.useLayoutEffect(() => {
+    const s = settle.current; if(!s) return;
+    settle.current = null;
+    const el = boardRef.current && boardRef.current.querySelector(`[data-motion-id="${CSS.escape(String(s.id))}"]`);
+    const done = () => { s.lift.remove(); if(el) el.style.opacity = ''; };
+    if(!el || reduceMotion()){ done(); return; }
+    const r = el.getBoundingClientRect(), x0 = Number(s.lift.dataset.x), y0 = Number(s.lift.dataset.y);
+    el.style.opacity = '0';
+    const a = s.lift.animate([{translate:s.lift.style.translate || '0px 0px', scale:'1.02'}, {translate:`${r.left - x0}px ${r.top - y0}px`, scale:'1'}], {duration:180, easing:MOTION.out, fill:'forwards'});
+    a.onfinish = a.oncancel = done; setTimeout(done, 600);
+  });
 
   /* The cards ticked that are on the Board now — what the selection bar counts and acts on (a
      record deleted, or filtered out of the page, isn't one of them). */
@@ -685,9 +730,10 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
 
   return (
     <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
-      <div style={{flex:1, minHeight:0, display:'flex', gap:16, alignItems:'stretch', overflowX:'auto', overflowY:'hidden', padding:'20px 24px'}}>
+      <div ref={boardRef} style={{flex:1, minHeight:0, display:'flex', gap:16, alignItems:'stretch', overflowX:'auto', overflowY:'hidden', padding:'20px 24px'}}>
         {columns.map(({stage, contacts}) => (
           <BoardColumn key={stage.id} stage={stage} contacts={contacts} activities={activities || {}}
+            dropBefore={dropBeforeIn(stage, contacts)} dropH={drag ? drag.h : 0}
             columnRef={el => { colRefs.current[stage.id] = el; }}
             isDropTarget={!!drag && drag.overStageId === stage.id && stage.id !== '__unmapped'}
             draggingId={drag ? drag.id : null}
@@ -713,14 +759,7 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
         </div>
       )}
 
-      {/* Cursor-following label while dragging — cheaper and steadier than cloning the card. */}
-      {drag && (
-        <div style={{
-          position:'fixed', left:drag.x + 14, top:drag.y + 12, zIndex:95, pointerEvents:'none',
-          background:'#fff', border:`1px solid ${T.attioBlue}`, borderRadius:8, padding:'6px 10px',
-          fontSize:12.5, color:T.attioText, boxShadow:'0 8px 20px rgba(16,24,40,.18)',
-        }}>{drag.name}</div>
-      )}
+      {/* While dragging, a copy of the card follows the pointer (motion, 2026-12-04 — it was a name label). */}
 
       {stub && <StubPanel title={stub} onClose={()=>setStub(null)}/>}
     </div>

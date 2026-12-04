@@ -500,11 +500,11 @@ function ReportPage({pageId, navigate}){
     <div style={{display:'flex', alignItems:'center', gap:8}}>
       {def.by === 'time' && !drill && <div style={{width:110}}><Dropdown value={res.unit} options={RPT_TIME_UNITS} onChange={(v)=>v && setUnit(v)} ariaLabel="Group by"/></div>}
       {/* Download & Export, Send, Share — each its own permission, per report (Edit Permissions → Reports, 2026-11-26). */}
-      {reportActionCan('export', def.id) && recordExportOk && <button onClick={downloadPdf} disabled={pdfBusy} style={{...toolbarButton, ...(pdfBusy ? {cursor:'default', color:T.gray600} : {})}}>
+      {reportActionCan('export', def.id) && recordExportOk && <button className="hof-press" onClick={downloadPdf} disabled={pdfBusy} style={{...toolbarButton, ...(pdfBusy ? {cursor:'default', color:T.gray600} : {})}}>
         {pdfBusy ? <Spinner size={13} color={T.gray600}/> : <Icon name="files" size={13} color={T.gray600}/>} Download PDF</button>}
-      {reportActionCan('export', def.id) && recordExportOk && <button onClick={exportCsv} style={toolbarButton}><Icon name="export" size={13} color={T.gray600}/> Export CSV</button>}
-      {reportActionCan('send', def.id) && recordExportOk && <button onClick={()=>setSending(true)} style={toolbarButton}><Icon name="envelope" size={13} color={T.gray600}/> Send</button>}
-      {reportActionCan('share', def.id) && <button onClick={()=>setSharing(true)} style={toolbarButton}><Icon name="usersThree" size={13} color={T.gray600}/> Share</button>}
+      {reportActionCan('export', def.id) && recordExportOk && <button className="hof-press" onClick={exportCsv} style={toolbarButton}><Icon name="export" size={13} color={T.gray600}/> Export CSV</button>}
+      {reportActionCan('send', def.id) && recordExportOk && <button className="hof-press" onClick={()=>setSending(true)} style={toolbarButton}><Icon name="envelope" size={13} color={T.gray600}/> Send</button>}
+      {reportActionCan('share', def.id) && <button className="hof-press" onClick={()=>setSharing(true)} style={toolbarButton}><Icon name="usersThree" size={13} color={T.gray600}/> Share</button>}
     </div>
   );
   const shareTo = (to) => {
@@ -526,7 +526,7 @@ function ReportPage({pageId, navigate}){
           <span style={{fontSize:18, fontWeight:600, color:T.attioText, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{def.name}</span>
           {share && <span style={{fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>Shared by {share.by} · {fmtActStamp(new Date(share.at))}</span>}
           <div style={{flex:1}}/>
-          <button type="button" onClick={()=>setPicking(true)} style={{...toolbarButton, flexShrink:0}}><Icon name="plus" size={13} color={T.gray600}/> Open Report</button>
+          <button className="hof-press" type="button" onClick={()=>setPicking(true)} style={{...toolbarButton, flexShrink:0}}><Icon name="plus" size={13} color={T.gray600}/> Open Report</button>
         </div>
         <RecordToolbar inset="page" views={[]} oneRow searchInRow searchPlaceholder={`Search ${rptNoun(def, 2).replace(/^./, c => c.toUpperCase())}`}
           search={search} onSearch={setSearch} filters={filters} setFilters={(f)=>setFilters(typeof f === 'function' ? f(filters) : f)}

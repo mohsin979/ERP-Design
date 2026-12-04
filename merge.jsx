@@ -211,11 +211,11 @@ function MergeCasesButton({object}){
   return (
     <span style={{position:'relative', display:'inline-flex'}} onMouseDown={e=>e.stopPropagation()}>
       {cases.length > 0 && (
-        <button onClick={()=>setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-haspopup="menu"
+        <button className="hof-press" onClick={()=>setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-haspopup="menu"
           style={{...toolbarButton, background: menuOpen ? T.headerBg : '#fff', color:T.attioText, fontWeight:500}}>
           <Icon name="merge" size={13} color={T.attioText}/> Merge Cases
-          <span style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.attioText, color:'#fff', fontSize:11, fontWeight:700,
-            display:'inline-flex', alignItems:'center', justifyContent:'center'}}>{cases.length}</span>
+          <PopCount n={cases.length} style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.attioText, color:'#fff', fontSize:11, fontWeight:700,
+            display:'inline-flex', alignItems:'center', justifyContent:'center'}}/>
         </button>
       )}
       <MenuShell open={menuOpen} onClose={()=>setMenuOpen(false)} anchorRight width={340}>

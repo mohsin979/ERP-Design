@@ -149,7 +149,7 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
     {/* A workflow is a full section (the whole content area, no panel edge or shadow); the stages are a side panel. */}
     <div style={{position:'absolute', top:0, right:0, bottom:0, left: editing ? 0 : PIPELINE_PANEL_LEFT, zIndex:70, overflow:'hidden', background:'#fff',
       borderLeft: editing ? 'none' : `1px solid ${T.border}`, boxShadow: editing ? 'none' : '-12px 0 32px rgba(16,24,40,.10)', display:'flex', flexDirection:'column',
-      transform: entered ? 'none' : 'translateX(100%)', transition:'transform 220ms cubic-bezier(.2,.8,.2,1), left 220ms cubic-bezier(.2,.8,.2,1)'}}>
+      transform: entered ? 'none' : 'translateX(100%)', transition:'transform var(--hof-base) var(--hof-out), left var(--hof-base) var(--hof-inout)'}}>
       {editing ? (
         <WorkflowEditorHost data={data} setData={setData} workflow={editing.workflow} onClose={closeWorkflow} onStub={onStub}/>
       ) : (<>

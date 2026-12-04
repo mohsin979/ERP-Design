@@ -199,7 +199,7 @@ function DictationHost(){
       onMouseDown={e=>e.preventDefault()} onClick={toggle}
       style={{position:'fixed', left:box.x, top:box.y, width:26, height:26, borderRadius:9999, zIndex:2400, cursor:'pointer', padding:0,
         display:'flex', alignItems:'center', justifyContent:'center', border:`1px solid ${on ? T.red : T.borderStrong}`, background: on ? T.red : '#fff',
-        boxShadow: on ? `0 0 0 4px ${T.red}22` : '0 1px 2px rgba(16,24,40,.08)', transition:'background 120ms, box-shadow 120ms'}}>
+        boxShadow: on ? `0 0 0 4px ${T.red}22` : '0 1px 2px rgba(16,24,40,.08)', transition:'background var(--hof-fast) var(--hof-out), box-shadow var(--hof-fast) var(--hof-out)'}}>
       <Icon name="mic" size={13} color={on ? '#fff' : T.gray600}/>
     </button>, document.body);
 }

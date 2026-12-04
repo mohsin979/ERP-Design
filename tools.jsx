@@ -442,9 +442,13 @@ function ListToolPage({pageId}){
   // A sent or scheduled email: shown in the folder it's in.
   const emailDone = (result, id, target) => { setCompose(null); if(id){ setFeed(result === 'scheduled' ? 'scheduled' : 'sent'); setSelected({object:target.object, recordId:target.id, actId:id}); } };
   const empty = entries.length ? `No ${page.noun}s match these filters` : `No ${page.noun}s yet`;
+  // What's on screen, for Spring Everywhere (springEverywhere.jsx): this page and the activities it lists.
+  const springRoot = React.useRef(null);
+  useSpringScreen(springRoot, {label:CRM_NAV_LABELS[pageId] || `${page.noun}s`, noun:page.noun, activityType:page.type, search, filterCount:countAppliedFilters(filters, schema.filterProps),
+    items:() => shown.map(e => ({act:e.act, object:e.object, recordId:e.recordId}))});
   return (
     <RecordSchema.Provider value={schema}>
-      <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden', background:'#fff'}}>
+      <div ref={springRoot} style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden', background:'#fff'}}>
         {/* The page's head (2026-11-23): the record types as its main tabs with "+ New …" at their right.
             Calls: one row under them — search and Filters, and at the right the switch of whose calls.
             Emails, Meetings, Notes — three rows: the tabs; their filled pills (folders, times, note
@@ -541,14 +545,14 @@ function TaskCard({e, onOpen, onDragStart, dragging, showAssignee}){
         <button type="button" aria-expanded={open} onClick={ev=>{ ev.stopPropagation(); setOpen(o => !o); }}
           style={{display:'flex', alignItems:'center', gap:8, width:'100%', border:'none', background:'transparent', cursor:'pointer', fontFamily:'inherit', textAlign:'left',
             padding:'9px 16px', fontSize:12.5, fontWeight:500, color:T.attioText}}>
-          <Icon name="chevDown" size={12} color={T.gray600} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform 120ms ease', flexShrink:0}}/>Details
+          <Icon name="chevDown" size={12} color={T.gray600} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)', flexShrink:0}}/>Details
         </button>
-        {open && <div style={{padding:'2px 16px 16px', display:'flex', flexDirection:'column', gap:10}}>
+        <Collapse open={open}><div style={{padding:'2px 16px 16px', display:'flex', flexDirection:'column', gap:10}}>
           {row('Record', e.record.name)}
           {row('Record Type', HUB_NOUN[e.object])}
           {row('Assigned By', byName(a))}
           {row('Created Date', fmtActDate(new Date(a.at)))}
-        </div>}
+        </div></Collapse>
       </div>
     </div>
   );
