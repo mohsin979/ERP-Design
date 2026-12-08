@@ -2,7 +2,7 @@
 
 **Scope:** the CRM's permission system and the eight Permission Presets of the Migration branch.
 **Status:** decided (2026-12-01). The design copy (this repository and the hosted prototype) shows every rule below.
-**Reference implementation:** `usersTeams.jsx` (model and checks), `migrationPresets.js` (the eight presets as data).
+**Reference implementation:** `usersTeams.jsx` (model and checks), `layouts.jsx` (Layouts & Views, 2026-12-08), `migrationPresets.js` (the eight presets as data).
 
 ---
 
@@ -252,6 +252,32 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 - **What gets recorded:** everything recorded meanwhile shows as that user's, with the actor's preset in brackets: **"Ali Noor (Compliance)"**. The record keeps who really did it.
 - **Audit:** each session is logged in Settings History as the actor's: *Users · Acted as → <name>*.
 
+### 4.13 Layouts & Views (one row per place)
+
+Who may publish a list's views and a page's layout, and for whom. Edit Permissions → **Layouts & Views**: one row per place, three ticks each.
+
+- **Places.**
+  - **Views** (many per list): Leads, Deals and Customers Views; Quotes, Invoices and Documents Views; Forms and Workflows Views; Settings Views (every Settings table).
+  - **Layouts** (one per person): each record type's **Record Layout** (Side Panel Settings, and the full page's Layout Settings: Highlights, Smart Summary, tabs), the **Dashboard Layout** and the **My Day Layout**.
+- **The three ticks:**
+  - **Company-wide:** publish for Everyone; edit and delete what's published for Everyone; set the company's default view (Make Default for Everyone); edit the Company Default layout.
+  - **Teams & People:** publish for any teams (members can be unticked) and single users, not limited to one's own team; edit and delete those; make such a view their default (Make Their Default).
+  - **Personal:** one's own views and one's own layout.
+- **Views.**
+  - A person's view bar lists the views published for them, plus their own. Anyone holding Teams & People, or who published the view, also finds every Teams & People view in Layout Settings, off their bar until they show it.
+  - Save View: **Save as Copy** and **Clone** ask a name and **Publish For** (Myself, Teams & People, Everyone — only what the ticks allow). **Save as Existing**, Rename, **Publish For** and Delete appear only on views the person may change.
+  - Each person's own, no tick needed: the order of their bar, Hide / Unhide, **Make My Default**.
+  - **The view that opens:** their own default, else a Teams & People view made the default for them (one naming them beats one naming their team, then the latest), else the company's default, else the first they see.
+  - A view saved before this permission existed is published for Everyone.
+- **Layouts.**
+  - **What a person sees:** their own (only while they hold Personal — their own wins), else a Teams & People layout naming them, else one naming their team (the latest published wins), else the Company Default, else the CRM's own. A record layout's side panel and full page fall back separately.
+  - **Return to Company Default** removes their own layout.
+  - **The Layout picker** in each Layout Settings window: My Layout, Company Default, each Teams & People layout (named, with who it's for), New Layout for Teams & People. Only what the ticks allow; with one choice, no picker.
+  - It opens on what the person is looking at. A record layout opens on the Company Default (it was one setting for every record). The Dashboard and My Day open on their own (they were each person's own).
+  - A Teams & People layout has **Publish For** and **Delete Layout**.
+- **Nothing saved:** all three ticks. A View Seat holds none. No ticks at all for a place hides its Layout Settings (Dashboard, My Day) or Side Panel Settings; a list's view bar still shows what's published for the person.
+- **Presets:** Super Admin, Compliance, Head SP and Head CM all three; Team Lead SP Teams & People and Personal; Sales Professional and Case Manager Personal; Visitor none — every place alike.
+
 ---
 
 ## 5. The eight presets (Migration branch)
@@ -388,3 +414,4 @@ The vendor's administrator, above every client company. There is one built-in ER
 | Compliance | Adds a note and a task on any record; has no Call and no Send Email; Acts As a Sales Professional and sends an email, shown as "<name> (Compliance)"; cannot Act As a Super Admin. |
 | Visitor | Opens every record and report; has no create, edit, delete or export control anywhere. |
 | Workflows | A Company-wide and a Personal workflow set the same property on one event: the Company-wide value stays, and the Personal step reads "takes precedence". |
+| Layouts & Views | A Sales Professional's Save as Copy makes a view only they see, and they can't rename or delete All Leads; a Team Lead SP publishes a Leads view for one team, which shows on those members' bars only; a Super Admin's Company Default side panel shows for everyone without a layout of their own or one published for them. |

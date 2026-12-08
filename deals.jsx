@@ -338,9 +338,10 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   // The address keeps the open deal, its mode and tab (router.jsx): a reload opens it again, Back / Forward move between them.
   const [detail, setDetail] = React.useState(() => routeRecordAtLoad('deals', routeFindIn(deals)));   // {id, mode:'panel'|'full', tab?}
   useRouteRecord('deals', detail, setDetail, routeFindIn(deals));
-  // Deal side panel layout (Layout Settings from the deal's ⋯ menu) — one setting for every deal.
+  // Deal side panel layout (Side Panel Settings from the deal's ⋯ menu): the Company Default — what a person sees is their Record Layout's (layouts.jsx, below).
   const [panelSettings, setPanelSettings] = usePersistedState('panel:deals', () => defaultDealPanelSettings(props), quietPanelSettings);
-  const [panelDraft, setPanelDraft] = React.useState(null);
+  const panelEd = useLayoutEditor({place:'dealsLayout', part:'panel', prep:(v) => withDealPanelProperties(v || panelSettings, props),
+    company:{get:() => panelSettings, set:setPanelSettings}});
   const [profileRun, setProfileRun] = React.useState(null);   // {contactId, dealId, templateIds, call}
   // Activity views on the deal's activity tabs (activityViews.jsx) — one set for every deal.
   const [activityViewState, setActivityViewState] = React.useState({});
@@ -509,7 +510,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   return (
     /* Laid out exactly as Contacts: no wrapper fill or padding, the page inset toolbar. */
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <RecordViewsModule inset="page" viewCounts schema={fullSchema} rows={rows} columns={props.map(p => p.key)}
+      <RecordViewsModule inset="page" place="dealsViews" viewCounts schema={fullSchema} rows={rows} columns={props.map(p => p.key)}
         defaultViews={[{id:'dv-all', name:`All ${typePlural('deals', 'Deals')}`, sort:{key:'name', dir:'asc'}}]}
         board={{pipelines, defaultPipelineId:pipelines[0] && pipelines[0].id,
           cardSettings:{defaults:DEFAULT_DEAL_CARD_SETTINGS,
@@ -561,7 +562,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
         const row = toRow(dd), acts = actsFor(dd);
         const view = {...row, amountText:dealCardRow(row).amount};
         const dcontacts = contactsOfDeal(dd), contact = dcontacts[0] || null;
-        const settings = withDealPanelProperties(panelSettings, props);
+        const settings = withDealPanelProperties(layoutPart(hub, 'dealsLayout', 'panel', {company:panelSettings}), props);
         // Deal activity: the deal's own (with its contact); Contact activity: its contact's.
         const activityViews = {
           store:{state:activityViewState, setState:setActivityViewState},
@@ -570,7 +571,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
         };
         return <RecordAccessCtx.Provider value={{object:'deals', record:dd}}><DealDetail key={dd.id} mode={detail.mode} deal={dd} view={view} acts={acts} contact={contact} contacts={dcontacts} activityViews={activityViews}
           profiles={profileStore ? profileStore.profiles[profileHolderId('deals', dd)] : undefined} props={props} settings={settings}
-          menu={dealMenu(dd, ()=>setPanelDraft(JSON.parse(JSON.stringify(settings))))}
+          menu={dealMenu(dd, panelEd.any ? panelEd.open : undefined)}
           requestedTab={detail.tab} team={assignable.map(u => u.name)}
           customers={customersOf(dd.id).map(c => customerListRow(c, data))} onOpenCustomer={(x)=>onOpenCustomer && onOpenCustomer(x.id, detail.mode)}
           onQuick={(key)=>onQuick(key, dd)}
@@ -591,7 +592,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
             : setActivities(m => ({...m, [id]:[{id:`${act.type}-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, dealId:id, at:new Date(), ...act}, ...(m[id] || [])]}))}
           onReassignOwner={(id, name)=>{ const u = owners.find(x => x.name === name); if(u) changeOwner(id, u.id); }}/></RecordAccessCtx.Provider>;
       })()}
-      {panelDraft && (() => {
+      {panelEd.isOpen && (() => {
         const dd = detail && byId.get(detail.id);
         const kind = dealPanelKind(props, (draft) => dd && (() => {
           const row = toRow(dd), view = {...row, amountText:dealCardRow(row).amount}, cs = contactsOfDeal(dd), c = cs[0] || null;
@@ -602,9 +603,10 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
               contact={c} contacts={cs} settings={draft} props={props} onQuick={()=>{}} onOpenContact={()=>{}} onStub={()=>{}} onCopied={()=>{}}/>
           </div>;
         })());
-        return <PanelSettingsModal kind={kind} draft={panelDraft} setDraft={setPanelDraft} onClose={()=>setPanelDraft(null)}
-          onApply={()=>{ setPanelSettings(panelDraft); setPanelDraft(null); }}/>;
+        return <PanelSettingsModal key={panelEd.target} kind={kind} draft={panelEd.draft} setDraft={panelEd.setDraft} onClose={panelEd.close}
+          onApply={()=>panelEd.apply()} layoutBar={panelEd.picker} footerLeft={panelEd.footerLeft}/>;
       })()}
+      {panelEd.modals}
       {(() => {
         const rc = profileRun && (contacts.find(c => c.id === profileRun.contactId) || byId.get(profileRun.contactId));
         if(!rc || !profileStore) return null;

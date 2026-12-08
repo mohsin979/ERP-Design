@@ -538,7 +538,7 @@ function DocumentsPage(){
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <ToolStatusHead plural="Documents" scope={scope} onScope={setScope} statuses={['sent', 'signed', 'draft']} map={DOCUMENT_STATUS} status={status} onStatus={setStatus}
         right={canAddAny('document') && <NewButton label="New Document" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}/>
-      <RecordViewsModule inset="page" searchOnly schema={schema} rows={rows} columns={DOCUMENT_COLUMNS.map(c => c.key)} storeKey="views:docv-all"
+      <RecordViewsModule inset="page" place="documentsViews" searchOnly schema={schema} rows={rows} columns={DOCUMENT_COLUMNS.map(c => c.key)} storeKey="views:docv-all"
         defaultViews={[{id:'docv-all', name:'All Documents', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['docv-draft', 'docv-sent'], {id:'docv-all', name:'All Documents'})}
         overlay={builder ? <DocumentBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); setFollow(saved.id); } }}/>

@@ -448,7 +448,7 @@ function ErpUsersPage({data, setData, focus}){
      would be kept in the open CRM branch's store, and this list is the Organization's. */
   return (
     <SettingsPage fill>
-      <RecordViewsModule flushTop savedViews={false} storeKey="views:erp-users-v1" schema={schema} rows={rows} columns={ERP_USER_COLUMNS.map(c => c.key)}
+      <RecordViewsModule flushTop place={null} savedViews={false} storeKey="views:erp-users-v1" schema={schema} rows={rows} columns={ERP_USER_COLUMNS.map(c => c.key)}
         defaultViews={[{id:'erp-users-all', name:'All Users', sort:{key:'name', dir:'asc'}}]} focus={focus}
         actions={() => <NewButton label="New User" onClick={()=>setPanel({userId:null})}/>}/>
       {panel && <UserAccessPanel userId={panel.userId} onClose={()=>setPanel(null)} onSaved={saved} crmUsers={data.users}/>}

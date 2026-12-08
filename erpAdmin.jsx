@@ -39,7 +39,7 @@ function ErpCompaniesPage({onAccessErp, onAccessAdmins}){
   };
   return (
     <SettingsPage fill>
-      <RecordViewsModule flushTop savedViews={false} storeKey="views:erp-companies-v1" schema={schema} rows={rows} columns={ERP_COMPANY_COLUMNS.map(c => c.key)}
+      <RecordViewsModule flushTop place={null} savedViews={false} storeKey="views:erp-companies-v1" schema={schema} rows={rows} columns={ERP_COMPANY_COLUMNS.map(c => c.key)}
         defaultViews={[{id:'erp-companies-all', name:'All Companies', sort:{key:'name', dir:'asc'}}]}/>
     </SettingsPage>
   );
@@ -81,7 +81,7 @@ function ErpAdminsPage({onBack}){
         <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{reg.org.name}</span>
         <span style={{fontSize:15, color:T.attioMuted}}>ERP Admins</span>
       </div>
-      <RecordViewsModule flushTop savedViews={false} storeKey="views:erp-admins-v1" schema={schema} rows={rows} columns={ERP_ADMIN_COLUMNS.map(c => c.key)}
+      <RecordViewsModule flushTop place={null} savedViews={false} storeKey="views:erp-admins-v1" schema={schema} rows={rows} columns={ERP_ADMIN_COLUMNS.map(c => c.key)}
         defaultViews={[{id:'erp-admins-all', name:'All ERP Admins'}]}
         actions={() => <NewButton label="New ERP Admin" onClick={()=>setInviting(true)}/>}/>
       {inviting && <InviteErpAdminModal onClose={()=>setInviting(false)} onInvite={(name, email) => {

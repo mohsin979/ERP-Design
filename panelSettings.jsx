@@ -146,7 +146,7 @@ const contactPanelKind = (props) => {
     renderPreview:(draft, sample) => sample && sample.contact && <ContactDetailBody contact={sample.contact} acts={sample.acts || []} settings={draft} actions={{}}
       panelProperties={list} onStub={()=>{}} onCopied={()=>{}}/>};
 };
-function PanelSettingsModal({draft, setDraft, sample, onApply, onClose, kind = CONTACT_PANEL_KIND}){
+function PanelSettingsModal({draft, setDraft, sample, onApply, onClose, kind = CONTACT_PANEL_KIND, layoutBar, footerLeft}){
   const [section, setSection] = React.useState(draft.order[0]);
   /* Properties (2026-11-19): a search over them, as Card Settings' — while searching, the matches
      only tick on or off — and Select All / Deselect All for the whole list. */
@@ -172,7 +172,7 @@ function PanelSettingsModal({draft, setDraft, sample, onApply, onClose, kind = C
   return (
     <SettingsModalShell title="Side Panel Settings" sections={kind.sections} order={draft.order.filter(id => id !== 'smartSummary')}
       onReorder={(from, to)=>set('order', o => moveItem(o, from, to))}
-      section={section} onSection={(id)=>{ setSection(id); setQuery(''); }} onApply={onApply} onClose={onClose}
+      section={section} onSection={(id)=>{ setSection(id); setQuery(''); }} onApply={onApply} onClose={onClose} layoutBar={layoutBar} footerLeft={footerLeft}
       toolbar={section === kind.propertiesKey && (
         <div style={{padding:'0 20px 8px', display:'flex', alignItems:'center', gap:12}}>
           <div style={{position:'relative', flex:1, minWidth:0}}>

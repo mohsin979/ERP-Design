@@ -1179,9 +1179,11 @@ const ComposeHostCtx = React.createContext(null);   // {compose(opts)}
    editors with several columns — quote, document, email, templates and a sequence's email, forms,
    playbooks, permissions, merge, import, the payment plan). A panel's inner columns
    share its width; nothing makes it wider. Spring's panels, the record's own side panel and the
-   Violation panel keep their own widths. */
+   Violation panel keep their own widths. The permission editors (Edit Permissions, a preset's) are a
+   bit wider, 85 % (2026-12-08, Mohsin: "expand a permission side panel a bit"). */
 const PANEL_SMALL = 'calc(100vw * 2 / 3)';
 const PANEL_LARGE = '75vw';
+const PANEL_PERMISSIONS = '85vw';
 /* Where every side panel in the content area opens — creation forms and detail views alike:
    directly beneath the app header (the one with the Spring clock), down to the bottom of the
    window, at the right edge, over the page's own toolbar (search, filters, views). Rendered into
@@ -1809,4 +1811,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, APP_HEADER_H, PANEL_SMALL, PANEL_LARGE, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, APP_HEADER_H, PANEL_SMALL, PANEL_LARGE, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

@@ -140,7 +140,7 @@ const PERMISSION_PRESETS = [SUPER_ADMIN, 'Admin', 'Team Lead', 'Sales Profession
      Settings & Administration   — Settings → Records, Properties and Pipelines (by creator),
                                    Tools Settings, Company Defaults, Users & Teams and Permission
                                    Management (Their Team / All users). */
-const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Forms', 'Reports', 'Dashboard', 'My Day', 'Settings & Administration'];   // Forms, Reports, Spring, My Day: 2026-11-26
+const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Forms', 'Reports', 'Dashboard', 'My Day', 'Layouts & Views', 'Settings & Administration'];   // Forms, Reports, Spring, My Day: 2026-11-26; Layouts & Views: 2026-12-08 (layouts.jsx)
 /* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
    Spring anywhere for the person) and a toggle for each place Spring appears. */
 const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
@@ -471,6 +471,9 @@ function extendedPermissions(level){
     reports: {items:{default:true, items:{}}, actions:{export:{default:true, items:{}}, send:{default:true, items:{}}, share:{default:true, items:{}}}},
     // Spring: the master switch (`access`) and each place — all on to start with.
     spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, flag(true)]))},
+    /* Layouts & Views (2026-12-08, layouts.jsx): per place Company-wide, Teams & People, Personal — all on
+       to start with (what everyone could do before); a View Seat none (capBySeat). */
+    layouts: layoutDefaults(true),
     /* Settings & Administration (2026-11-26, Mohsin) — every Settings page's own permissions. Records,
        Properties and Pipelines (these two per record type): a switch, then Create · View · Edit ·
        Delete (Edit or Delete ticks View). Users: Their Team Users / All Users. Goals: Their Team Goals
@@ -578,6 +581,7 @@ function normalizePermissions(p, level = 'view'){
       return {items:fillFrom(base.reports.items, r.items), actions}; })(),
     // Reports' Spring Access (the first build, the same day) became Spring → Reports.
     spring:fillFrom(base.spring, p.spring || (p.reports && p.reports.spring && !p.reports.spring.on ? {reports:{on:false}} : null)),
+    layouts:fillFrom(base.layouts, p.layouts),   // Layouts & Views (2026-12-08): a place not saved has all three
     admin:(({profileForms, ...rest}) => rest)(fillFrom(base.admin, migrateAdmin(p.admin)))};
 }
 
@@ -1428,7 +1432,7 @@ function UsersTeamsSettings({data, setData}){
 /* `scopeTabs` ({items:[{id, name}], active, onSelect}, 2026-11-27 — the Templates pages' All / My /
    Team / Company-wide): pills in the view pills' place, choosing which rows the page lists; the view
    itself stays the page's (its columns, filters, sort, Layout Settings and Save View). */
-function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, children}){
+function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, place, children}){
   const makeDefault = (v, i) => makeRecordView(v.id, v.name, columns, {filters:v.filters || {nodes:[]}, sort:v.sort || null, isDefault:i === 0,
     ...(board ? {pipelineId:v.pipelineId || board.defaultPipelineId, ...(board.cardSettings ? {cardSettings:board.cardSettings.defaults()} : {})} : {})});
   /* A default view added later (`addOnce`, e.g. Quotes → Signed): views saved before it get it once
@@ -1440,10 +1444,16 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
     return add.length ? [...list.map((x, i) => i === 0 ? {...x, addedViews:[...(x.addedViews || []), ...add.map(v => v.id)]} : x), ...add.map(v => makeDefault(v, 1))] : list;
   };
   // `adaptSaved(list)`: the table's own one-time change to views saved before (Settings → Properties: Lead Properties).
-  const [views, setViews] = usePersistedState(storeKey || `views:${defaultViews[0].id}`, ()=>defaultViews.map(makeDefault), (list) => adaptSaved ? adaptSaved(addLaterViews(list)) : addLaterViews(list));
-  const [activeViewId, setActiveViewId] = React.useState(initialViewId || defaultViews[0].id);
+  const viewsKey = storeKey || `views:${defaultViews[0].id}`;
+  const [views, setViews] = usePersistedState(viewsKey, ()=>defaultViews.map(makeDefault), (list) => adaptSaved ? adaptSaved(addLaterViews(list)) : addLaterViews(list));
+  /* Who each view is published for, and each person's own bar and default (layouts.jsx): `place`
+     names the Layouts & Views row — every Settings table is Settings Views; a list without one
+     (outside the CRM's places) has no permission on its views, only the person's own bar. */
+  const viewAccess = useViewAccess({place:place !== undefined ? place : inset === 'settings' ? 'settingsViews' : null, storeKey:viewsKey, views, setViews});
+  const [activeViewId, setActiveViewId] = React.useState(() => initialViewId || viewAccess.defaultId || defaultViews[0].id);
   const [deletingView, setDeletingView] = React.useState(null);   // a saved view asked to be deleted
-  const activeView = views.find(v => v.id === activeViewId) || views[0];
+  const [publishingView, setPublishingView] = React.useState(null);   // a view whose Publish For is open
+  const activeView = views.find(v => v.id === activeViewId) || views.find(v => v.id === viewAccess.defaultId) || views[0];
   // `initialFilters` opens the first view already filtered (an unsaved change, as in Contacts).
   const [st, setSt] = React.useState(()=>({...Object.fromEntries(VIEW_STATE.map(k => [k, activeView[k]])), ...(initialFilters ? {filters:initialFilters} : {})}));
   const firstRun = React.useRef(true);
@@ -1461,7 +1471,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
     const match = views.find(v => { const n = (v.filters && v.filters.nodes) || []; return n.length === 1 && n[0].prop === focus.prop && n[0].value === focus.value; });
     if(match){ setActiveViewId(match.id); return; }
     const filters = {nodes:[{id:`f-${focus.nonce}`, kind:'row', joinOp:'AND', prop:focus.prop, op:focus.op, value:focus.value, value2:'', values:[]}]};
-    const def = views[0];
+    const def = views.find(v => v.id === viewAccess.defaultId) || views[0];
     if(activeViewId === def.id) setSt(x => ({...Object.fromEntries(VIEW_STATE.map(k => [k, def[k]])), ...x, filters}));
     else { pendingFilters.current = filters; setActiveViewId(def.id); }
   }, [focus && focus.nonce]);
@@ -1478,8 +1488,8 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   const filtered = React.useMemo(()=>applyFilters(rows, st.filters, schema.filterProps), [rows, st.filters]);
   const appliedFilterCount = countAppliedFilters(st.filters, schema.filterProps);
   // `viewCounts` (Deals, Customers — as Contacts): each view's name with how many records it lists (contacts.jsx viewRowCount).
-  const visibleViews = React.useMemo(()=>views.filter(v => !v.hidden).map(v => !viewCounts ? v : {...v, count:viewRowCount(rows, v.filters, v.search, schema)}),
-    [views, viewCounts, rows, schema]);
+  const visibleViews = React.useMemo(()=>viewAccess.bar.map(v => !viewCounts ? v : {...v, count:viewRowCount(rows, v.filters, v.search, schema)}),
+    [views, viewAccess.bar.map(v => v.id).join(), viewCounts, rows, schema]);
   const btn = toolbarButton;
   /* What's in view, for `filterControls` / `overlay` given as functions: the Board's pipeline, or
      (Table) the listed rows. */
@@ -1500,7 +1510,8 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
         <RecordToolbar inset={inset} primaryViews={inset === 'settings' && !!flushTop && !searchOnly} views={searchOnly ? [] : scopeTabs ? scopeTabs.items : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={scopeTabs ? scopeTabs.active : activeViewId} onSelectView={scopeTabs ? scopeTabs.onSelect : setActiveViewId} searchPlaceholder={recordSearchLabel(schema)}
           viewControls={savedViews && <>
             <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
-            {saveView && <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}/>}
+            {saveView && <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}
+              canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>}
           </>}
           controls={(actions || board) && <>
             {/* The Contacts board controls: pipeline selector (Board only), then Table / Board. */}
@@ -1520,14 +1531,14 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
       </div>
 
       {allViewsOpen && (
-        <ViewSettingsDrawer views={views} activeViewId={activeViewId} setActiveViewId={setActiveViewId}
+        <ViewSettingsDrawer views={viewAccess.shown} activeViewId={activeView.id} setActiveViewId={setActiveViewId} access={viewAccess}
           onClose={()=>setAllViewsOpen(false)}
-          onReorder={(from, to)=>setViews(vs => { const n = vs.slice(); const [m] = n.splice(from, 1); n.splice(to, 0, m); return n; })}
-          onToggleHide={(id)=>persist(id, {hidden:!views.find(v => v.id === id).hidden})}
-          onClone={(id)=>{ const v = views.find(x => x.id === id); setViews(vs => [...vs, makeRecordView('rv' + Date.now(), `${v.name} copy`, columns, Object.fromEntries(VIEW_STATE.map(k => [k, v[k]])))]); }}
+          onReorder={viewAccess.reorder} onToggleHide={viewAccess.toggleHide}
+          onClone={(id)=>setShowSaveAsCopy({cloneOf:id})}
+          onPublishFor={(id)=>setPublishingView(id)}
           onDelete={(id)=>setDeletingView(id)}
           onRename={(id, name)=>persist(id, {name})}
-          onPatchView={(id, patch)=>{ persist(id, patch); if(id === activeViewId){
+          onPatchView={(id, patch)=>{ if(viewAccess.canEdit(views.find(v => v.id === id))) persist(id, patch); if(id === activeViewId){
             if(patch.rowsPerPage !== undefined) set('rowsPerPage')(patch.rowsPerPage);
             if(patch.viewMode !== undefined) set('viewMode')(patch.viewMode);
           }}}
@@ -1546,19 +1557,26 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
         return v ? <StModal title="Delete View" primary="Delete View" danger onCancel={()=>setDeletingView(null)}
           onSubmit={()=>{ const next = views.filter(x => x.id !== v.id), d0 = defaultViews[0];
             const finalViews = next.length ? next : [makeRecordView(d0.id, d0.name, columns, {...d0, isDefault:true})];
-            setViews(finalViews); if(activeViewId === v.id) setActiveViewId(finalViews[0].id); setDeletingView(null); }}>
+            setViews(finalViews); if(activeViewId === v.id) setActiveViewId((finalViews.find(x => viewAccess.seenIds.has(x.id) && x.id === viewAccess.defaultId) || finalViews.find(x => viewAccess.seenIds.has(x.id)) || finalViews[0]).id); setDeletingView(null); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>"{v.name}" will be deleted. This can't be undone.</div>
         </StModal> : null; })()}
+      {publishingView && (() => { const v = views.find(x => x.id === publishingView);
+        return v ? <PublishForModal title="Publish For" primary="Publish" levels={viewAccess.levels} audience={audienceOf(v)}
+          onCancel={()=>setPublishingView(null)} onSave={(_, audience)=>{ viewAccess.republish(v.id, audience); setPublishingView(null); }}/> : null; })()}
       {tableSettingsDraft && (
         <TableSettingsModal draft={tableSettingsDraft} setDraft={setTableSettingsDraft} onClose={()=>setTableSettingsDraft(null)}
           onApply={()=>{ const {mergedColumns:mc, ...rest} = tableSettingsDraft; setSt(x => ({...x, ...rest, mergedColumns: mc && mc.length ? mc : undefined})); setTableSettingsDraft(null); }}/>
       )}
       {cardDraft && board && board.cardSettings && board.cardSettings.renderModal({draft:cardDraft, setDraft:setCardDraft,
         onClose:()=>setCardDraft(null), onApply:()=>{ set('cardSettings')(cardDraft); setCardDraft(null); }})}
-      {confirmOverwrite && <ConfirmOverwriteModal viewName={activeView.name} isDefault={!!activeView.isDefault} onCancel={()=>setConfirmOverwrite(false)}
+      {confirmOverwrite && <ConfirmOverwriteModal viewName={activeView.name} view={activeView} onCancel={()=>setConfirmOverwrite(false)}
         onConfirm={()=>{ persist(activeView.id, {...st}); setConfirmOverwrite(false); }}/>}
-      {showSaveAsCopy && <SaveAsCopyModal defaultName={`${activeView.name} copy`} onCancel={()=>setShowSaveAsCopy(false)}
-        onConfirm={(name)=>{ const id = 'rv' + Date.now(); setViews(vs => [...vs, makeRecordView(id, name, columns, {...st})]); setActiveViewId(id); setShowSaveAsCopy(false); }}/>}
+      {/* Save as Copy (the open view as it stands) or a view's Clone — published where Publish For says. */}
+      {showSaveAsCopy && (() => { const src = (showSaveAsCopy.cloneOf && views.find(x => x.id === showSaveAsCopy.cloneOf)) || null;
+        return <PublishForModal title={src ? 'Clone View' : 'Save as Copy'} primary={src ? 'Clone View' : 'Save as Copy'} levels={viewAccess.levels}
+          withName="View Name" name={`${(src || activeView).name} copy`} onCancel={()=>setShowSaveAsCopy(false)}
+          onSave={(name, audience)=>{ const id = 'rv' + Date.now(), settings = src ? JSON.parse(JSON.stringify(Object.fromEntries(VIEW_STATE.map(k => [k, src[k]])))) : {...st};
+            setViews(vs => [...vs, makeRecordView(id, name, columns, {...settings, ...viewAccess.published(audience)})]); if(!src) setActiveViewId(id); setShowSaveAsCopy(false); }}/>; })()}
       {children}
     </RecordSchema.Provider>
   );
@@ -2407,11 +2425,12 @@ function DeletePermissionPresetModal({data, preset, onCancel, onConfirm}){
 /* The drawer frame shared by Edit Permissions and Edit preset: header, scrolling body, Cancel / Save. */
 /* The permission editors' frame: a side panel like every other (beneath the app header, the title
    at the left and × at the right, Cancel and Save at the bottom; Escape closes it) — the large
-   side panel (PANEL_LARGE, 2026-11-27) for the permission tables (Permission | Type | Permission Life). */
+   side panel for the permission tables (Permission | Type | Permission Life): PANEL_PERMISSIONS, 85 %
+   of the screen (2026-12-08; it was PANEL_LARGE). */
 function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave = true}){
   useEscapeClose(onClose);
   return (
-    <ContentSidePanel width={PANEL_LARGE} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_PERMISSIONS} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
@@ -2951,6 +2970,9 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
     // Reports: Spring Access and the actions, then a view toggle per report by group (2026-11-26).
     if(category === 'Reports') return section('Reports', <ReportTogglesEditor value={perms.reports || {}} viewOnly={viewOnly}
       onChange={(reports)=>setPerms(p => ({...p, reports}))}/>);
+    // Layouts & Views (2026-12-08): per place, Company-wide · Teams & People · Personal (layouts.jsx).
+    if(category === 'Layouts & Views') return section('Layouts & Views', <LayoutsViewsEditor value={perms.layouts} viewOnly={viewOnly}
+      onChange={(layouts)=>setPerms(p => ({...p, layouts}))}/>);
     // Dashboard: the KPIs and widgets the person may have at this level (the catalogue: dashboard.jsx dashPermissionRows) — viewing, so a View Seat has them too.
     if(category === 'Dashboard'){ const level = DASHBOARD_LEVELS.find(l => l.tab === tab); if(!level) return null;
       const cur = (perms.dashboard || {})[level.key] || {default:false, items:{}};

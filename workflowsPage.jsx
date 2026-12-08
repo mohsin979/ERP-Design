@@ -107,7 +107,7 @@ function WorkflowsPage({data, setData}){
       {view === 'home'
         ? <WorkflowsHome onAll={()=>setView('list')} onAsk={(q, files)=>openSpring(q, files)}
             onManual={workflowCan('create') ? ()=>setEditing(newWorkflowDraft({}, {type:'workflows'})) : null}/>
-        : <RecordViewsModule inset="page" schema={schema} rows={rows} columns={WORKFLOW_LIST_COLS.map(c => c.key)} defaultViews={[{id:'wfl-all', name:'All Workflows'}]}
+        : <RecordViewsModule inset="page" place="workflowsViews" schema={schema} rows={rows} columns={WORKFLOW_LIST_COLS.map(c => c.key)} defaultViews={[{id:'wfl-all', name:'All Workflows'}]}
             adaptSaved={withAppliesToColumn}
             actions={() => workflowCan('create') && <NewButton label="New Workflow" onClick={()=>setView('home')}/>}/>}
       {/* The builder: a full section over the page, as from a pipeline stage; closed, the list shows. */}

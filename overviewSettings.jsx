@@ -7,7 +7,9 @@
    (the record type's own), Customer Profile Properties (every profile template's fields, by
    template) and Accounting Properties (system-generated, read-only). (Snapshots were removed: the
    Overview shows the record's activity under the Highlights.)
-   Settings are per record type and apply to every record of that type (hub.overviewSettings).
+   Settings are per record type and apply to every record of that type (hub.overviewSettings) — the
+   Company Default of its Record Layout; a person may see their own or a Teams & People one instead
+   (layouts.jsx, 2026-12-08).
    Highlights collapse and expand from a chevron beside their title (2026-11-18; per browser).
 
    Values: record properties as the side panel shows them, editable in place where the side panel
@@ -29,8 +31,13 @@ const OVERVIEW_DEFAULT_PINNED = {
 const HIGHLIGHT_RENAMED = {'acc:nextInstallment':'acc:nextInstallmentDueDate'};
 // A record type's Overview settings: saved pins, else the defaults — those the workspace has
 // (HOF Partners has no Canada CRS form and no Customer Status).
+/* What the signed-in person sees (layouts.jsx: their own, a Teams & People layout, else the Company
+   Default kept here); `overviewSettingsFrom`: from one saved value (null — none). */
 function overviewSettingsOf(hub, object){
-  const saved = ((hub && hub.overviewSettings) || {})[object] || {};
+  return overviewSettingsFrom(hub, object, layoutPart(hub, `${object}Layout`, 'overview', {company:((hub && hub.overviewSettings) || {})[object] || null}));
+}
+function overviewSettingsFrom(hub, object, saved0){
+  const saved = saved0 || {};
   const tabs = saved.tabs || null;
   const smartSummary = saved.smartSummary !== false;   // Smart Summary on the Overview: on unless switched off (2026-11-23)
   if(saved.pinned) return {pinned:saved.pinned.map(id => HIGHLIGHT_RENAMED[id] || id), tabs, smartSummary};
@@ -283,22 +290,27 @@ function RecordSmartSummary({object, record, view, acts}){
 
 /* A record's full page, top bar (beside Back to side panel): Layout Settings — Highlight Settings
    and Tab Settings, per record type. */
+/* The record type's Record Layout (layouts.jsx, 2026-12-08): the window edits the layout its picker
+   names — My Layout, Company Default (kept in overviewSettings[<object>]) or a Teams & People one —
+   and isn't offered without a tick for it. */
 function RecordViewSettings({object}){
   const hub = useRecordHub();
   const store = useProfileForms();
-  const [open, setOpen] = React.useState(false);
+  const ed = useLayoutEditor({place:`${object}Layout`, part:'overview', prep:(v) => overviewSettingsFrom(hub, object, v),
+    company:{get:() => ((hub && hub.overviewSettings) || {})[object] || null, set:(next) => hub.setOverviewSettings(s => ({...(s || {}), [object]:next}))}});
+  if(!ed.any) return null;
   return <>
-    <ViewSettingsButton onClick={()=>setOpen(true)}/>
-    {open && <OverviewSettingsModal object={object} pool={highlightPool(hub, store.forms, object)} settings={overviewSettingsOf(hub, object)}
-      tabs={recordWorkspaceTabs(object)} onClose={()=>setOpen(false)}
-      onApply={(next)=>{ hub.setOverviewSettings(s => ({...(s || {}), [object]:next})); setOpen(false); }}/>}
+    <ViewSettingsButton onClick={ed.open}/>
+    {ed.isOpen && <OverviewSettingsModal key={ed.target} object={object} pool={highlightPool(hub, store.forms, object)} settings={ed.draft}
+      tabs={recordWorkspaceTabs(object)} onClose={ed.close} onApply={(next)=>ed.apply(next)} layoutBar={ed.picker} footerLeft={ed.footerLeft}/>}
+    {ed.modals}
   </>;
 }
 
 const OVERVIEW_SETTINGS_SECTIONS = {highlights:'Highlight Settings', summary:'Smart Summary', tabs:'Tab Settings'};
 const poolGroupLabel = {fontSize:11, fontWeight:600, letterSpacing:.4, color:T.gray400, textTransform:'uppercase', padding:'14px 6px 4px'};
 
-function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onClose}){
+function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onClose, layoutBar, footerLeft}){
   const [section, setSection] = React.useState('highlights');
   // Tab Settings: every tab but Overview (always first, always shown) — drag to reorder, untick to hide.
   const tabList = (d) => tabSettingsList(tabs, d.tabs);
@@ -323,7 +335,7 @@ function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onCl
     /* Smart Summary's switch only for someone with Spring → Smart Summary (2026-12-01, the audit). */
     <SettingsModalShell title="Layout Settings" sections={springCan('smartSummary') ? OVERVIEW_SETTINGS_SECTIONS : {highlights:OVERVIEW_SETTINGS_SECTIONS.highlights, tabs:OVERVIEW_SETTINGS_SECTIONS.tabs}}
       order={[]} onReorder={()=>{}} fixed={springCan('smartSummary') ? ['highlights', 'summary', 'tabs'] : ['highlights', 'tabs']}
-      section={section} onSection={(id)=>{ setSection(id); setQuery(''); }} onClose={onClose}
+      section={section} onSection={(id)=>{ setSection(id); setQuery(''); }} onClose={onClose} layoutBar={layoutBar} footerLeft={footerLeft}
       onApply={()=>ready && onApply(draft)} applyDisabled={!ready}
       footerNote={section === 'highlights' || !ready ? `${pinned.length} of ${HIGHLIGHT_COUNT} pinned${ready ? '' : ` · pin exactly ${HIGHLIGHT_COUNT} to apply`}` : null}
       toolbar={section === 'highlights' && (
@@ -381,4 +393,4 @@ function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onCl
   );
 }
 
-Object.assign(window, {RecordSmartSummary, smartSummaryOf, withTabOrderV2, RecordHighlights, RecordViewSettings, OverviewSettingsModal, overviewSettingsOf, recordWorkspaceTabs, arrangeRecordTabs, HIGHLIGHT_COUNT});
+Object.assign(window, {RecordSmartSummary, smartSummaryOf, withTabOrderV2, RecordHighlights, RecordViewSettings, OverviewSettingsModal, overviewSettingsOf, overviewSettingsFrom, recordWorkspaceTabs, arrangeRecordTabs, HIGHLIGHT_COUNT});

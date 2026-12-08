@@ -286,7 +286,7 @@ function InvoicesPage(){
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <ToolStatusHead plural="Invoices" scope={scope} onScope={setScope} statuses={['sent', 'outstanding', 'paid', 'archived']} map={INVOICE_STATUS} status={status} onStatus={setStatus}/>
-      <RecordViewsModule inset="page" searchOnly schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
+      <RecordViewsModule inset="page" place="invoicesViews" searchOnly schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
         defaultViews={[{id:'iv-all', name:'All Invoices', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['iv-sent', 'iv-outstanding', 'iv-paid', 'iv-archived'], {id:'iv-all', name:'All Invoices'})}
         overlay={open && <InvoicePanel invoice={open} onClose={()=>setOpenId(null)} onDelete={deletable(open) ? setDeleting : null}/>}/>

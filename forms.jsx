@@ -617,7 +617,7 @@ function FormsPage(){
   };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <RecordViewsModule inset="page" schema={schema} rows={rows} columns={FORM_COLUMNS.map(c => c.key)} storeKey="views:marketing-forms"
+      <RecordViewsModule inset="page" place="formsViews" schema={schema} rows={rows} columns={FORM_COLUMNS.map(c => c.key)} storeKey="views:marketing-forms"
         defaultViews={[{id:'fv-all', name:'All Forms', sort:{key:'name', dir:'asc'}}]}
         actions={() => formCan('create') && <NewButton label="New Form" onClick={()=>setEditor({})}/>}
         overlay={open && <FormDetailPanel key={open.id} form={open} menuItems={actionsFor(open).filter(it => it.label !== 'View form')} onClose={()=>setOpenId(null)}

@@ -1436,8 +1436,11 @@ function Pagination({page, totalPages, onChange, totalRows, selectedCount=0, nou
 
 /* Styled like a proper button (border + background, matching Export) rather than a bare
    text link — blue border/text when there's something to save, neutral/disabled otherwise. */
-function SaveViewMenu({dirty, onSaveCopy, onSaveExisting}){
+/* Layouts & Views (layouts.jsx): Save as Existing only on a view the person may change, Save as Copy
+   only where they may publish one; neither — no Save View. */
+function SaveViewMenu({dirty, onSaveCopy, onSaveExisting, canCopy = true, canExisting = true}){
   const [open, setOpen] = React.useState(false);
+  if(!canCopy && !canExisting) return null;
   return (
     <div style={{position:'relative'}}>
       <button disabled={!dirty} onClick={()=>setOpen(o=>!o)} onMouseDown={e=>e.stopPropagation()} style={{
@@ -1448,21 +1451,21 @@ function SaveViewMenu({dirty, onSaveCopy, onSaveExisting}){
         cursor: dirty ? 'pointer' : 'default',
       }}>Save View <Icon name="chevDown" size={T.chevronSize} color={dirty?T.blue:T.gray400}/></button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={180}>
-        <MenuItem label="Save as Copy" onClick={()=>{onSaveCopy(); setOpen(false);}}/>
-        <MenuItem label="Save as Existing" onClick={()=>{onSaveExisting(); setOpen(false);}}/>
+        {canCopy && <MenuItem label="Save as Copy" onClick={()=>{onSaveCopy(); setOpen(false);}}/>}
+        {canExisting && <MenuItem label="Save as Existing" onClick={()=>{onSaveExisting(); setOpen(false);}}/>}
       </MenuShell>
     </div>
   );
 }
 
-/* Save as Existing confirmation. The very first view ("All contacts") is the default view,
-   shared with everyone in the team/company — when overwriting that specific view, the warning
-   is stronger and explicitly says the change affects everyone, not just the current user. */
-function ConfirmOverwriteModal({viewName, isDefault, onConfirm, onCancel}){
+/* Save as Existing confirmation: who else sees the change — a view published for Everyone or for
+   Teams & People (layouts.jsx `audience`; `view` given). Without `view`: the default view warns. */
+function ConfirmOverwriteModal({viewName, isDefault, view, onConfirm, onCancel}){
+  const level = view ? audienceOf(view).level : isDefault ? 'company' : 'personal';
   return (
     <StModal title="Save as Existing" primary="Save as Existing" onCancel={onCancel} onSubmit={onConfirm}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-        "{viewName}" will be saved with your changes.{isDefault && <> It's the default view: everyone sees the change.</>}
+        "{viewName}" will be saved with your changes.{level === 'company' ? <> Everyone sees the change.</> : level === 'people' ? <> Everyone it's published for sees the change.</> : null}
       </div>
     </StModal>
   );
@@ -1798,9 +1801,14 @@ const freezeBtn = {
    which overrode a compact modal). Each view is a draggable card: handle, name, Table/Board
    switcher, three-dot menu; table views also carry rows-per-page and Table Settings. Board
    behaviour is deliberately undefined — the switcher only records the choice. */
+/* `access` (layouts.jsx useViewAccess): who each view is published for under its name; Rename,
+   Publish For and Delete only where the person may change the view; Clone where they may publish one;
+   Hide and Make My Default are their own; Make Default for Everyone, Make Their Default (a Teams &
+   People view) with those ticks. A view they may not change keeps its Table / Board and rows per page
+   unless it's the open one (then it's an unsaved change). */
 function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onReorder, onToggleHide,
                              onClone, onDelete, onRename, onPatchView, onOpenTableSettings, onOpenCardSettings,
-                             liveViewMode, livePipelineId}){
+                             liveViewMode, livePipelineId, access, onPublishFor}){
   /* Another object's board names its pipelines (`pipelineLabel`) and may have no Card settings
      (`cardSettings:false`); Contacts uses its own pipelines and Card settings. */
   const {boards, pipelineLabel = (id) => pipelineById(id).label, cardSettings = true} = useRecordSchema();
@@ -1813,6 +1821,8 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
   const [editingId, setEditingId] = React.useState(null);
   const [editValue, setEditValue] = React.useState('');
   const [menuFor, setMenuFor] = React.useState(null);
+  const editOk = (v) => !access || access.canEdit(v);
+  const fixedOk = (v) => editOk(v) || v.id === activeViewId;
 
   useEscapeClose(onClose);
   // A side panel like the others: beneath the app header, the title at the left and × at the right.
@@ -1846,6 +1856,11 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
                     onKeyDown={e=>{ if(e.key==='Enter') e.currentTarget.blur(); }}
                     onClick={e=>e.stopPropagation()}
                     style={{flex:1, fontSize:13, border:`1px solid ${T.blue}`, borderRadius:4, padding:'2px 6px', fontFamily:'inherit'}}/>
+                ) : access ? (
+                  <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:1}}>
+                    <span style={{fontSize:13.5, color:T.attioText, fontWeight: activeViewId===v.id?600:500}}>{v.name}</span>
+                    <span style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{access.audienceLabel(v)}</span>
+                  </span>
                 ) : (
                   <span style={{flex:1, fontSize:13.5, color:T.attioText, fontWeight: activeViewId===v.id?600:500}}>{v.name}</span>
                 )}
@@ -1853,8 +1868,8 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
                 {/* Table / Board switcher */}
                 {boards && <div onClick={e=>e.stopPropagation()} style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
                   {[['table','tableView','Table'], ['board','kanbanView','Board']].map(([mode, icon, title]) => (
-                    <button key={mode} title={title} onClick={()=>onPatchView(v.id, {viewMode:mode})}
-                      style={{border:'none', borderRadius:6, padding:'4px 7px', cursor:'pointer', display:'flex',
+                    <button key={mode} title={title} disabled={!fixedOk(v)} onClick={()=>onPatchView(v.id, {viewMode:mode})}
+                      style={{border:'none', borderRadius:6, padding:'4px 7px', cursor: fixedOk(v) ? 'pointer' : 'default', display:'flex', opacity: fixedOk(v) ? 1 : .5,
                               background: modeOf(v)===mode ? T.headerBg : 'transparent'}}>
                       <Icon name={icon} size={14} color={modeOf(v)===mode ? T.gray800 : T.gray400}/>
                     </button>
@@ -1865,11 +1880,15 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
                   <button onClick={()=>setMenuFor(menuFor===v.id?null:v.id)} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:2}}>
                     <Icon name="moreDots" size={15} color={T.gray400}/>
                   </button>
-                  <MenuShell open={menuFor===v.id} onClose={()=>setMenuFor(null)} anchorRight width={170}>
-                    <MenuItem label={v.name ? 'Rename' : 'Add name'} onClick={()=>{ setEditValue(v.name); setEditingId(v.id); setMenuFor(null); }}/>
-                    <MenuItem label="Clone" onClick={()=>{ onClone(v.id); setMenuFor(null); }}/>
+                  <MenuShell open={menuFor===v.id} onClose={()=>setMenuFor(null)} anchorRight width={access ? 230 : 170}>
+                    {editOk(v) && <MenuItem label={v.name ? 'Rename' : 'Add name'} onClick={()=>{ setEditValue(v.name); setEditingId(v.id); setMenuFor(null); }}/>}
+                    {(!access || access.levels.length > 0) && <MenuItem label="Clone" onClick={()=>{ onClone(v.id); setMenuFor(null); }}/>}
+                    {access && onPublishFor && editOk(v) && access.levels.some(l => l === 'people' || l !== audienceOf(v).level) && <MenuItem label="Publish For" onClick={()=>{ onPublishFor(v.id); setMenuFor(null); }}/>}
                     <MenuItem label={v.hidden ? 'Unhide' : 'Hide'} onClick={()=>{ onToggleHide(v.id); setMenuFor(null); }}/>
-                    <MenuItem label="Delete" danger onClick={()=>{ onDelete(v.id); setMenuFor(null); }}/>
+                    {access && <MenuItem label={access.isMyDefault(v) ? 'Remove My Default' : 'Make My Default'} onClick={()=>{ access.setMyDefault(access.isMyDefault(v) ? null : v.id); setMenuFor(null); }}/>}
+                    {access && access.canCompanyDefault(v) && <MenuItem label="Make Default for Everyone" onClick={()=>{ access.makeCompanyDefault(v.id); setMenuFor(null); }}/>}
+                    {access && access.canPeopleDefault(v) && <MenuItem label={v.defaultFor ? 'Remove Their Default' : 'Make Their Default'} onClick={()=>{ access.togglePeopleDefault(v.id); setMenuFor(null); }}/>}
+                    {editOk(v) && <MenuItem label="Delete" danger onClick={()=>{ onDelete(v.id); setMenuFor(null); }}/>}
                   </MenuShell>
                 </div>
               </div>
@@ -1879,7 +1898,7 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
                 <div onClick={e=>e.stopPropagation()} style={{display:'flex', alignItems:'center', gap:10, paddingLeft:24}}>
                   <span style={{fontSize:12.5, color:T.gray600, flexShrink:0}}>Rows per Page</span>
                   <div style={{position:'relative', flexShrink:0, width:84}}>
-                    <Dropdown value={v.rowsPerPage} onChange={(n)=>onPatchView(v.id, {rowsPerPage:+n})} required ariaLabel="Rows per page"
+                    <Dropdown value={v.rowsPerPage} onChange={(n)=>onPatchView(v.id, {rowsPerPage:+n})} required ariaLabel="Rows per page" disabled={!fixedOk(v)}
                       options={ROWS_PER_PAGE_OPTIONS.map(n => ({value:n, label:String(n)}))}
                       controlStyle={{border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:'4px 30px 4px 10px', fontSize:12.5, fontFamily:'inherit', color:T.attioText, background:'#fff'}}/>
                   </div>
@@ -2196,18 +2215,23 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   /* A new default view is named for the record type ("All <Leads>", Settings → Records); a saved name stays as saved. */
   const [views, setViews] = usePersistedState('views:contacts', ()=>[makeView('v1', `All ${typePlural('contacts', 'Leads')}`, {isDefault:true, leadName:true})],
     (vs) => (vs || []).map(v => v.id !== 'v1' || v.leadName ? v : {...v, leadName:true, ...(/^All contacts$/i.test(v.name) ? {name:`All ${typePlural('contacts', 'Leads')}`} : {})}));
-  const [activeViewId, setActiveViewId] = React.useState('v1');
+  // Who each view is published for, and each person's own bar and default (layouts.jsx).
+  const viewAccess = useViewAccess({place:'contactsViews', storeKey:'views:contacts', views, setViews});
+  const [activeViewId, setActiveViewId] = React.useState(() => viewAccess.defaultId || 'v1');
   const [deletingView, setDeletingView] = React.useState(null);   // a saved view asked to be deleted
   const [allViewsOpen, setAllViewsOpen] = React.useState(false);
   const [confirmOverwrite, setConfirmOverwrite] = React.useState(false);
-  const [showSaveAsCopy, setShowSaveAsCopy] = React.useState(false);
+  const [showSaveAsCopy, setShowSaveAsCopy] = React.useState(false);   // true: the open view; {cloneOf}: a view's Clone
+  const [publishingView, setPublishingView] = React.useState(null);   // a view whose Publish For is open
   const [tableSettingsDraft, setTableSettingsDraft] = React.useState(null);
   const [cardSettingsDraft, setCardSettingsDraft] = React.useState(null);
-  /* Contact side panel layout (Layout Settings from the contact's ⋯ menu) — one setting for every
-     contact, side panel and full page alike. */
+  /* Lead side panel layout (Side Panel Settings from the lead's ⋯ menu), side panel and full page
+     alike. What the person sees is their Record Layout's side panel (layouts.jsx — their own, one
+     published for them, else the Company Default, kept here). */
   const [panelSettingsSaved, setPanelSettings] = usePersistedState('panel:contacts', DEFAULT_PANEL_SETTINGS, quietPanelSettings);
-  const panelSettings = withContactPanelProperties(panelSettingsSaved, contactProperties);
-  const [panelSettingsDraft, setPanelSettingsDraft] = React.useState(null);
+  const panelSettings = withContactPanelProperties(layoutPart(hub, 'contactsLayout', 'panel', {company:panelSettingsSaved}), contactProperties);
+  const panelEd = useLayoutEditor({place:'contactsLayout', part:'panel', prep:(v) => withContactPanelProperties(v || panelSettingsSaved, contactProperties),
+    company:{get:() => panelSettingsSaved, set:setPanelSettings}});
   const [contactForm, setContactForm] = React.useState(null);   // {mode:'add'|'edit', initial, id?}
   const [pendingDelete, setPendingDelete] = React.useState(null);
   const [changingOwner, setChangingOwner] = React.useState(null);   // the contact whose owner is being changed
@@ -2247,7 +2271,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     toastTimer.current = setTimeout(()=>setToast(null), action ? TOAST_ACTION_MS : TOAST_MS);
   };
 
-  const activeView = views.find(v=>v.id===activeViewId) || views[0];
+  const activeView = views.find(v=>v.id===activeViewId) || views.find(v=>v.id===viewAccess.defaultId) || views[0];
   const [columnOrder, setColumnOrder] = React.useState(activeView.columnOrder);
   const [sort, setSort] = React.useState(activeView.sort);
   const [viewMode, setViewMode] = React.useState(activeView.viewMode);
@@ -2463,17 +2487,20 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
 
   const persist = (id, patch) => setViews(vs => vs.map(v => v.id===id ? {...v, ...patch} : v));
 
-  const saveAsCopy = (name) => {
-    const newId = 'v' + Date.now();
-    setViews(vs => [...vs, makeView(newId, name, {columnOrder, sort, viewMode, pipelineId, search, filters, frozenLeft, frozenRight, actionsFrozen, rowsPerPage, cardSettings, columnWidths, mergedColumns})]);
-    setActiveViewId(newId);
+  // A new view: the open one as it stands, or a view's Clone — published where Publish For says.
+  const saveAsCopy = (name, audience) => {
+    const newId = 'v' + Date.now(), src = showSaveAsCopy && showSaveAsCopy.cloneOf && views.find(x => x.id === showSaveAsCopy.cloneOf);
+    const settings = src ? (({id, name, isDefault, hidden, audience, publishedAt, by, byId, defaultFor, defaultAt, ...rest}) => JSON.parse(JSON.stringify(rest)))(src)
+      : {columnOrder, sort, viewMode, pipelineId, search, filters, frozenLeft, frozenRight, actionsFrozen, rowsPerPage, cardSettings, columnWidths, mergedColumns};
+    setViews(vs => [...vs, makeView(newId, name, {...settings, ...viewAccess.published(audience)})]);
+    if(!src) setActiveViewId(newId);
     setShowSaveAsCopy(false);
   };
   const confirmSaveExisting = () => { persist(activeView.id, {columnOrder, sort, viewMode, pipelineId, search, filters, frozenLeft, frozenRight, actionsFrozen, rowsPerPage, cardSettings, columnWidths, mergedColumns}); setConfirmOverwrite(false); };
 
   // Each view with how many contacts it lists (as saved).
-  const visibleViews = React.useMemo(()=>views.filter(v=>!v.hidden).map(v => ({...v, count:viewRowCount(filterRows, v.filters, v.search, objectSchema)})),
-    [views, filterRows, objectSchema]);
+  const visibleViews = React.useMemo(()=>viewAccess.bar.map(v => ({...v, count:viewRowCount(filterRows, v.filters, v.search, objectSchema)})),
+    [views, viewAccess.bar.map(v => v.id).join(), filterRows, objectSchema]);
   /* Violations: the same button, list and name markers as Deals and Customers — workflows run on
      Leads. The pipelines in view as theirs: the Board's, else those the listed leads are in, as the
      engine sees them (a manual pipeline, else Type of Lead). */
@@ -2514,7 +2541,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       <RecordToolbar inset="page" views={visibleViews} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel({noun:typeNoun('contacts', 'lead')})}
         viewControls={<>
           <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
-          <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}/>
+          <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}
+            canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>
         </>}
         controls={<>
           {/* The pipeline a Board is grouped by: only in Board mode, beside the switcher. */}
@@ -2557,15 +2585,15 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       </div>
 
       {allViewsOpen && (
-        <ViewSettingsDrawer views={views} activeViewId={activeViewId} setActiveViewId={setActiveViewId}
+        <ViewSettingsDrawer views={viewAccess.shown} activeViewId={activeView.id} setActiveViewId={setActiveViewId} access={viewAccess}
           onClose={()=>setAllViewsOpen(false)}
-          onReorder={(from,to)=>setViews(vs=>{ const next=vs.slice(); const [m]=next.splice(from,1); next.splice(to,0,m); return next; })}
-          onToggleHide={(id)=>persist(id, {hidden: !views.find(v=>v.id===id).hidden})}
-          // A clone copies the whole view: columns, freezes, rows per page, sort, search, filters, its board and pipeline.
-          onClone={(id)=>{ const {id:_id, name, isDefault, hidden, ...rest} = views.find(x=>x.id===id); setViews(vs=>[...vs, makeView('v'+Date.now(), `${name} copy`, JSON.parse(JSON.stringify(rest)))]); }}
+          onReorder={viewAccess.reorder} onToggleHide={viewAccess.toggleHide}
+          // A clone copies the whole view: columns, freezes, rows per page, sort, search, filters, its board and pipeline — published where Publish For says.
+          onClone={(id)=>setShowSaveAsCopy({cloneOf:id})}
+          onPublishFor={(id)=>setPublishingView(id)}
           onDelete={(id)=>setDeletingView(id)}
           onRename={(id,name)=>persist(id, {name})}
-          onPatchView={(id,patch)=>{ persist(id, patch); if(id===activeViewId){
+          onPatchView={(id,patch)=>{ if(viewAccess.canEdit(views.find(v => v.id === id))) persist(id, patch); if(id===activeViewId){
             if(patch.viewMode!==undefined) setViewMode(patch.viewMode);
             if(patch.rowsPerPage!==undefined) setRowsPerPage(patch.rowsPerPage);
           }}}
@@ -2580,7 +2608,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       {deletingView && (() => { const v = views.find(x => x.id === deletingView);
         return v ? <StModal title="Delete View" primary="Delete View" danger onCancel={()=>setDeletingView(null)}
           onSubmit={()=>{ const next = views.filter(x => x.id !== v.id), finalViews = next.length ? next : [makeView('v1', `All ${typePlural('contacts', 'Leads')}`, {isDefault:true, leadName:true})];
-            setViews(finalViews); if(activeViewId === v.id) setActiveViewId(finalViews[0].id); setDeletingView(null); }}>
+            setViews(finalViews); if(activeViewId === v.id) setActiveViewId((finalViews.find(x => viewAccess.seenIds.has(x.id) && x.id === viewAccess.defaultId) || finalViews.find(x => viewAccess.seenIds.has(x.id)) || finalViews[0]).id); setDeletingView(null); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>"{v.name}" will be deleted. This can't be undone.</div>
         </StModal> : null; })()}
 
@@ -2597,13 +2625,13 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           }}/>
       )}
 
-      {panelSettingsDraft && (() => {
+      {panelEd.isOpen && (() => {
         const pc = detail && contacts.find(x => x.id === detail.id);
-        return <PanelSettingsModal kind={panelKind} draft={panelSettingsDraft} setDraft={setPanelSettingsDraft}
+        return <PanelSettingsModal key={panelEd.target} kind={panelKind} draft={panelEd.draft} setDraft={panelEd.setDraft}
           sample={pc ? {contact:pc, acts:visibleActivities('contacts', pc, activities[pc.id])} : null}
-          onClose={()=>setPanelSettingsDraft(null)}
-          onApply={()=>{ setPanelSettings(panelSettingsDraft); setPanelSettingsDraft(null); }}/>;
+          onClose={panelEd.close} onApply={()=>panelEd.apply()} layoutBar={panelEd.picker} footerLeft={panelEd.footerLeft}/>;
       })()}
+      {panelEd.modals}
       {cardSettingsDraft && (
         <CardSettingsModal draft={cardSettingsDraft} setDraft={setCardSettingsDraft}
           properties={cardProperties}
@@ -2661,7 +2689,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           profiles={profiles[dc.id]} requestedTab={detail.tab}
           team={ownerOptions} onUpdateActivity={updateActivity} onAddActivity={addActivity}
           onReassignOwner={(id, owner)=>updateContact(id, {owner})}
-          panelSettings={panelSettings} onOpenPanelSettings={()=>setPanelSettingsDraft(JSON.parse(JSON.stringify(panelSettings)))}
+          panelSettings={panelSettings} onOpenPanelSettings={panelEd.any ? panelEd.open : null}
           onClose={()=>setDetail(null)}
           onExpand={()=>setDetail({id:dc.id, mode:'full'})}
           onCollapse={()=>setDetail({id:dc.id, mode:'panel'})}/></RecordAccessCtx.Provider>;
@@ -2687,8 +2715,13 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       )}
       <CopyToast message={toast && toast.message} action={toast && toast.action}/>
 
-      {confirmOverwrite && <ConfirmOverwriteModal viewName={activeView.name} isDefault={!!activeView.isDefault} onCancel={()=>setConfirmOverwrite(false)} onConfirm={confirmSaveExisting}/>}
-      {showSaveAsCopy && <SaveAsCopyModal defaultName={`${activeView.name} copy`} onCancel={()=>setShowSaveAsCopy(false)} onConfirm={saveAsCopy}/>}
+      {confirmOverwrite && <ConfirmOverwriteModal viewName={activeView.name} view={activeView} onCancel={()=>setConfirmOverwrite(false)} onConfirm={confirmSaveExisting}/>}
+      {showSaveAsCopy && (() => { const src = (showSaveAsCopy.cloneOf && views.find(x => x.id === showSaveAsCopy.cloneOf)) || activeView;
+        return <PublishForModal title={showSaveAsCopy.cloneOf ? 'Clone View' : 'Save as Copy'} primary={showSaveAsCopy.cloneOf ? 'Clone View' : 'Save as Copy'} levels={viewAccess.levels}
+          withName="View Name" name={`${src.name} copy`} onCancel={()=>setShowSaveAsCopy(false)} onSave={saveAsCopy}/>; })()}
+      {publishingView && (() => { const v = views.find(x => x.id === publishingView);
+        return v ? <PublishForModal title="Publish For" primary="Publish" levels={viewAccess.levels} audience={audienceOf(v)}
+          onCancel={()=>setPublishingView(null)} onSave={(_, audience)=>{ viewAccess.republish(v.id, audience); setPublishingView(null); }}/> : null; })()}
     </div>
     </RecordSchema.Provider>
   );

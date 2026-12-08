@@ -1210,7 +1210,7 @@ function QuotesPage(){
           {canAddAny('quote') && <NewButton label="New Quote" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}
         </>}/>
       {/* The status views of before (Drafts, Sent, Signed) are the filled tabs now (withoutStatusViews). */}
-      <RecordViewsModule inset="page" searchOnly schema={schema} rows={rows} columns={QUOTE_COLUMNS.map(c => c.key)} storeKey="views:qv-all"
+      <RecordViewsModule inset="page" place="quotesViews" searchOnly schema={schema} rows={rows} columns={QUOTE_COLUMNS.map(c => c.key)} storeKey="views:qv-all"
         defaultViews={[{id:'qv-all', name:'All Quotes', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['qv-draft', 'qv-sent', 'qv-signed'], {id:'qv-all', name:'All Quotes'})}
         overlay={newService ? <ServiceFormPanel onCancel={()=>setNewService(false)} onSave={(vals)=>publishSvc(null, (where) => { hub.setServices(ss => [...ss, {...newServiceRecord(vals), ...where}]); setNewService(false); hub.toast('Service published'); })}/>

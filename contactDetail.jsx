@@ -561,7 +561,8 @@ function WorkspaceTabBar({tabs, activeId, onPick}){
 function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profiles, requestedTab, team, onUpdateActivity, onAddActivity, onReassignOwner, tabs:allTabs = recordWorkspaceTabs('contacts'), renderTab, activityViews}){
   const hub = useRecordHub(), ra = useRecordAccess();
   // The tabs in the order Layout Settings → Tab Settings gives the record type, hidden ones left out.
-  const tabs = arrangeRecordTabs(allTabs, (((hub && hub.overviewSettings) || {})[ra ? ra.object : 'contacts'] || {}).tabs);
+  const tabObj = ra ? ra.object : 'contacts';
+  const tabs = arrangeRecordTabs(allTabs, (layoutPart(hub, `${tabObj}Layout`, 'overview', {company:((hub && hub.overviewSettings) || {})[tabObj] || null}) || {}).tabs);   // the person's Record Layout (layouts.jsx)
   const [tabId, setTabId] = React.useState(requestedTab ? requestedTab.id : 'overview');
   const [q, setQ] = React.useState('');
   // A hidden tab opened from elsewhere (a violation, a saved Customer Profile) still opens, and shows in the bar while open.
@@ -1003,7 +1004,7 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
             <PanelNameCtx.Provider value={(() => {
               // ⋯, then Open Full Screen, then × at the far right (as every panel).
               const headerActions = <>
-                {menu || <ContactActionsMenu contact={contact} {...actions} onViewSettings={onOpenPanelSettings || (()=>onStub('Side Panel Settings'))}/>}
+                {menu || <ContactActionsMenu contact={contact} {...actions} onViewSettings={onOpenPanelSettings === null ? undefined : onOpenPanelSettings || (()=>onStub('Side Panel Settings'))}/>}
                 {!full && <button title="Open Full Screen" onClick={onExpand} style={barIconBtn}><Icon name="expand" size={15} color={T.gray600}/></button>}
                 {!full && <button title="Close" onClick={onClose} style={barIconBtn}><Icon name="close" size={13} color={T.gray600}/></button>}
               </>;

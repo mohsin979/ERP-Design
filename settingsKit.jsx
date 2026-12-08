@@ -53,7 +53,9 @@ function SettingsCheckRow({label, checked, onToggle, hint, right, drag, dragOver
 /* `fixed`: section ids listed first, not reorderable (settings that aren't a place in the layout,
    e.g. the avatar subtitle). Their labels come from `sections` too. */
 /* `applyDisabled` / `footerNote`: Apply held back until the settings are complete, with a note why. */
-function SettingsModalShell({title, sections, order, onReorder, section, onSection, toolbar, children, preview, onApply, onClose, fixed = [], applyDisabled, footerNote}){
+/* `layoutBar` (layouts.jsx, 2026-12-08): the Layout picker, in the header beside ×; `footerLeft`: its
+   text actions (Return to Company Default; Publish For and Delete Layout), at the footer's left. */
+function SettingsModalShell({title, sections, order, onReorder, section, onSection, toolbar, children, preview, onApply, onClose, fixed = [], applyDisabled, footerNote, layoutBar, footerLeft}){
   const drag = useDragReorder(onReorder);
   useEscapeClose(onClose);
   // Motion (2026-12-04, as StModal): the background fades in, the card scales up gently; closing, it fades out.
@@ -70,6 +72,8 @@ function SettingsModalShell({title, sections, order, onReorder, section, onSecti
       }}>
         <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'16px 20px', borderBottom:`1px solid ${T.border}`}}>
           <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
+          <span style={{flex:1}}/>
+          {layoutBar && <div style={{marginRight:12}}>{layoutBar}</div>}
           <button onClick={onClose} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex'}}>
             <Icon name="close" size={16} color={T.gray600}/>
           </button>
@@ -123,6 +127,7 @@ function SettingsModalShell({title, sections, order, onReorder, section, onSecti
 
         {/* As every modal: a note at the left, then Cancel and Apply at the right. */}
         <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:8, padding:'14px 20px', borderTop:`1px solid ${T.border}`}}>
+          {footerLeft && <span style={{marginRight: footerNote ? 16 : 'auto', display:'flex', alignItems:'center'}}>{footerLeft}</span>}
           {footerNote && <span style={{marginRight:'auto', fontSize:12.5, color:T.attioMuted}}>{footerNote}</span>}
           <StSecondary label="Cancel" onClick={onClose}/>
           <StCta label="Apply" disabled={!!applyDisabled} onClick={onApply}/>

@@ -780,7 +780,9 @@ function App(){
     // The sample CRM's test personas (usersTeams.jsx withMockPersonas), once.
     const staff0 = {users:base.users, seats:base.seats, presets:base.presets, people};
     // The Migration branch's eight presets (2026-12-01; usersTeams.jsx withMigrationPresets), once, in the sample CRM — before the personas take theirs.
-    const staff = SEED && loaded.migrationPresets !== 1 ? withMigrationPresets(staff0) : staff0;
+    const staff1 = SEED && loaded.migrationPresets !== 1 ? withMigrationPresets(staff0) : staff0;
+    // Layouts & Views by role (2026-12-08; layouts.jsx LAYOUT_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
+    const staff = SEED && loaded.layoutTicks !== 1 ? withLayoutPresetTicks(staff1) : staff1;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -792,7 +794,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -1222,6 +1224,8 @@ function App(){
   }, [contacts, deals, customers, contactActivities, dealActivities, customerActivities]);
   // Overview Layout Settings per record type — pinned Highlights and Snapshots (overviewSettings.jsx).
   const [overviewSettings, setOverviewSettings] = usePersistedState('overviewSettings', {}, withTabOrderV2);
+  // Layouts published for Teams & People, and each person's own record layout (layouts.jsx).
+  const [layouts, setLayouts] = usePersistedState('layouts', {});
   // …and Mustafa's saved dashboard layout, once with it: the Time Clock first, My Day beside it.
   React.useEffect(() => { if(!bizMine) return;
     setOverviewSettings(o => { const mine = ((o || {}).userDashboards || {}).mustafa; if(!mine || !Array.isArray(mine.widgets)) return o;
@@ -1765,7 +1769,7 @@ function App(){
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities},
     add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord,
     // A record deleted from outside its page (a failed email's ⋯ — 2026-12-08): the workflow engine's Delete Record — its activity goes, its links are undone.
-    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings,
+    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
     merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords},
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},
