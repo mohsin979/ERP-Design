@@ -133,8 +133,8 @@ function MentionsHost(){
       ...(below ? {top:st.bottom + 4} : {bottom:window.innerHeight - st.top + 4}), width:240, zIndex:2500, background:'#fff',
       border:`1px solid ${T.borderStrong}`, borderRadius:10, boxShadow:'0 12px 28px rgba(16,24,40,.16)', padding:4}}>
       {matches.map((u, i) => (
-        <div key={u.id} role="option" aria-selected={i === hi} onMouseDown={e=>{ e.preventDefault(); pick(u); }} onMouseEnter={()=>setHi(i)}
-          style={{display:'flex', alignItems:'center', gap:8, height:36, padding:'0 8px', borderRadius:6, cursor:'pointer', background: i === hi ? T.headerBg : 'transparent', fontSize:13, color:T.attioText}}>
+        <div key={u.id} role="option" data-hof-hover="" aria-selected={i === hi} onMouseDown={e=>{ e.preventDefault(); pick(u); }} onMouseEnter={()=>setHi(i)}
+          style={{display:'flex', alignItems:'center', gap:8, height:36, padding:'0 8px', borderRadius:6, cursor:'pointer', background: i === hi ? HOVER_TINT.light : 'transparent', fontSize:13, color:T.attioText}}>
           <PersonAvatar kind="team" name={u.name}/>
           <span style={{whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{u.name}</span>
         </div>
@@ -310,15 +310,16 @@ function PullMessageModal({emails, onCancel, onPull}){
    In the product Spring is a model; here a stand-in reads the notes' words (springNotesReview,
    springNotesAnswer). The stakeholder's reference (a Claude design, "Notes (all notes + AI
    assistant)") is the idea, not the layout. */
-// The row above a notes list: Select All, how many are ticked, and Ask Spring once any is.
-function NoteSelectBar({total, count, onToggleAll, onAsk}){
+// The row above a notes list: Select All, how many are ticked, and Ask Spring once any is. Tools →
+// Emails → Bounced uses it too (2026-12-08): `right` — its Bulk Actions — in Ask Spring's place.
+function NoteSelectBar({total, count, onToggleAll, onAsk, right}){
   if(!total) return null;
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, padding:'4px 20px 0', minHeight:36}}>
       <RowCheckbox checked={count === total} indeterminate={count > 0 && count < total} onChange={onToggleAll}/>
       <span onClick={onToggleAll} style={{fontSize:13, color:T.attioText, cursor:'pointer', userSelect:'none'}}>{count ? `${count} selected` : 'Select All'}</span>
       <div style={{flex:1}}/>
-      {count > 0 && <SpringButton onClick={onAsk}/>}
+      {count > 0 && (right || (onAsk && <SpringButton onClick={onAsk}/>))}
     </div>
   );
 }

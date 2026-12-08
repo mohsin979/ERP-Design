@@ -50,8 +50,9 @@ const recordCan = (object, record, action) => {
 const bulkPlural = (n, noun, plural) => `${n} ${n === 1 ? noun : (plural || `${noun}s`)}`;
 
 /* The Bulk Actions dropdown: the filled button beside the selection count (a table's bottom bar,
-   the Board's selection bar), opening upward. `width` fits the longest action on one line. */
-function BulkActionsMenu({items, width = 220}){
+   the Board's selection bar), opening upward — `down` where the count sits above a list (Tools →
+   Emails → Bounced, at the right of its Select All row). `width` fits the longest action on one line. */
+function BulkActionsMenu({items, width = 220, down}){
   const [open, setOpen] = React.useState(false);
   return (
     <span style={{position:'relative', display:'inline-flex'}}>
@@ -60,7 +61,7 @@ function BulkActionsMenu({items, width = 220}){
           fontSize:13, fontWeight:500, color:'#fff', cursor:'pointer', fontFamily:'inherit'}}>
         Bulk Actions<Icon name="chevDown" size={T.chevronSize} color="#fff"/>
       </button>
-      <MenuShell open={open} onClose={()=>setOpen(false)} up width={width}>
+      <MenuShell open={open} onClose={()=>setOpen(false)} up={!down} anchorRight={down} width={width}>
         {items.map(it => <MenuItem key={it.label} label={it.label} danger={it.danger} disabled={it.disabled} onClick={()=>{ setOpen(false); it.onClick(); }}/>)}
       </MenuShell>
     </span>

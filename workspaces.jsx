@@ -119,8 +119,7 @@ function SwitcherMenu({label, title, icon, options, value, onPick, width = 220})
       <MenuShell open={open} onClose={()=>setOpen(false)} width={width}>
         {options.map(o => o.divider ? <div key={o.id} style={{height:1, background:T.border, margin:'4px 2px'}}/> : (
           <div key={o.id} onClick={()=>{ setOpen(false); if(o.id !== value) onPick(o.id); }}
-            style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: o.id === value ? T.headerBg : 'transparent'}}
-            onMouseEnter={e=>{ e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>e.currentTarget.style.background = o.id === value ? T.headerBg : 'transparent'}>
+            style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: o.id === value ? T.headerBg : 'transparent'}}>
             <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{o.label}</span>
             {o.id === value && <Icon name="check" size={12} color={T.blue}/>}
           </div>

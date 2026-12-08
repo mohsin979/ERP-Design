@@ -314,19 +314,17 @@ function MenuShell({open, onClose, anchorRight, up, width=200, children}){
   );
 }
 
-/* `disabled` is optional: the item stays visible but greyed, with no hover and no action.
+/* `disabled` is optional: the item stays visible but greyed, with no hover and no action (its hover
+   and press are the shared ones — motion.jsx).
    The label is always one line: a menu is sized for its copy, and a value too long for it (a
    name, an address) ends in an ellipsis with the full text on hover. */
 function MenuItem({icon, label, onClick, danger, disabled}){
-  const [h,setH] = React.useState(false);
   return (
     <div onClick={disabled ? undefined : onClick} aria-disabled={disabled || undefined}
-      onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{
         display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6,
         fontSize:13, color: disabled ? T.gray400 : danger ? T.red : '#1A1A1A',
         cursor: disabled ? 'default' : 'pointer',
-        background: h && !disabled ? T.headerBg : 'transparent', transition:'background-color var(--hof-fast) var(--hof-out)',
       }}>
       {icon}<span title={typeof label === 'string' ? label : undefined} style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{label}</span>
     </div>
@@ -615,9 +613,9 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
             {loading && !optionCount ? <div style={{padding:'6px 10px'}}><SkeletonLines lines={3}/></div> : rows.map((r, i) => r.header
               ? <div key={`h-${i}`} style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>{r.header}</div>
               : <div key={`${i}-${r.value}`} data-i={i} role="option" aria-selected={same(r.value) && !r.muted} aria-disabled={r.disabled || undefined}
-                  onClick={()=>pick(i)} onMouseEnter={()=>pickable(i) && setActive(i)}
+                  data-hof-hover="" onClick={()=>pick(i)} onMouseEnter={()=>pickable(i) && setActive(i)}
                   style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, cursor: r.disabled ? 'default' : 'pointer',
-                    color: r.disabled || r.muted ? T.gray400 : T.attioText, background: i === active && !r.disabled ? T.headerBg : 'transparent'}}>
+                    color: r.disabled || r.muted ? T.gray400 : T.attioText, background: i === active && !r.disabled ? HOVER_TINT.light : 'transparent'}}>
                   <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
                     <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={String(r.label)}>{r.label}</span>
                     {r.sub && <span style={{fontSize:12, color:T.attioMuted, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{r.sub}</span>}
@@ -671,13 +669,12 @@ function LoadingBar({on}){
   );
 }
 
-/* One value in a time column — the menu item: hover headerBg; selected blueLight with blue text. */
+/* One value in a time column — the menu item: the shared hover (motion.jsx); selected blueLight with blue text. */
 function TimeOption({label, on, onPick}){
-  const [h, setH] = React.useState(false);
   return (
-    <div data-on={on ? '1' : '0'} onClick={onPick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{flexShrink:0, padding:'6px 0', borderRadius:6, textAlign:'center',
+    <div data-on={on ? '1' : '0'} onClick={onPick} style={{flexShrink:0, padding:'6px 0', borderRadius:6, textAlign:'center',
       fontSize:13, cursor:'pointer', fontVariantNumeric:'tabular-nums', fontWeight: on ? 500 : 400,
-      color: on ? T.blue : T.attioText, background: on ? T.blueLight : h ? T.headerBg : 'transparent'}}>{label}</div>
+      color: on ? T.blue : T.attioText, background: on ? T.blueLight : 'transparent'}}>{label}</div>
   );
 }
 
@@ -834,13 +831,12 @@ function DateField({value, onChange, placeholder = 'Select date', inputStyle, re
     </div>
   );
 }
-/* One day — the time picker's option: hover headerBg; selected blueLight with blue text; today bold. */
+/* One day — the time picker's option: the shared hover (motion.jsx); selected blueLight with blue text; today bold. */
 function DateOption({label, on, today, onPick}){
-  const [h, setH] = React.useState(false);
   return (
-    <div onClick={onPick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{height:30, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center',
+    <div onClick={onPick} style={{height:30, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center',
       fontSize:13, cursor:'pointer', fontVariantNumeric:'tabular-nums', fontWeight: on || today ? 600 : 400,
-      color: on ? T.blue : T.attioText, background: on ? T.blueLight : h ? T.headerBg : 'transparent',
+      color: on ? T.blue : T.attioText, background: on ? T.blueLight : 'transparent',
       boxShadow: today && !on ? `inset 0 0 0 1px ${T.borderStrong}` : 'none'}}>{label}</div>
   );
 }

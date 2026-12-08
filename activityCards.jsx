@@ -686,17 +686,23 @@ function EmailDetail({a, contact, acts, onStub, onUpdate, across}){
   // Reply and Forward send (Tools → Emails → Create); Delete Email — Delete; Pin — Edit (2026-12-01, decision 3).
   const whereRec = where && hub ? (hub.records[where.object] || []).find(r => String(r.id) === String(where.recordId)) : null;
   const may = (action) => !whereRec || activityCan(where.object, whereRec, a, action), mayCreate = !whereRec || canAdd(where.object, whereRec, 'email');
-  const menu = detailMenu({a, onUpdate, onStub, own: scheduledEdit || !mayCreate ? [] : [{label:'Forward Email', icon:'forward', onClick:()=>compose('forward')}], runProfile:true, deleteLabel:'Delete Email'})
-    .filter(it => (may('delete') || !/^Delete/.test(it.label)) && (may('edit') || !/^(Pin|Unpin) Activity/.test(it.label)));
-  return (
-    // Emails stay read-only; Reply and Forward open the composer.
+  /* A failed email (2026-12-08): why it failed, first; Resend is its filled button (the composer, its
+     To editable); no Reply (it never arrived); ⋯ Delete <Record> — the record it's on, with Delete on it. */
+  const failed = emailFailed(a), [deleting, setDeleting] = React.useState(false);
+  const recNoun = where ? typeSingular(where.object, HUB_NOUN[where.object] || 'Record') : 'Record';
+  const deleteRecordItem = failed && hub && whereRec && canDeleteRecord(whereRec) ? [{label:`Delete ${recNoun}`, icon:'trash', danger:true, onClick:()=>setDeleting(true)}] : [];
+  const menu = [...detailMenu({a, onUpdate, onStub, own: scheduledEdit || !mayCreate ? [] : [{label:'Forward Email', icon:'forward', onClick:()=>compose('forward')}], runProfile:true, deleteLabel:'Delete Email'})
+    .filter(it => (may('delete') || !/^Delete/.test(it.label)) && (may('edit') || !/^(Pin|Unpin) Activity/.test(it.label))), ...deleteRecordItem];
+  return (<>
+    {/* Emails stay read-only; Reply and Forward open the composer. */}
     <DetailFrame head={detailHead(a, contact, across)} actions={<>
-      {/* Under the trail's Follow Up, Reply or Edit (the footer's filled button) no Reply of its own; a scheduled email, not sent yet, isn't forwarded. */}
-      {!(primary && ['reply', 'followUp', 'edit'].includes(primary.what)) && mayCreate && headerBtn('Reply', ()=>compose('replyTo'))}
+      {/* Under the trail's Follow Up, Reply, Edit or Resend (the footer's filled button) no Reply of its own; a scheduled email, not sent yet, isn't forwarded. */}
+      {!failed && !(primary && ['reply', 'followUp', 'edit', 'resend'].includes(primary.what)) && mayCreate && headerBtn('Reply', ()=>compose('replyTo'))}
       {menu.length > 0 && <DetailMoreMenu items={menu}/>}
     </>}>
       {stack(<>
         {recordFirst(across)}
+        {failed && <Field label="Not Delivered"><ReadValue><span style={{color:T.red}}>{emailFailReason(a)}</span></ReadValue></Field>}
         {a.status === 'scheduled' && <Field label="Scheduled"><ReadValue>{fmtActStamp(new Date(a.scheduledFor || a.at))}</ReadValue></Field>}
         {thread.length < 2 && a.to && a.to.length > 0 && <Field label="To"><ReadValue>{a.to.join(', ')}</ReadValue></Field>}
         {thread.length < 2 && a.cc && a.cc.length > 0 && <Field label="Cc"><ReadValue>{a.cc.join(', ')}</ReadValue></Field>}
@@ -705,12 +711,19 @@ function EmailDetail({a, contact, acts, onStub, onUpdate, across}){
         {thread.length > 1
           ? <Field label={`Thread · ${thread.length} emails`}><EmailThreadView key={a.id} thread={thread} open={a.id} contact={contact}/></Field>
           : <Field label="Content"><EmailBody a={a}/></Field>}
+        {/* Each time it failed before it was resent: when it went, to whom, why. */}
+        {(a.failures || []).length > 0 && <Field label="Earlier Bounces"><div style={{display:'flex', flexDirection:'column', gap:4, paddingTop:7}}>
+          {a.failures.map((f, i) => <div key={i} style={{fontSize:13, color:T.attioText}}>{fmtActStamp(new Date(f.at))} · {f.to || '—'} · <span style={{color:T.red}}>{f.reason}</span></div>)}</div></Field>}
         {/* A scheduled email's time is already its Scheduled row. */}
         {personLed(across) && recordFields(across)}
         {across && a.status !== 'scheduled' && timeStampField(a.at)}
       </>)}
     </DetailFrame>
-  );
+    {deleting && whereRec && ReactDOM.createPortal(<div style={{position:'relative', zIndex:200}}>
+      <DeleteConfirmModal contactName={whereRec.name} noun={recNoun} paid={recordHasPayments(where.object, whereRec.id)} onCancel={()=>setDeleting(false)}
+        onConfirm={()=>{ setDeleting(false); hub.deleteRecord(where.object, whereRec.id); hub.toast(`${recNoun} deleted`); }}/>
+    </div>, document.body)}
+  </>);
 }
 
 /* An email log (Log Email): an email outside the CRM, entered by hand — so, as a call log, its
@@ -1163,7 +1176,7 @@ const CreatePanelCtx = React.createContext(null);   // {record: the Record Type 
 const ComposeHostCtx = React.createContext(null);   // {compose(opts)}
 /* Side panel sizes (2026-11-27, Mohsin): every side panel is one of two widths, of the whole
    screen — SMALL (2/3: every create / edit form and every viewer) or LARGE (3/4: the builders and
-   editors with several columns — quote, document, email, templates and sequences, forms,
+   editors with several columns — quote, document, email, templates and a sequence's email, forms,
    playbooks, permissions, merge, import, the payment plan). A panel's inner columns
    share its width; nothing makes it wider. Spring's panels, the record's own side panel and the
    Violation panel keep their own widths. */
@@ -1474,7 +1487,7 @@ function ActivityNavItem({a, contact, context, selected, onSelect, record, count
   const [h, setH] = React.useState(false);
   return (
     <div onClick={onSelect} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', position:'relative',
+      style={{background: selected ? '#F4F5F7' : 'transparent', position:'relative',
               padding:'4px 20px', cursor:'pointer', transition:'background var(--hof-fast) var(--hof-out)'}}>
       <ActivityRow a={a} contact={contact} context={context} compact first record={record}/>
       {count > 1 && <span title={`${count} emails in this thread`} style={{position:'absolute', right:20, bottom:10, fontSize:11, fontWeight:600, color:T.gray600, background:T.headerBg, borderRadius:9999, padding:'1px 7px'}}>{count}</span>}
@@ -1490,7 +1503,8 @@ function ActivityNavItem({a, contact, context, selected, onSelect, record, count
      Call — the record's latest call only: No answer, Left voicemail, Disconnected, Call back
        request → Call Again; Connected → none
      Email — the record's latest sent email only → Follow Up (the composer, in its thread); its
-       latest received email only → Reply; scheduled → Edit; an email log → none
+       latest received email only → Reply; scheduled → Edit; failed → Resend (every failed one — the
+       composer on it, its To editable; 2026-12-08); an email log → none
      Note by someone else → Reply (an icon); one's own → none
      Task, still open: Email → Send Email (the composer, to the record); Call → Call; To-do, also an
        overdue one → Mark as Complete; Colleague follow-up → Remind a Colleague (a bell notification
@@ -1503,7 +1517,7 @@ const CALL_UNANSWERED = /no answer|voicemail|disconnected|call back request/i;
    scheduled email aren't counted): the only call and emails whose row carries the action. */
 const trailLatest = (acts) => {
   const pick = (keep) => { let best = null; (acts || []).forEach(a => { if(keep(a) && (!best || new Date(a.at) > new Date(best.at))) best = a; }); return best ? best.id : null; };
-  const sent = (a) => a.type === 'email' && !a.logged && a.status !== 'scheduled';
+  const sent = (a) => a.type === 'email' && !a.logged && a.status !== 'scheduled' && !emailFailed(a);
   return {call:pick(a => a.type === 'call'), sent:pick(a => sent(a) && a.direction !== 'received'), received:pick(a => sent(a) && a.direction === 'received')};
 };
 // A meeting that has happened: a logged one, or a scheduled one whose time is over.
@@ -1513,7 +1527,7 @@ const meetingHappened = (a) => !!a.logged || (!['requested', 'cancelled', 'decli
    signed-in person's name, latest — trailLatest of the record's whole activity}. */
 const trailAction = (a, env = {}) => {
   const latest = env.latest || {};
-  if(a.type === 'email') return a.status === 'scheduled' ? 'edit' : a.logged ? null
+  if(a.type === 'email') return a.status === 'scheduled' ? 'edit' : a.logged ? null : emailFailed(a) ? 'resend'
     : a.direction === 'received' ? (latest.received === a.id ? 'reply' : null) : latest.sent === a.id ? 'followUp' : null;
   if(a.type === 'call') return latest.call === a.id && CALL_UNANSWERED.test(a.outcome || '') ? 'callAgain' : null;
   if(a.type === 'note') return ((activityActor(a) || {}).name || '') !== env.me ? 'replyNote' : null;
@@ -1534,11 +1548,11 @@ const detailAction = (a, env = {}) => {
   if(a.type === 'call') return a.outcome === CALL_NOT_QUALIFIED_OUTCOME ? null : /^connected/i.test(a.outcome || '') ? 'meeting' : CALL_UNANSWERED.test(a.outcome || '') ? 'callAgain' : null;
   return a.type === 'meeting' ? 'note' : a.type === 'note' ? 'replyNote' : null;
 };
-const TRAIL_ACTION_LABEL = {reply:'Reply', followUp:'Follow Up', edit:'Edit', meeting:'Schedule Meeting', callAgain:'Call Again', note:'Add Note', replyNote:'Reply', revert:'Revert',
+const TRAIL_ACTION_LABEL = {reply:'Reply', followUp:'Follow Up', edit:'Edit', resend:'Resend', meeting:'Schedule Meeting', callAgain:'Call Again', note:'Add Note', replyNote:'Reply', revert:'Revert',
   sendEmail:'Send Email', call:'Call', completeTask:'Mark as Complete', remind:'Remind a Colleague', viewDetails:'View Details'};
 const TRAIL_ACTION_ICON = {replyNote:'reply'};   // shown as its icon alone
 // What each action needs the person to be allowed to do on the record.
-const TRAIL_ACTION_TOOL = {reply:'Email', followUp:'Email', meeting:'Schedule Meeting', callAgain:'Call', note:'Note', replyNote:'Note', sendEmail:'Email', call:'Call'};
+const TRAIL_ACTION_TOOL = {reply:'Email', followUp:'Email', resend:'Email', meeting:'Schedule Meeting', callAgain:'Call', note:'Note', replyNote:'Note', sendEmail:'Email', call:'Call'};
 const TRAIL_TIME_W = 84;
 // `context`: how the rows read (the tab's, as its list read them); `countOf(a)`: an email thread's size (Emails).
 // `contactOf(a)`: each row's own record, where the list runs across records (the Tools pages).
@@ -1570,7 +1584,7 @@ function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, 
   const action = actions ? trailAction(a, env) : null, shownAction = action && canDo(a, action) ? action : null;
   return (
     <div data-act-id={a.id} onClick={()=>onOpen(a)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', transition:'background var(--hof-fast) var(--hof-out)'}}>
+      style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent'}}>
       {pick && <div style={{width:20, flexShrink:0, paddingTop:15}}>{pick.can(a) && <RowCheckbox checked={pick.has(a)} onChange={()=>pick.toggle(a)}/>}</div>}
       <div style={{width: pick ? TRAIL_TIME_W - 12 : TRAIL_TIME_W, flexShrink:0, textAlign:'right', padding:'14px 0 10px', whiteSpace:'nowrap'}}>
         <div style={{fontSize:12.5, fontWeight:600, color:T.attioText, lineHeight:'17px'}}>{fmtActTime(d)}</div>
@@ -1666,6 +1680,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
     if(what === 'reply' || what === 'followUp') return setCompose({object:where.object, id:where.recordId, replyTo:a, ...(what === 'followUp' ? {title:'Follow Up'} : {})});
     if(what === 'callAgain') return hub.startCall({object:where.object, id:where.recordId});
     if(what === 'edit') return setCompose({object:where.object, id:where.recordId, edit:a, title:'Edit Email'});
+    if(what === 'resend') return setCompose({object:where.object, id:where.recordId, resend:a, title:'Resend Email'});
     if(what === 'meeting'){ const on = recordOf && recordOf(a); setSelectedId(null); setMeetingFor(on ? {object:on.object, record:on.record} : null); setAdding('Schedule Meeting'); }
   };
   const primaryOf = (a) => { const what = a && detailAction(a, envOf(a));
@@ -1788,7 +1803,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
         : <NewTask team={team} contact={contact} initial={springTask || prefill} onAdd={onAdd} onDone={(id)=>{ setSpringTask(null); done(id); }}/>)}
       {spring && springItems.length > 0 && <SpringNotesPanel items={springItems} onClose={()=>setSpring(false)} onRun={runSpring}
         onSource={(act)=>window.dispatchEvent(new CustomEvent('hof-open-activity', {detail:{id:act.id}}))}/>}
-      {emailOpts && <EmailComposer key={adding === 'Email' ? 'new' : emailOpts.edit ? `edit:${emailOpts.edit.id}` : 'reply'} {...emailOpts} onClose={closeEmail}/>}
+      {emailOpts && <EmailComposer key={adding === 'Email' ? 'new' : emailOpts.edit ? `edit:${emailOpts.edit.id}` : emailOpts.resend ? `resend:${emailOpts.resend.id}` : 'reply'} {...emailOpts} onClose={closeEmail}/>}
     </div>
     </ComposeHostCtx.Provider>
   );

@@ -224,7 +224,6 @@ function MergeCasesButton({object}){
             const first = hubRecord(hub, object, c.ids[0]) || c.records[0];
             return (
               <button key={c.id} role="menuitem" data-merge-case={c.id} onClick={()=>review(c.id)}
-                onMouseEnter={e=>{ e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>{ e.currentTarget.style.background = 'transparent'; }}
                 style={{display:'flex', alignItems:'center', gap:8, width:'100%', padding:'8px 10px', border:'none', borderRadius:8, background:'transparent', cursor:'pointer', textAlign:'left', fontFamily:'inherit'}}>
                 <Icon name="merge" size={13} color={T.gray600} style={{flexShrink:0}}/>
                 <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:500, color:T.attioText, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{first.name || `Unnamed ${noun}`}</span>

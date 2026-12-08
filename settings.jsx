@@ -187,7 +187,7 @@ function StSecondary({label, onClick, disabled, busy, done:doneIn}){
 function StTextAction({label, onClick, danger}){
   const [h, setH] = React.useState(false);
   return (
-    <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{
+    <button data-hof-hover="" onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{
       border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:13,
       color: danger && h ? T.red : T.gray600, textDecoration: h ? 'underline' : 'none', textUnderlineOffset:2,
     }}>{label}</button>

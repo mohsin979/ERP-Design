@@ -19,7 +19,7 @@
      source:'you'                 done in this session, by the person signed in (`by` names them).
 
    Last Contacted (a Contact's property) and the Summary's "Last contacted" are one rule
-   (isRealTouch): the latest connected call, sent email or held meeting — for a contact, on it and
+   (isRealTouch): the latest connected call, sent email (not a failed one) or held meeting — for a contact, on it and
    on its deals and customers (kept in step by App). A call with the outcome Call back request
    (2026-11-20) counts as connected (callReached) and makes a call-back task (callBackTask).
    Connected, qualified / Connected, not qualified (2026-11-20) are connected calls too; the
@@ -62,11 +62,12 @@ const EXTRA_ACTIVITY_TYPES = {};
 const CARD_ACTIVITY_ORDER = ['email', 'call', 'meeting', 'task', 'note'];
 const TOUCH_TYPES = ['email', 'call', 'meeting'];   // what "contacted" means
 /* A real touch — what Last Contacted counts (the property and the Summary alike): a connected call,
-   an email sent (not one still scheduled), a meeting that has taken place; never one in the future. */
+   an email sent (not one still scheduled, nor one that failed — emailFailed, 2026-12-08: it never
+   reached them), a meeting that has taken place; never one in the future. */
 // A call that reached the person: Connected, or Call back request (they answered and asked to be called back).
 const callReached = (a) => /^(connected|call back request)/i.test((a && a.outcome) || '');
 const isRealTouch = (a, now = Date.now()) => { const t = new Date(a && a.at).getTime(); if(!t || t > now) return false;
-  return (a.type === 'call' && callReached(a)) || (a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled') || (a.type === 'meeting' && a.status !== 'cancelled'); };
+  return (a.type === 'call' && callReached(a)) || (a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !emailFailed(a)) || (a.type === 'meeting' && a.status !== 'cancelled'); };
 const latestTouch = (acts, now = Date.now()) => (acts || []).filter(a => isRealTouch(a, now)).reduce((best, a) => !best || new Date(a.at) > new Date(best.at) ? a : best, null);
 
 /* ── Mock history ───────────────────────────────────────────────────────────────────────── */
@@ -138,6 +139,66 @@ const taskTag = (tone) => ({display:'inline-flex', alignItems:'center', height:1
   ...(tone === 'danger' ? {background:'#FEF3F2', border:'1px solid #FECDCA', color:T.red} : {background:T.headerBg, border:`1px solid ${T.borderStrong}`, color:T.gray600})});
 const TaskTypeTag = ({a}) => <span style={taskTag()}>{taskTypeOf(a)}</span>;
 const TaskDueTag = () => <span style={taskTag('danger')}>Due date passed</span>;
+/* ── Failed emails (2026-12-08, Mohsin) ── an email the CRM sent that never reached the person:
+   Gmail wouldn't send it (`delivery.state` 'failed') or its failure notice came back — a bounce
+   ('bounced', with Gmail's reason; gmail.jsx). It's listed under Emails → Bounced (not Sent;
+   Threads still lists it), tagged Bounced wherever it shows — the word for every failure, a send
+   Gmail refused too (Mohsin 2026-12-08; it was Failed for a day). Resend (emails.jsx EmailComposer
+   `resend`) sends the same email again, its To, subject and text editable: a changed To becomes
+   the record's own email address, and its scheduled emails follow (resendFollowUps). A
+   sequence email that fails holds the rest of that enrollment (`held` — holdAfterFailure): they
+   wait, tagged Held, until it's resent, then go keeping their days apart (resendFollowUps).
+   Each failure is kept on the email (`failures`) once it's resent. */
+const emailFailed = (a) => !!a && a.type === 'email' && !a.logged && a.direction !== 'received' && a.status !== 'scheduled'
+  && !!a.delivery && (a.delivery.state === 'failed' || a.delivery.state === 'bounced');
+const emailFailReason = (a) => { const d = (a && a.delivery) || {}; return d.reason || d.error || (d.state === 'bounced' ? 'Bounced' : 'Could not send'); };
+const EmailFailedTag = () => <span style={taskTag('danger')}>Bounced</span>;
+const EmailHeldTag = () => <span title="Waiting until the bounced email before it is resent" style={taskTag()}>Held</span>;
+const emailWhenOf = (x) => new Date(x.scheduledFor || x.at).getTime();
+// A sequence email failed: the rest of its enrollment waits (on the record whose email it is).
+function holdAfterFailure(hub, object, recordId, failed){
+  if(!hub || !failed || !failed.sequenceId) return 0;
+  const rest = (((hub.activities || {})[object] || {})[recordId] || []).filter(x => x.type === 'email' && x.status === 'scheduled' && !x.held
+    && x.sequenceId === failed.sequenceId && (!failed.enrollId || x.enrollId === failed.enrollId) && emailWhenOf(x) >= new Date(failed.at).getTime());
+  rest.forEach(x => hub.update(object, recordId, x.id, {held:{since:new Date().toISOString(), failedId:failed.id}}));
+  return rest.length;
+}
+// `n` calendar days later at the same time of day (the app's time zone); a day's number, to count days between.
+const zonedAddDays = (d, n) => { const p = zonedParts(d); return zonedDate(p.y, p.m, p.d + n, p.h, p.mi); };
+const zonedDayNo = (d) => { const p = zonedParts(d); return Date.UTC(p.y, p.m, p.d) / 86400000; };
+/* A failed email resent (`failed` as it was, `sentAt` the resend): its record's address follows a
+   changed To — the record whose address it was (the record itself, else one of its leads), where
+   the person may edit it —, so do its scheduled emails, and the emails it held go out: moved by as
+   many days as it waited, so they keep their days apart (a weekend skipped when the sequence skips
+   them). → {moved, released}. */
+function resendFollowUps(hub, object, recordId, failed, newTo, sentAt = new Date()){
+  const before = String((failed.to || [])[0] || '').trim(), after = String(newTo || '').trim();
+  const changed = !!before && !!after && before.toLowerCase() !== after.toLowerCase();
+  const same = (x) => String(x || '').trim().toLowerCase() === before.toLowerCase();
+  if(changed){
+    const find = (o, id) => ((hub.records || {})[o] || []).find(r => String(r.id) === String(id)) || null, rec = find(object, recordId);
+    const holders = rec ? [{object, record:rec}, ...(object === 'contacts' ? [] : contactIdsOf(rec).map(id => ({object:'contacts', record:find('contacts', id)})).filter(h => h.record))] : [];
+    const holder = holders.find(h => same(h.record.email));
+    if(holder && propValueCan(holder.object, holder.record, 'email')) hub.updateRecord(holder.object, holder.record.id, {email:after});
+  }
+  const seq = failed.sequenceId && emailSequencesOf(hub.data).find(q => q.id === failed.sequenceId);
+  const days = Math.max(0, zonedDayNo(sentAt) - zonedDayNo(new Date(failed.at)));
+  let push = 0, moved = 0, released = 0;
+  (((hub.activities || {})[object] || {})[recordId] || []).filter(x => x.type === 'email' && x.status === 'scheduled' && x.id !== failed.id)
+    .sort((x, y) => emailWhenOf(x) - emailWhenOf(y)).forEach(x => {
+      const patch = {};
+      if(changed && (x.to || []).some(same)){ patch.to = (x.to || []).map(t => same(t) ? after : t); moved++; }
+      if(x.held && x.held.failedId === failed.id){
+        let at = zonedAddDays(new Date(emailWhenOf(x)), days + push);
+        if(seq && sequenceSkipsWeekends(seq)){ const p = zonedParts(at), wd = new Date(Date.UTC(p.y, p.m, p.d)).getUTCDay();
+          if(wd === 6 || wd === 0){ const n = wd === 6 ? 2 : 1; at = zonedAddDays(at, n); push += n; } }
+        if(at.getTime() <= Date.now()) at = new Date(Date.now() + 60000);
+        Object.assign(patch, {held:null, at, scheduledFor:at}); released++;
+      }
+      if(Object.keys(patch).length) hub.update(object, recordId, x.id, patch);
+    });
+  return {moved, released};
+}
 const TASK_STATUSES = [
   {key:'notStarted', label:'Not Started'},
   {key:'inProgress', label:'In Progress'},
@@ -639,6 +700,7 @@ function ActivityRow({a, contact, first, context = 'all', compact = false, recor
               <HubRecordLink object={record.object} id={record.id} name={record.name}/>
             </span>
             {a.type === 'note' && <NoteTypeTag a={a}/>}
+            {a.type === 'email' && (emailFailed(a) ? <EmailFailedTag/> : a.held ? <EmailHeldTag/> : null)}
           </span>
         ) : a.type === 'note' && noteTypeOf(a) !== 'general' ? (
           /* A Client Request or Support note: its tag right after who wrote it, a short line between (2026-11-23; the Support Note tag of 2026-11-19). */
@@ -651,6 +713,12 @@ function ActivityRow({a, contact, first, context = 'all', compact = false, recor
           <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
             <ActivityLead a={a} lead={lead} style={{...quiet, flex:'0 1 auto'}}/>
             <TaskTypeTag a={a}/>{isOverdue(a) && <TaskDueTag/>}
+          </span>
+        ) : a.type === 'email' && (emailFailed(a) || a.held) ? (
+          /* A failed email: Failed, red; a sequence email waiting for it: Held (2026-12-08). */
+          <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
+            <ActivityLead a={a} lead={lead} style={{...quiet, flex:'0 1 auto'}}/>
+            {emailFailed(a) ? <EmailFailedTag/> : <EmailHeldTag/>}
           </span>
         ) : <ActivityLead a={a} lead={lead} style={quiet}/>}
         {compact && !hideWhen && <span style={{...quiet, flexShrink:0, whiteSpace:'nowrap'}}>{l.when}</span>}
@@ -819,7 +887,7 @@ function ActivityHistory({acts}){
   );
 }
 
-Object.assign(window, {NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
+Object.assign(window, {NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, emailFailed, emailFailReason, EmailFailedTag, EmailHeldTag, holdAfterFailure, resendFollowUps, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
   ACTIVITY_TYPES, EXTRA_ACTIVITY_TYPES, generateActivities, withSampleTaskDescriptions, buildActivitySummary,
   ActivitySection, ActivityHistory, SummaryBlock, ActivityDropdown, HistoryItem, activityBox,
   ActivityRow, ActivityLead, activityLines, activityActor, listedActivities, leadText,

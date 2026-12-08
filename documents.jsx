@@ -428,7 +428,7 @@ function DocumentNavItem({d, selected, onSelect}){
   const [h, setH] = React.useState(false);
   return (
     <div onClick={onSelect} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{padding:'10px 20px', cursor:'pointer', background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent', display:'flex', flexDirection:'column', gap:4}}>
+      style={{padding:'10px 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent', display:'flex', flexDirection:'column', gap:4}}>
       <div style={{display:'flex', alignItems:'center', gap:8}}>
         <span style={{fontSize:12, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{d.number}</span>
         <DocumentStatusPill status={d.status}/>

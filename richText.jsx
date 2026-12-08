@@ -248,8 +248,7 @@ function RichTextEditor({value, onChange, placeholder, minHeight = 110, ariaLabe
         {RICH_TOOLS.map((t, i) => (
           <React.Fragment key={t.id}>
             {(i === 3 || i === 6) && <span style={{width:1, height:16, background:T.borderStrong, margin:'0 4px'}}/>}
-            <button type="button" title={t.title} aria-label={t.title} onMouseDown={e=>e.preventDefault()} onClick={()=>run(t.id)} style={btn}
-              onMouseEnter={e=>e.currentTarget.style.background = '#E9EAEE'} onMouseLeave={e=>e.currentTarget.style.background = 'transparent'}>{t.label}</button>
+            <button type="button" title={t.title} aria-label={t.title} onMouseDown={e=>e.preventDefault()} onClick={()=>run(t.id)} style={btn}>{t.label}</button>
           </React.Fragment>
         ))}
         {sizes && <>
@@ -285,8 +284,7 @@ function RichTextEditor({value, onChange, placeholder, minHeight = 110, ariaLabe
           {RICH_CTA_TOOLS.map(t => (
             <button key={t.id} type="button" title={`Add ${t.label}`} onMouseDown={e=>e.preventDefault()}
               onClick={()=>{ ref.current.focus(); keepSelection(); setLinking(false); setCta({kind:t.id, label:'', url:'https://'}); }}
-              style={{...btn, width:'auto', padding:'0 8px', fontSize:12, background: cta && cta.kind === t.id ? '#E9EAEE' : 'transparent'}}
-              onMouseEnter={e=>e.currentTarget.style.background = '#E9EAEE'} onMouseLeave={e=>e.currentTarget.style.background = cta && cta.kind === t.id ? '#E9EAEE' : 'transparent'}>{t.label}</button>
+              style={{...btn, width:'auto', padding:'0 8px', fontSize:12, background: cta && cta.kind === t.id ? '#E9EAEE' : 'transparent'}}>{t.label}</button>
           ))}
         </>}
         {linking && (

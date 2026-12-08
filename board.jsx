@@ -258,7 +258,7 @@ function CardIconButton({icon, title, onClick}){
     <button title={title} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       onMouseDown={e=>e.stopPropagation()}
       onClick={e=>{ e.stopPropagation(); onClick && onClick(); }}
-      style={{...cardIconBtnBase, background: h ? T.headerBg : 'transparent'}}>
+      style={{...cardIconBtnBase, background:'transparent'}}>
       <Icon name={icon} size={15} color={T.attioMuted}/>
     </button>
   );

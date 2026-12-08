@@ -510,8 +510,7 @@ function PersonaSwitcher(){
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={220}>
         {options.map(p => { const on = mine && mine.id === p.id; return (
           <div key={p.id} onClick={()=>{ setOpen(false); if(!on) reloadInto({session:{email:p.user.email, signedInAt:Date.now()}, openCrm:true}); }}
-            style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: on ? T.headerBg : 'transparent'}}
-            onMouseEnter={e=>{ e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>{ e.currentTarget.style.background = on ? T.headerBg : 'transparent'; }}>
+            style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: on ? T.headerBg : 'transparent'}}>
             <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name ? `${p.role} · ${p.name}` : p.role}</span>
             {on && <Icon name="check" size={12} color={T.blue}/>}
           </div>); })}
@@ -613,7 +612,7 @@ const iconBtnStyle = {width:32, height:32, borderRadius:8, border:'none', backgr
 function ModuleTile({tile, onClick}){
   const [hover, setHover] = React.useState(false);
   return (
-    <div onClick={()=>onClick(tile)}
+    <div data-hof-hover="" onClick={()=>onClick(tile)}
       onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
       style={{
         display:'flex', flexDirection:'column', alignItems:'center', gap:8,
@@ -793,7 +792,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, mockEnrollGroup:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -956,6 +955,14 @@ function App(){
     const add = sampleGroupEnrollment({contacts, deals, customers}, settingsData);
     setContactActivities(m => ({...m, ...Object.fromEntries(Object.entries(add).filter(([id]) => !(m[id] || []).some(a => a.type === 'email' && a.status === 'scheduled' && a.sequenceId === 'es-onboarding'))
       .map(([id, acts]) => [id, [...acts.filter(a => !(m[id] || []).some(x => x.id === a.id)), ...(m[id] || [])].sort((a, b) => new Date(b.at) - new Date(a.at))]))}));
+  }, []);
+  // Sample failed emails for Emails → Failed and Sequence Control's Failed (2026-12-08), once (templates.jsx sampleFailedEmails).
+  React.useEffect(() => {
+    if(!SEED || prevSettings.mockFailedEmails === 1) return;
+    const add = sampleFailedEmails({contacts, deals, customers}, settingsData);
+    const into = (list) => (m) => Object.keys(list).length ? {...m, ...Object.fromEntries(Object.entries(list).map(([id, acts]) =>
+      [id, [...acts.filter(a => !(m[id] || []).some(x => x.id === a.id)), ...(m[id] || [])].sort((a, b) => new Date(b.at) - new Date(a.at))]))} : m;
+    setContactActivities(into(add.contacts)); setDealActivities(into(add.deals));
   }, []);
   // Mustafa, the sample Employee, has records of his own, once (usersTeams.jsx personaRecords): theirs to start with — no owner change in their history.
   React.useEffect(() => {
@@ -1541,14 +1548,14 @@ function App(){
     : setContactActivities(m => ({...m, [id]:(m[id] || []).map(a => a.id === actId ? {...a, ...patch} : a)}));
   const hubRemove = (object, id, actId) => object !== 'contacts' ? engine.value.api.deleteRecordActivity(actId)
     : setContactActivities(m => ({...m, [id]:(m[id] || []).filter(a => a.id !== actId)}));
-  // Contacts' scheduled emails go out when their time comes (deals' and customers': the workflow engine).
+  // Contacts' scheduled emails go out when their time comes (deals' and customers': the workflow engine) — not a held one (activities.jsx holdAfterFailure).
   React.useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now();
       setContactActivities(m => {
         let changed = false;
         const next = Object.fromEntries(Object.entries(m).map(([k, list]) => [k, (list || []).map(a => {
-          if(a.type === 'email' && a.status === 'scheduled' && a.scheduledFor && new Date(a.scheduledFor).getTime() <= now){ changed = true; return {...a, status:'sent', at:new Date()}; }
+          if(a.type === 'email' && a.status === 'scheduled' && !a.held && a.scheduledFor && new Date(a.scheduledFor).getTime() <= now){ changed = true; return {...a, status:'sent', at:new Date()}; }
           return a;
         })]));
         return changed ? next : m;
@@ -1756,7 +1763,9 @@ function App(){
     // The records the signed-in person may see (Records → View) — what screens list, pick, name and open; `records` is every record (rules, hosts).
     visible:{contacts:visContacts, deals:visDeals, customers:visCustomers}, canSee,
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities},
-    add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord, workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings,
+    add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord,
+    // A record deleted from outside its page (a failed email's ⋯ — 2026-12-08): the workflow engine's Delete Record — its activity goes, its links are undone.
+    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings,
     merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords},
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},

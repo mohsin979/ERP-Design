@@ -815,8 +815,7 @@ function NotificationRow({n, close, onDetail}){
     undo.state === 'available' && link('Undo', doUndo), undo.state === 'changed' && quiet('Changed since'), undo.state === 'done' && quiet('Undone'),
   ].filter(Boolean);
   return (
-    <div onClick={()=>{ ctx.api.markRead(n.userId, n.id); click && click(); }} style={{display:'flex', alignItems:'flex-start', gap:12, padding:'12px 10px', borderRadius:10, cursor: click ? 'pointer' : 'default'}}
-      onMouseEnter={e=>{ if(click) e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>e.currentTarget.style.background = 'transparent'}>
+    <div onClick={()=>{ ctx.api.markRead(n.userId, n.id); click && click(); }} style={{display:'flex', alignItems:'flex-start', gap:12, padding:'12px 10px', borderRadius:10, cursor: click ? 'pointer' : 'default'}}>
       <NotifMark n={n}/>
       <div style={{minWidth:0, flex:1, display:'flex', flexDirection:'column', gap:6}}>
         <div style={{fontSize:13, lineHeight:1.45, color:T.attioText, whiteSpace:'pre-line', fontWeight: n.read ? 400 : 500}}>{n.text}</div>

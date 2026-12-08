@@ -162,7 +162,8 @@ const RECORD_FEEDS = (noun) => [{id:'all', name:`All ${titleWord(noun)}s`}, ...h
 const byRecordFeed = (e, feed) => feed === 'all' || e.object === feed;
 // Emails' and Meetings' second level: by the record each is on.
 const SECOND_LEVEL = (plural) => [{id:'all', name:`All ${plural}`}, ...hubObjects().filter(recordTypeCan).map(o => ({id:o, name:`${HUB_NOUN[o]} ${plural}`}))];
-const emailFolder = (a) => a.status === 'scheduled' ? 'scheduled' : a.direction === 'received' ? 'inbox' : 'sent';
+// Bounced (2026-12-08): an email that never reached the person (activities.jsx emailFailed) — out of Sent; Threads still lists it.
+const emailFolder = (a) => a.status === 'scheduled' ? 'scheduled' : a.direction === 'received' ? 'inbox' : emailFailed(a) ? 'failed' : 'sent';
 // Which emails a folder tab lists: Threads every sent and received email (not one still scheduled); the others their own.
 const emailInFolder = (a, folder) => folder === 'threads' ? emailFolder(a) !== 'scheduled' : emailFolder(a) === folder;
 /* A meeting is Upcoming before it starts, Ongoing from its start to its end (its duration, 30
@@ -178,7 +179,7 @@ const LIST_PAGES = {
       {key:'logged', label:'Call or Call Log', type:'select', ops:['is', 'isNot'], values:['Call', 'Call log']},
       {key:'outcome', label:'Call Outcome', type:'select', ops:['is', 'isNot', 'isAnyOf']}],
     byLabel:'Call By', dateLabel:'Call Date'},
-  // `tabs`: Threads / Sent / Received / Scheduled as the tab strip, the record types as the pills (as Meetings).
+  // `tabs`: Threads / Sent / Received / Scheduled / Bounced as the tab strip, the record types as the pills (as Meetings).
   emails: {type:'email', noun:'email', addTab:'email', feeds:EMAIL_FOLDER_TABS, get secondary(){ return SECOND_LEVEL('Emails'); }, tabs:true,
     inFeed:(e, feed) => emailInFolder(e.act, feed), line:(a) => a.title || '(No subject)',
     when:(a) => a.status === 'scheduled' ? new Date(a.scheduledFor || a.at) : new Date(a.at),
@@ -265,7 +266,7 @@ function VisibilityOption({icon, label, active, onClick}){
   const [h, setH] = React.useState(false);
   return (
     <div onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{display:'flex', alignItems:'center', gap:10, padding:'8px 12px', cursor:'pointer', fontSize:13, color:T.attioText, background: h ? T.headerBg : 'transparent'}}>
+      style={{display:'flex', alignItems:'center', gap:10, padding:'8px 12px', cursor:'pointer', fontSize:13, color:T.attioText, background:'transparent'}}>
       <Icon name={icon} size={14} color={T.gray600}/>
       <span style={{flex:1, minWidth:0, fontWeight: active ? 600 : 400}}>{label}</span>
       {active && <Icon name="check" size={13} color={T.attioText}/>}
@@ -409,6 +410,7 @@ function ListToolPage({pageId}){
     if(what === 'reply' || what === 'followUp') return setCompose({object:e.object, id:e.recordId, replyTo:a, ...(what === 'followUp' ? {title:'Follow Up'} : {})});
     if(what === 'callAgain') return hub.startCall({object:e.object, id:e.recordId});
     if(what === 'edit') return setCompose({object:e.object, id:e.recordId, edit:a, title:'Edit Email'});
+    if(what === 'resend') return setCompose({object:e.object, id:e.recordId, resend:a, title:'Resend Email'});
     if(what === 'meeting'){ setSelected(null); setCompose(null); setMeetingOn({object:e.object, id:e.recordId}); setAdding('Schedule Meeting'); } };
   // What the details' filled button reads (activityCards.jsx detailAction): the latest call and emails of the activity's record.
   const envOf = (a) => { const e = entryOf(a); return {me:CURRENT_USER.name, latest:trailLatest(e ? (hub.activities[e.object] || {})[e.recordId] || [] : [])}; };
@@ -419,7 +421,32 @@ function ListToolPage({pageId}){
   const noteMode = pageId === 'notes' && springCan('notes');   // the ticks and Ask Spring are Spring's (Edit Permissions → Spring → Notes)
   const [picked, setPicked] = React.useState(() => new Set());
   const [spring, setSpring] = React.useState(false), [springTask, setSpringTask] = React.useState(null);
-  const pickable = noteMode ? shown.filter(e => noteTypeOf(e.act) !== 'support') : [], pickedList = pickable.filter(e => picked.has(e.act.id));
+  /* Emails → Bounced (2026-12-08, Mohsin): tick emails — or Select All — and Bulk Actions: Delete
+     Emails, and Delete <Records> — the records they're on (a lead, deal or customer, each once):
+     confirmed by typing Delete; what the person may not delete, and records with payments, skipped. */
+  const bounceMode = pageId === 'emails' && feed === 'failed';
+  const pickable = noteMode ? shown.filter(e => noteTypeOf(e.act) !== 'support') : bounceMode ? shown : [], pickedList = pickable.filter(e => picked.has(e.act.id));
+  const [bulkDelete, setBulkDelete] = React.useState(null);   // 'emails' | 'records'
+  const pickedRecords = bounceMode ? [...new Map(pickedList.map(e => [`${e.object}:${e.record.id}`, e])).values()] : [];
+  const recordWords = (() => { const types = [...new Set(pickedRecords.map(e => e.object))];
+    return types.length === 1 ? {one:typeSingular(types[0], HUB_NOUN[types[0]] || 'Record'), many:typePlural(types[0], `${HUB_NOUN[types[0]] || 'Record'}s`)} : {one:'Record', many:'Records'}; })();
+  const bounceBulk = bounceMode && pickedList.length ? [
+    {label:'Delete Emails', danger:true, onClick:()=>setBulkDelete('emails')},
+    {label:`Delete ${recordWords.many}`, danger:true, onClick:()=>setBulkDelete('records')}] : [];
+  const confirmBulkDelete = () => {
+    if(bulkDelete === 'emails'){
+      const ok = pickedList.filter(e => activityCan(e.object, e.record, e.act, 'delete'));
+      ok.forEach(e => hub.remove(e.object, e.recordId, e.act.id));
+      hub.toast(`${bulkPlural(ok.length, 'email')} deleted${pickedList.length > ok.length ? ` · ${pickedList.length - ok.length} skipped (no permission)` : ''}`);
+    } else {
+      // As the record lists' Bulk Actions → Delete (bulkActions.jsx): no permission → skipped; payments recorded → kept.
+      const may = pickedRecords.filter(e => canDeleteRecord(e.record)), ok = may.filter(e => !recordHasPayments(e.object, e.record.id));
+      ok.forEach(e => hub.deleteRecord(e.object, e.record.id));
+      const noPerm = pickedRecords.length - may.length, paid = may.length - ok.length;
+      hub.toast(`${bulkPlural(ok.length, recordWords.one.toLowerCase(), recordWords.many.toLowerCase())} deleted${noPerm ? ` · ${noPerm} skipped (no permission)` : ''}${paid ? ` · ${paid} kept (payments recorded)` : ''}`);
+    }
+    setBulkDelete(null); setPicked(new Set()); setSelected(null);
+  };
   const runSpring = (action) => { const e = action.item, target = {object:e.object, id:e.recordId};
     setSpring(false);
     if(action.kind === 'call') return hub.startCall(target);
@@ -462,9 +489,10 @@ function ListToolPage({pageId}){
         <ComposeHostCtx.Provider value={{compose:(o)=>{ setAdding(null); setCompose(o); }}}>
         <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden', borderTop: page.tabs ? `1px solid ${T.border}` : 'none', position:'relative'}}>
           <div style={{width:'42%', minWidth:340, maxWidth:560, flexShrink:0, overflowY:'auto', borderRight:`1px solid ${T.border}`, padding:'8px 0'}}>
-            {noteMode && <NoteSelectBar total={pickable.length} count={pickedList.length} onAsk={()=>setSpring(true)}
+            {(noteMode || bounceMode) && <NoteSelectBar total={pickable.length} count={pickedList.length} onAsk={noteMode ? ()=>setSpring(true) : undefined}
+              right={bounceBulk.length ? <BulkActionsMenu items={bounceBulk} width={200} down/> : null}
               onToggleAll={()=>setPicked(pickedList.length === pickable.length ? new Set() : new Set(pickable.map(e => e.act.id)))}/>}
-            <ActivityTrail pick={noteMode && pickable.length ? {can:(a) => noteTypeOf(a) !== 'support', has:(a) => picked.has(a.id),
+            <ActivityTrail pick={(noteMode || bounceMode) && pickable.length ? {can:(a) => !noteMode || noteTypeOf(a) !== 'support', has:(a) => picked.has(a.id),
                 toggle:(a) => setPicked(s => { const n = new Set(s); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n; })} : undefined}
               list={shown.map(e => e.act)} contactOf={(a) => view((entryOf(a) || {}).record)} recordOf={(a) => { const e = entryOf(a); return e ? {object:e.object, record:e.record} : null; }}
               selectedId={sel && sel.act.id} empty={empty} context={pageId === 'calls' ? 'calls' : 'type'} actions={false}
@@ -486,10 +514,21 @@ function ListToolPage({pageId}){
             )}
           </div>
           {/* New items: the creation side panel over this area (record first). */}
+          {bulkDelete && (() => {
+            // Emails: those the person may delete (Emails → Delete on the record). Records: Delete on the record, and none with payments.
+            const emails = bulkDelete === 'emails', [noun, plural] = emails ? ['email', 'emails'] : [recordWords.one.toLowerCase(), recordWords.many.toLowerCase()];
+            const may = emails ? pickedList.filter(e => activityCan(e.object, e.record, e.act, 'delete')) : pickedRecords.filter(e => canDeleteRecord(e.record));
+            const ok = emails ? may : may.filter(e => !recordHasPayments(e.object, e.record.id)), paid = may.length - ok.length;
+            return !ok.length ? <StModal title={`Can't Delete ${emails ? 'Emails' : recordWords.many}`} cancelLabel="Close" onCancel={()=>setBulkDelete(null)}>
+                <div style={{fontSize:13, color:T.gray600, lineHeight:1.5}}>None of the selected {plural} can be deleted.</div>
+              </StModal>
+              : <BulkDeleteModal count={ok.length} noun={noun} plural={plural} skipped={(emails ? pickedList : pickedRecords).length - may.length}
+                note={paid ? `${bulkPlural(paid, noun, plural)} with payments recorded will be kept.` : ''} onCancel={()=>setBulkDelete(null)} onConfirm={confirmBulkDelete}/>;
+          })()}
           {spring && pickedList.length > 0 && <SpringNotesPanel items={pickedList} onClose={()=>setSpring(false)} onRun={runSpring} onSource={(act)=>openAct(act)}/>}
           {adding && <NewActivityPanel key={adding} what={adding} prefill={adding === 'Task' ? springTask : undefined} initialTarget={adding === 'Schedule Meeting' || (adding === 'Task' && springTask) ? meetingOn : null} initialObject={hubObjects().includes(scope) ? scope : hubObjects().includes(feed) ? feed : hubObjects()[0]} team={team}
             onDone={noteMode && adding !== 'Note' ? (id) => { const what = adding; setAdding(null); setSpringTask(null); setMeetingOn(null); if(id) hub.toast(what === 'Task' ? 'Task added' : 'Meeting scheduled'); } : done}/>}
-          {compose && <EmailComposer key={compose.replyTo ? `re-${compose.replyTo.id}` : compose.forward ? `fw-${compose.forward.id}` : compose.edit ? `ed-${compose.edit.id}` : 'new'} {...compose} onClose={emailDone}/>}
+          {compose && <EmailComposer key={compose.replyTo ? `re-${compose.replyTo.id}` : compose.forward ? `fw-${compose.forward.id}` : compose.edit ? `ed-${compose.edit.id}` : compose.resend ? `rs-${compose.resend.id}` : 'new'} {...compose} onClose={emailDone}/>}
         </div>
         </ComposeHostCtx.Provider>
       </div>

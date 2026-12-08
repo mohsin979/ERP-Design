@@ -193,10 +193,10 @@ const CRM_NAV_LABELS = (() => {
 function CrmNavItem({icon, label, active, collapsed, onClick}){
   const [hover, setHover] = React.useState(false);
   const state = active ? 'active' : hover ? 'hover' : 'default';
-  const bg = state==='active' ? T.black : state==='hover' ? T.headerBg : 'transparent';
+  const bg = state==='active' ? T.black : 'transparent';
   const color = state==='active' ? '#fff' : T.gray600;
   return (
-    <div data-hof-hover="" onClick={()=> onClick && onClick()}
+    <div onClick={()=> onClick && onClick()}
       onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
       title={collapsed ? label : undefined}
       style={{
@@ -392,8 +392,8 @@ function SettingsQuickSearch({query, setQuery, onKey}){
 function SettingsSearchResults({results, cursor, setCursor, onOpen}){
   if(!results.length) return <div style={{fontSize:12.5, color:T.gray400, padding:'6px 10px'}}>No results</div>;
   return results.map((r, i) => (
-    <div key={`${r.kind}:${r.id}`} role="option" aria-selected={i === cursor} onMouseEnter={()=>setCursor(i)} onMouseDown={e=>e.preventDefault()} onClick={()=>onOpen(r)}
-      style={{display:'flex', alignItems:'center', gap:8, padding:'6px 10px', borderRadius:6, cursor:'pointer', marginBottom:2, background: i === cursor ? T.headerBg : 'transparent'}}>
+    <div key={`${r.kind}:${r.id}`} role="option" data-hof-hover="" aria-selected={i === cursor} onMouseEnter={()=>setCursor(i)} onMouseDown={e=>e.preventDefault()} onClick={()=>onOpen(r)}
+      style={{display:'flex', alignItems:'center', gap:8, padding:'6px 10px', borderRadius:6, cursor:'pointer', marginBottom:2, background: i === cursor ? HOVER_TINT.light : 'transparent'}}>
       <Icon name={r.icon} size={14} color={T.gray600} style={{flexShrink:0}}/>
       <div style={{minWidth:0, flex:1}}>
         <div style={{fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.name}</div>

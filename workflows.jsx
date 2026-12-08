@@ -1218,7 +1218,7 @@ const blockLine = (icon, title, detail, trailing) => (
 function TabTrash({label, onDelete}){
   const [h, setH] = React.useState(false);
   return (
-    <button title={label} aria-label={label} onClick={e=>{ e.stopPropagation(); onDelete(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+    <button data-hof-hover="" title={label} aria-label={label} onClick={e=>{ e.stopPropagation(); onDelete(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{width:20, height:20, borderRadius:5, border:'none', padding:0, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
       <Icon name="trash" size={13} color={h ? T.red : T.attioMuted}/>
     </button>
@@ -1989,7 +1989,7 @@ function ActionGroupItem({group, onPick, disabled, hold}){
   return (
     <div ref={ref} onMouseEnter={()=>{ setH(true); open(); }} onMouseLeave={()=>{ setH(false); closeSoon(); }}>
       <div onClick={open} aria-haspopup="menu" aria-expanded={!!pos} style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6,
-        fontSize:13, color:'#1A1A1A', cursor:'pointer', background: h || pos ? T.headerBg : 'transparent'}}>
+        fontSize:13, color:'#1A1A1A', cursor:'pointer', background: pos ? T.headerBg : 'transparent'}}>
         <Icon name={group.icon} size={14} color={T.gray600}/><span style={{flex:1, whiteSpace:'nowrap'}}>{group.label}</span>
         <Icon name="chevDown" size={12} color={T.gray600} style={{transform:'rotate(-90deg)'}}/>
       </div>

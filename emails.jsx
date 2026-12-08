@@ -497,8 +497,12 @@ function editContentOf(a, data){
    `onSent()` once they're sent or scheduled.
    `edit`: a scheduled email of the record (the trail's Edit, 2026-11-18) — everything as
    scheduled, its date and time too; Save Changes keeps it scheduled (changed), Send Now Instead
-   sends it now. The same email: no new one is added. */
-function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClose, placement = 'inline', title, edit, draft}){
+   sends it now. The same email: no new one is added.
+   `resend`: a failed email (activities.jsx emailFailed, 2026-12-08) — everything as it went, To
+   included, all editable; Resend sends the same email again (no new one), keeps why it failed
+   (`failures`), and the record follows (resendFollowUps): its address, if the To changed, and its
+   held sequence emails. */
+function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClose, placement = 'inline', title, edit, draft, resend, zIndex}){
   const hub = useRecordHub();
   // Several records: who each one reaches; those without an email address are skipped.
   const many = recipients && recipients.length ? recipients.map(r => ({...r, person:hubRecordPerson(hub, r.object, r.id)})) : null;
@@ -516,11 +520,12 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
   /* A reply goes back to whoever wrote: an email the team sent is answered to its recipients (and
      its Cc), one received to the record's address; a forward starts with no one. */
   const replyAddress = replyTo && replyTo.direction === 'sent' && (replyTo.to || []).find(x => EMAIL_ADDRESS.test(String(x).trim()));
-  const [to, setTo] = React.useState(() => edit ? (edit.to || [])[0] || '' : forward ? '' : replyAddress || (person && person.email) || '');
-  const [cc, setCc] = React.useState(() => edit ? (edit.cc || []).join(', ') : replyTo && (replyTo.cc || []).length ? replyTo.cc.join(', ') : ''), [bcc, setBcc] = React.useState(() => edit ? (edit.bcc || []).join(', ') : '');
-  const [templateId, setTemplateId] = React.useState(() => (edit && edit.templateId) || '');
+  const src = edit || resend;   // the email being changed: a scheduled one, or a failed one to resend
+  const [to, setTo] = React.useState(() => src ? (src.to || [])[0] || '' : forward ? '' : replyAddress || (person && person.email) || '');
+  const [cc, setCc] = React.useState(() => src ? (src.cc || []).join(', ') : replyTo && (replyTo.cc || []).length ? replyTo.cc.join(', ') : ''), [bcc, setBcc] = React.useState(() => src ? (src.bcc || []).join(', ') : '');
+  const [templateId, setTemplateId] = React.useState(() => (src && src.templateId) || '');
   // `draft` ({subject, body}): an email started for the person — Spring's draft from My Day (myDay.jsx) — theirs to change before it goes.
-  const [subject, setSubject] = React.useState(() => edit ? edit.title || '' : draft && draft.subject && !base ? draft.subject : base ? `${forward ? 'Fwd' : 'Re'}: ${String(base.title || '').replace(/^(Re|Fwd):\s*/i, '')}` : '');
+  const [subject, setSubject] = React.useState(() => src ? src.title || '' : draft && draft.subject && !base ? draft.subject : base ? `${forward ? 'Fwd' : 'Re'}: ${String(base.title || '').replace(/^(Re|Fwd):\s*/i, '')}` : '');
   /* A new email (Simple Text Body); a forward carries the message under it —
      who sent it, when, its subject, the message as written and its attachments. */
   const forwarded = React.useMemo(() => !forward ? '' : sanitizeRichText(`<p>---------- Forwarded message ----------</p>`
@@ -529,7 +534,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
     + (forward.html ? forward.html : richHtmlOf(forward.body || ''))), []);
   const [content, setContent] = React.useState(() => {
     // An email being edited: its content as written (`content`, kept since 2026-11-18), else rebuilt from what it keeps.
-    if(edit) return editContentOf(edit, hub.data);
+    if(src) return editContentOf(src, hub.data);
     const c = draft && draft.body ? {...newEmailContent(), body:draft.body} : newEmailContent();
     return forward ? {...c, body:c.body + forwarded, attachments:[...(c.attachments || []), ...(forward.attachments || [])]} : c;
   });
@@ -540,7 +545,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
   const [error, setError] = React.useState('');
   // A record picked here fills in its email.
   const firstTarget = React.useRef(true);
-  React.useEffect(() => { if(firstTarget.current){ firstTarget.current = false; if(edit) return; } if(!fixed && !forward) setTo((person && person.email) || ''); }, [target.object, target.id]);
+  React.useEffect(() => { if(firstTarget.current){ firstTarget.current = false; if(src) return; } if(!fixed && !forward) setTo((person && person.email) || ''); }, [target.object, target.id]);
   /* A template brings its subject, format and content. {{first_name}} and its fetched properties
      stay as written until the email is sent, then they're the record's — so changing the record
      after picking the template still greets the right person (the preview shows them filled in).
@@ -585,6 +590,17 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
       if(onSent) onSent();
       return onClose(later ? 'scheduled' : 'sent');
     }
+    if(resend){
+      // The failed email itself, sent again as it now reads — its failure kept, the record following it.
+      const {id:_x, ...changed} = emailOf(resend.id, to.trim(), person, target);
+      const seq = resend.sequenceId && emailSequencesOf(hub.data).find(q => q.id === resend.sequenceId);
+      if(seq && seq.unsubscribe) changed.html = withUnsubscribeLink(changed.html, target);
+      const sentAt = new Date(), failure = {at:new Date(resend.at).toISOString(), to:(resend.to || [])[0] || '', reason:emailFailReason(resend), resentAt:sentAt.toISOString()};
+      hub.update(target.object, target.id, resend.id, {...changed, at:sentAt, scheduledFor:null, delivery:null, deliveryTry:(resend.deliveryTry || 0) + 1, failures:[...(resend.failures || []), failure]});
+      const {released} = resendFollowUps(hub, target.object, target.id, resend, to.trim(), sentAt);
+      hub.toast(released ? `Email resent · ${bulkPlural(released, 'held email')} scheduled again` : 'Email resent');
+      return onClose('sent', resend.id, target);
+    }
     if(edit){
       // The scheduled email itself, changed — still scheduled, or sent now.
       const {id:_x, ...changed} = emailOf(edit.id, to.trim(), person, target);
@@ -600,12 +616,12 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
     onClose(later ? 'scheduled' : 'sent', newIdOf, target);
   };
   return (
-    <CreatePanelFrame title={title || (replyTo ? 'Reply' : forward ? 'Forward' : 'Add Email')} onClose={()=>onClose()} placement={placement} width={EMAIL_PANEL_W} flush
+    <CreatePanelFrame title={title || (replyTo ? 'Reply' : forward ? 'Forward' : 'Add Email')} onClose={()=>onClose()} placement={placement} width={EMAIL_PANEL_W} flush zIndex={zIndex}
       top={!fixed && !many && <CreateRecordField value={target} onChange={setTarget}/>}
       actions={<>
         <StSecondary label="Cancel" onClick={()=>onClose()}/>
-        <StSecondary label={scheduling ? 'Send Now Instead' : 'Schedule'} onClick={()=>{ setScheduling(s => !s); setError(''); }}/>
-        <StCta label={scheduling ? (edit ? 'Save Changes' : 'Schedule Send') : 'Send'} disabled={!ready} onClick={()=>send(scheduling)}/>
+        {!resend && <StSecondary label={scheduling ? 'Send Now Instead' : 'Schedule'} onClick={()=>{ setScheduling(s => !s); setError(''); }}/>}
+        <StCta label={resend ? 'Resend' : scheduling ? (edit ? 'Save Changes' : 'Schedule Send') : 'Send'} disabled={!ready} onClick={()=>send(!resend && scheduling)}/>
       </>}>
       <EmailSplit form={<>
         <Field label="To" required>{many

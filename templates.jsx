@@ -221,8 +221,8 @@ function EnrolledMenu({list, onOpen, onView, onExit}){
    Sequence (the bin). The
    email's preview is a column of its own too, on the right, there only while an email is being
    viewed (View Email opens it, the same button or Close closes it); the panel keeps its size —
-   the small side panel for one record's enrollment, the large one for an instance and the
-   sequence editor (2026-11-27) — and the columns share it. The footer: Cancel, Exit Sequence (where a sequence is running), Save
+   the small side panel for one record's enrollment and the sequence editor (2026-12-07: no
+   preview there — below), the large one for an instance — and the columns share it. The footer: Cancel, Exit Sequence (where a sequence is running), Save
    Changes — in that order, on the right. */
 // The columns' starting widths, shared out within the panel: the emails column narrower where it's a list of cards (a running sequence), wider where it's the sequence's own fields (its editor: `fields`).
 const SEQ_EMAILS_W = 400, SEQ_FIELDS_W = 620, SEQ_ENROLLED_W = 400, SEQ_PREVIEW_W = 520;
@@ -265,7 +265,13 @@ const seqCard = (on) => ({border:`1px solid ${on ? T.gray400 : T.attioLine}`, bo
    removed. Save Changes keeps the edits and takes the removed emails out of the record's
    activity; Exit Sequence cancels all that's left. */
 function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
+  const hub = useRecordHub();
   const sent = entry.emails.filter(a => a.status !== 'scheduled'), scheduled = entry.emails.filter(a => a.status === 'scheduled');
+  /* A failed email (2026-12-08 — activities.jsx emailFailed): why, in red, with Resend (the composer
+     on it, its To editable — Tools → Emails → Create) and Delete <Record> (its Delete permission). */
+  const [resending, setResending] = React.useState(null), [deleting, setDeleting] = React.useState(false);
+  const recNoun = typeSingular(entry.object, HUB_NOUN[entry.object] || 'Record');
+  const mayResend = canAdd(entry.object, entry.record, 'email'), mayDelete = canDeleteRecord(entry.record);
   const [edits, setEdits] = React.useState({});          // {email id: {title, html}}
   const [removed, setRemoved] = React.useState([]);      // email ids taken out
   const [shownId, setShown] = React.useState(null);      // the scheduled email previewed (View Email)
@@ -274,11 +280,11 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
   const shown = left.find(a => a.id === shownId) || null, edited = left.find(a => a.id === editing) || null;
   const dirty = removed.length > 0 || Object.keys(edits).length > 0;
   const stamp = (a) => fmtActStamp(new Date(a.scheduledFor || a.at));
-  const text = (a, i, state) => (
+  const text = (a, i, state, color = T.attioMuted) => (
     <div style={{flex:1, minWidth:0}}>
       <div style={{fontSize:12.5, fontWeight:600, color:T.attioText}}>Email {i + 1}</div>
       <div title={a.title} style={{fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{a.title}</div>
-      <div style={{fontSize:12, color:T.attioMuted}}>{state} · {stamp(a)}</div>
+      <div style={{fontSize:12, color}}>{state} · {stamp(a)}</div>
     </div>
   );
   return (<>
@@ -288,11 +294,16 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
         emails={<div style={{display:'flex', flexDirection:'column', gap:8}}>
           <span style={SEQ_LABEL}>Emails</span>
           {/* Sent: as they went — nothing to do to them. */}
-          {sent.map((a, i) => <div key={a.id} aria-disabled="true" style={{...seqCard(false), background:T.headerBg, opacity:.6}}>{text(a, i, 'Sent')}</div>)}
+          {sent.map((a, i) => emailFailed(a)
+            ? <div key={a.id} style={seqCard(false)}>{text(a, i, `Bounced · ${emailFailReason(a)}`, T.red)}
+                {mayResend && <SeqIconButton icon="refresh" title="Resend Email" onClick={()=>setResending(a)}/>}
+                {mayDelete && <SeqIconButton icon="trash" title={`Delete ${recNoun}`} onClick={()=>setDeleting(true)}/>}
+              </div>
+            : <div key={a.id} aria-disabled="true" style={{...seqCard(false), background:T.headerBg, opacity:.6}}>{text(a, i, 'Sent')}</div>)}
           {sent.length > 0 && SENT_ABOVE}
           {left.map((a) => { const i = entry.emails.findIndex(x => x.id === a.id), on = !!shown && shown.id === a.id; return (
             <div key={a.id} style={seqCard(on)}>
-              {text(a, i, 'Scheduled')}
+              {text(a, i, a.held ? 'Held' : 'Scheduled')}
               <SeqIconButton icon="eye" title="View Email" on={on} onClick={()=>setShown(on ? null : a.id)}/>
               {/* Edit and Remove only for someone who may change this enrollment (sequenceExitCan — the caller gives onExit then; 2026-12-01). */}
               {onExit && <SeqIconButton icon="edit" title="Edit Email" onClick={()=>setEditing(a.id)}/>}
@@ -303,6 +314,11 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
     </CreatePanelFrame>
     {edited && <ViewEmailModal name={edited.title} email={{subject:edited.title, html:edited.html || ''}} onClose={()=>setEditing(null)}
       onSave={(email)=>{ setEdits(x => ({...x, [edited.id]:{title:email.subject, html:email.html}})); setEditing(null); }}/>}
+    {resending && <EmailComposer key={resending.id} object={entry.object} id={entry.record.id} resend={resending} title="Resend Email" placement="fixed" zIndex={(zIndex || 80) + 5} onClose={()=>setResending(null)}/>}
+    {deleting && ReactDOM.createPortal(<div style={{position:'relative', zIndex:200}}>
+      <DeleteConfirmModal contactName={entry.record.name} noun={recNoun} paid={recordHasPayments(entry.object, entry.record.id)} onCancel={()=>setDeleting(false)}
+        onConfirm={()=>{ setDeleting(false); hub.deleteRecord(entry.object, entry.record.id); hub.toast(`${recNoun} deleted`); onClose(); }}/>
+    </div>, document.body)}
   </>);
 }
 // One record leaves a sequence: its emails still scheduled are cancelled (the engine's exitSequence). → how many.
@@ -322,7 +338,9 @@ const saveEnrollmentOf = (hub, entry, {removed, edits}) => {
    which can be edited (for everyone in it: the email is written again for each record) or
    removed — and who's enrolled, with a search: View opens one record's own enrollment
    (EnrollmentPanel) and Exit takes that one record out. Exit Sequence, bottom left, ends it for
-   everyone. */
+   everyone. Bounced (2026-12-08): how many of its records have an email that never reached them,
+   a Bounced tag beside each in its view, and in one record's enrollment that email in red with
+   Resend Email and Delete <Record> (activities.jsx emailFailed). */
 const enrollmentDay = (a) => ymdOf(new Date(a.scheduledFor || a.at));
 // An instance's emails, as the group gets them: one per template and day — {key, at, templateId, title, sent, emails:[{person, email}]}.
 function instanceSlots(people){
@@ -421,7 +439,8 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
             {people.map(p => (
               <div key={`${p.object}:${p.record.id}`} style={{display:'flex', alignItems:'center', gap:8, padding:'8px 2px', borderBottom:`1px solid ${T.attioLine}`}}>
                 <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:4}}>
-                  <span><ContactName name={p.record.name || '—'} onOpen={()=>hub.openRecord(p.object, p.record.id)} style={{fontSize:13, fontWeight:500}}/></span>
+                  <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}><ContactName name={p.record.name || '—'} onOpen={()=>hub.openRecord(p.object, p.record.id)} style={{fontSize:13, fontWeight:500}}/>
+                    {p.emails.some(emailFailed) && <EmailFailedTag/>}</span>
                   <SentProgress sent={p.sent} total={p.sent + p.left}/>
                 </div>
                 <SeqIconButton icon="eye" title="View Enrollment" onClick={()=>onViewOne(p)}/>
@@ -463,12 +482,17 @@ function SequenceEnrollmentsSettings({data}){
   const say = (m) => { setToast(m); setTimeout(()=>setToast(null), TOAST_MS); };
   const open = instances.find(x => x.id === openId) || null;
   const one = open && person && open.people.find(p => p.object === person.object && String(p.record.id) === String(person.id));
-  const cols = [{key:'name', label:'Sequence Name', width:260}, {key:'enrolled', label:'Enrolled', width:120}, {key:'progress', label:'Progress', width:300}, {key:'started', label:'Started', width:150}];
-  const rows = instances.map(x => ({id:x.id, name:x.seq.name, enrolled:x.people.length, progress:x.slots.length ? x.sent / x.slots.length : 0, started:fmtQuoteDate(x.day), _x:x}));
+  // Bounced (2026-12-08; it was Failed for a day): how many of its records have an email that never reached them (activities.jsx emailFailed) — red while any do.
+  const cols = [{key:'name', label:'Sequence Name', width:260}, {key:'enrolled', label:'Enrolled', width:120}, {key:'failed', label:'Bounced', width:100}, {key:'progress', label:'Progress', width:300}, {key:'started', label:'Started', width:150}];
+  // Views saved before it get the Failed column once, after Enrolled (`failedCol`: hidden later, it stays hidden).
+  const withFailedColumn = (list) => Array.isArray(list) ? list.map(v => !v || v.failedCol || !Array.isArray(v.columnOrder) ? v
+    : {...v, failedCol:true, columnOrder:v.columnOrder.includes('failed') ? v.columnOrder : (i => [...v.columnOrder.slice(0, i + 1), 'failed', ...v.columnOrder.slice(i + 1)])(v.columnOrder.indexOf('enrolled'))}) : list;
+  const rows = instances.map(x => ({id:x.id, name:x.seq.name, enrolled:x.people.length, failed:x.people.filter(p => p.emails.some(emailFailed)).length, progress:x.slots.length ? x.sent / x.slots.length : 0, started:fmtQuoteDate(x.day), _x:x}));
   const schema = {
     properties:cols, noun:'enrollment', searchKeys:['name'], fillWidth:true, canCreateProperty:false, boards:false, selectable:false,
-    filterProps:[{key:'name', label:'Sequence Name', type:'text'}, {key:'enrolled', label:'Enrolled', type:'number'}], selectValues:{},
+    filterProps:[{key:'name', label:'Sequence Name', type:'text'}, {key:'enrolled', label:'Enrolled', type:'number'}, {key:'failed', label:'Bounced', type:'number'}], selectValues:{},
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
+      : key === 'failed' ? <span style={{color: r.failed ? T.red : T.attioText, fontWeight: r.failed ? 600 : 400}}>{r.failed}</span>
       : key === 'progress' ? <SentProgress sent={r._x.sent} total={r._x.slots.length} width={260}/> : undefined,
     renderActions:(r) => <RowActionsMenu title="Enrollment Actions" width={MENU_W} items={[{label:'View Enrollment', onClick:()=>setOpenId(r.id)},
       ...(can('edit', r._x.seq) ? [{label:'Exit Sequence', danger:true, onClick:()=>setExiting({instance:r._x})}] : [])]}/>,
@@ -484,7 +508,7 @@ function SequenceEnrollmentsSettings({data}){
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
       <SettingsPage fill>
         <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-          <RecordViewsModule flushTop schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:sequence-enrollments"
+          <RecordViewsModule flushTop schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:sequence-enrollments" adaptSaved={withFailedColumn}
             defaultViews={[{id:'sev-all', name:'All Enrollments', sort:{key:'started', dir:'desc'}}]}/>
         </div>
       </SettingsPage>
@@ -522,6 +546,38 @@ function sampleGroupEnrollment(records, data){
         status: sent ? 'sent' : 'scheduled', scheduledFor:at, source:'team', by:owner};
     }).filter(Boolean);
   });
+  return out;
+}
+
+/* Sample failed emails (the sample CRM; added once — app.jsx `mockFailedEmails`, 2026-12-08): two
+   leads enrolled two days ago whose first email bounced ("Address not found") — the rest of their
+   enrollment held —, and one deal's email that bounced. What Emails → Bounced and Sequence Control's
+   Bounced show. → {contacts, deals}: {record id: its emails}. */
+function sampleFailedEmails(records, data){
+  const out = {contacts:{}, deals:{}}, DAY = 86400000, start = Date.now() - 2 * DAY;
+  const bounced = (to, at) => ({state:'bounced', reason:'Address not found', failedTo:to, bouncedAt:new Date(at.getTime() + 120000).toISOString()});
+  const seq = emailSequencesOf(data).find(q => q.id === 'es-onboarding');
+  if(seq){
+    const when = sequenceSchedules(seq), instance = ymdOf(new Date(start));
+    const heldSince = new Date(start + wfDurationMs(when[0]) + 120000).toISOString();   // when the first email's failure came back
+    (records.contacts || []).filter(r => EMAIL_ADDRESS.test(String(r.email || '').trim())).slice(40, 42).forEach((record, n) => {
+      const owner = userLabel(record.owner), person = {name:record.name || ''}, enrollId = `en-failed-${n}`, to = String(record.email).trim();
+      const list = seq.emails.map((e, i) => {
+        const tpl = emailTemplatesOf(data).find(t => t.id === e.templateId);
+        if(!tpl) return null;
+        const content = templateContentOf(sequenceEmailOf(e, emailTemplatesOf(data)) || tpl), at = new Date(start + wfDurationMs(when[i]));
+        const html = fillEmailTokens(fillFirstName(emailHtmlOf(content, undefined, owner), person), {object:'contacts', record, records, data});
+        return {id:`${enrollId}-${i}`, contactId:record.id, type:'email', at, direction:'sent', title:fillFirstName(tpl.subject || tpl.name, person), body:emailTextOf({format:'custom', html}), html,
+          templateId:tpl.id, sequenceId:seq.id, enrollId, instance, to:[to], scheduledFor:at, source:'team', by:owner,
+          ...(i === 0 ? {status:'sent', delivery:bounced(to, at)} : {status:'scheduled', held:{since:heldSince, failedId:`${enrollId}-0`}})};
+      }).filter(Boolean);
+      if(list.length) out.contacts[record.id] = list;
+    });
+  }
+  const deal = (records.deals || []).filter(r => EMAIL_ADDRESS.test(String(r.email || '').trim()))[5];
+  if(deal){ const at = new Date(Date.now() - DAY), to = String(deal.email).trim();
+    out.deals[deal.id] = [{id:`em-failed-${deal.id}`, dealId:deal.id, type:'email', at, direction:'sent', status:'sent', title:'Your consultation summary',
+      body:'Thank you for your time today. As discussed, the next step is to send us your documents.', to:[to], source:'team', by:userLabel(deal.owner), delivery:bounced(to, at)}]; }
   return out;
 }
 
@@ -581,7 +637,7 @@ function TemplateFormPanel({initial, onCancel, onSave}){
 /* A sequence email's own copy (2026-11-16): Edit Email opens the email as the sequence will send
    it — its subject, format and content — and keeps the edit on that step only; the template
    stays as it is. The email panel's shape (TemplateFormPanel), without a name. */
-function SequenceEmailPanel({initial, onCancel, onSave}){
+function SequenceEmailPanel({initial, onCancel, onSave, unsubscribe}){
   const [subject, setSubject] = React.useState(initial.subject || '');
   const [content, setContent] = React.useState(() => templateContentOf(initial));
   const ok = !!subject.trim() && emailContentReady(content);
@@ -592,7 +648,7 @@ function SequenceEmailPanel({initial, onCancel, onSave}){
       <EmailSplit fileView={fileView} form={<>
         <Field label="Subject" required><SubjectField autoFocus value={subject} onChange={setSubject}/></Field>
         <EmailContentFields value={content} setValue={setContent}/>
-      </>} preview={<EmailPreview content={content} subject={subject}/>}/>
+      </>} preview={<EmailPreview content={content} subject={subject} unsubscribe={unsubscribe}/>}/>
     </CreatePanelFrame>
   );
 }
@@ -600,15 +656,15 @@ function SequenceEmailPanel({initial, onCancel, onSave}){
 const sequenceEmailOf = (e, templates) => e.email || (templates || []).find(t => t.id === e.templateId) || null;
 // When a sequence's email goes: "After 2 days" / "Then 1 week" / "On Nov 20, 2026".
 const sequenceWhenLabel = (e, i) => e.when === 'date' ? `On ${fmtQuoteDate(e.date) || '—'}` : `${i === 0 ? 'After' : 'Then'} ${e.delay.amount} ${String(e.delay.unit).toLowerCase()}`;
-/* Add / Edit Email Sequence — the sequence panels' pattern (SequenceColumns): the name and the
-   emails; View Email opens that email as it reads, on the right. Each email: its template, View
-   Email, Edit Email (its own copy, above), and When — After Days (a number of days, weeks or months after the email before
+/* Add / Edit Email Sequence — a small side panel (2026-12-07, Mohsin: no space kept empty for a
+   preview): the name, the settings and the emails. Each email: its template, Edit Email (its own
+   copy, above — the large email panel over this one, its preview beside it; Cancel brings this
+   panel back), and When — After Days (a number of days, weeks or months after the email before
    it) or Specific Date. */
 function SequenceFormPanel({initial, templates, onCancel, onSave}){
   const [s, setS] = React.useState(() => ({name:(initial && initial.name) || '', skipWeekends:!!(initial && initial.skipWeekends), unsubscribe:!!(initial && initial.unsubscribe),
     exit:{on:false, events:[], ...((initial && initial.exit) || {})},
     emails:((initial && initial.emails) || [{templateId:'', delay:{amount:'1', unit:'Days'}}]).map((e, i) => ({key:`se-${i}-${Math.random().toString(36).slice(2, 6)}`, ...e, delay:{amount:'1', unit:'Days', ...e.delay}}))}));
-  const [shown, setShown] = React.useState(null);                    // the email previewed (View Email)
   const [editing, setEditing] = React.useState(null);                // the email being edited (its key)
   const setEmail = (i, p) => setS(x => ({...x, emails:x.emails.map((e, j) => j === i ? {...e, ...p} : e)}));
   const move = (i, d) => setS(x => { const n = x.emails.slice(); const [m] = n.splice(i, 1); n.splice(i + d, 0, m); return {...x, emails:n}; });
@@ -625,12 +681,11 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
   const save = () => onSave({name:s.name.trim(), skipWeekends:s.skipWeekends && !hasDate, unsubscribe:s.unsubscribe,
     exit:s.exit.on ? {on:true, events:s.exit.events} : {on:false, events:[]},
     emails:s.emails.map(({key, date, when, window, ...e}) => ({...(when === 'date' ? {...e, when, date} : e), ...(window && window.from ? {window} : {})}))});
-  const current = s.emails.find(e => e.key === shown) || null, email = current && sequenceEmailOf(current, templates);
   const edited = s.emails.find(e => e.key === editing), editedEmail = edited && sequenceEmailOf(edited, templates);
   return (<>
-    <CreatePanelFrame title={initial ? 'Edit Email Sequence' : 'Add Email Sequence'} onClose={onCancel} width={PANEL_LARGE} flush
+    <CreatePanelFrame title={initial ? 'Edit Email Sequence' : 'Add Email Sequence'} onClose={onCancel} width={PANEL_SMALL} flush
       actions={panelActions(onCancel, 'Publish Sequence', ok, save)}>
-      <SequenceColumns fields onClosePreview={()=>setShown(null)} emails={stack(<>
+      <SequenceColumns fields emails={stack(<>
       <Field label="Name" required><input autoFocus value={s.name} onChange={e=>setS(x => ({...x, name:e.target.value}))} placeholder="e.g. New client onboarding" style={fieldText}/></Field>
       <Field label="Settings"><div style={{display:'flex', flexDirection:'column', gap:12, paddingTop:8}}>
         {toggleRow(s.skipWeekends && !hasDate, (v)=>setS(x => ({...x, skipWeekends:v})), 'Skip Weekends', hasDate, hasDate ? 'Not available while an email goes on a Specific Date' : undefined)}
@@ -644,7 +699,7 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
       </div></Field>
       <Field label="Emails" required><div style={{display:'flex', flexDirection:'column', gap:8, paddingTop:2}}>
         {s.emails.map((e, i) => (
-          <div key={e.key} style={{border:`1px solid ${current && e.key === current.key ? T.gray400 : T.attioLine}`, borderRadius:10, padding:10, display:'flex', flexDirection:'column', gap:8}}>
+          <div key={e.key} style={{border:`1px solid ${T.attioLine}`, borderRadius:10, padding:10, display:'flex', flexDirection:'column', gap:8}}>
             <div style={{display:'flex', alignItems:'center', gap:6}}>
               <span style={{fontSize:12.5, fontWeight:600, color:T.attioText, flex:1}}>Email {i + 1}</span>
               {iconBtn('arrowUp', 'Move up', ()=>move(i, -1), i === 0)}
@@ -655,7 +710,6 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
             <div style={{display:'flex', alignItems:'center', gap:8}}>
               <div style={{flex:1, minWidth:0}}><FormSelect value={e.templateId} placeholder="Select email template" options={templates.filter(t => templateUsable(t) || t.id === e.templateId).map(t => ({value:t.id, label:t.name}))}
                 onChange={(v)=>v !== e.templateId && setEmail(i, {templateId:v, email:undefined})}/></div>
-              <SeqIconButton icon="eye" title="View Email" disabled={!sequenceEmailOf(e, templates)} on={!!current && current.key === e.key} onClick={()=>setShown(current && current.key === e.key ? null : e.key)}/>
               <SeqIconButton icon="edit" title="Edit Email" disabled={!sequenceEmailOf(e, templates)} onClick={()=>setEditing(e.key)}/>
             </div>
             <div style={{display:'flex', alignItems:'center', gap:8}}>
@@ -687,9 +741,9 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
           <Icon name="plus" size={13} color={T.gray600}/> Add Email
         </button>
       </div></Field>
-      </>)} preview={email ? <EmailPreview content={templateContentOf(email)} subject={email.subject || email.name || ''} unsubscribe={s.unsubscribe}/> : null}/>
+      </>)}/>
     </CreatePanelFrame>
-    {edited && editedEmail && <SequenceEmailPanel key={edited.key} initial={{...editedEmail, subject:editedEmail.subject || editedEmail.name || ''}} onCancel={()=>setEditing(null)}
+    {edited && editedEmail && <SequenceEmailPanel key={edited.key} initial={{...editedEmail, subject:editedEmail.subject || editedEmail.name || ''}} unsubscribe={s.unsubscribe} onCancel={()=>setEditing(null)}
       onSave={(email)=>{ setS(x => ({...x, emails:x.emails.map(e => e.key === edited.key ? {...e, email} : e)})); setEditing(null); }}/>}
   </>);
 }
@@ -921,4 +975,4 @@ SETTINGS_PAGES['settings.emailSequences'] = (p) => <TemplatesSettings {...p} onl
 SETTINGS_PAGES['settings.playbooks'] = (p) => <TemplatesSettings {...p} only={['playbooks']}/>;
 SETTINGS_PAGES['settings.services'] = (p) => <TemplatesSettings {...p} only={['services']}/>;
 
-Object.assign(window, {TemplatesSettings, SequenceEnrollmentsSettings, templateUsable, sequenceEnrollments, sequenceInstances, sampleSequenceEnrollments, sampleGroupEnrollment});
+Object.assign(window, {TemplatesSettings, SequenceEnrollmentsSettings, templateUsable, sequenceEnrollments, sequenceInstances, sampleSequenceEnrollments, sampleGroupEnrollment, sampleFailedEmails});

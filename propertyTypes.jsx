@@ -559,7 +559,7 @@ function UrlButton({href, small}){
   const [hover, setHover] = React.useState(false);
   return <a href={href} target="_blank" rel="noopener noreferrer" title={href} {...stopOpen} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
     style={{display:'inline-flex', alignItems:'center', gap:6, height:small ? 26 : 28, padding:small ? '0 10px' : '0 12px', borderRadius:8, border:`1px solid ${T.borderStrong}`,
-      background:hover ? T.headerBg : '#fff', color:T.black, fontSize:small ? 12.5 : 13, fontWeight:500, textDecoration:'none', whiteSpace:'nowrap', flexShrink:0}}>
+      background:'#fff', color:T.black, fontSize:small ? 12.5 : 13, fontWeight:500, textDecoration:'none', whiteSpace:'nowrap', flexShrink:0}}>
     Click here to access<Icon name="externalLink" size={small ? 12 : 13} color={T.gray600}/></a>;
 }
 

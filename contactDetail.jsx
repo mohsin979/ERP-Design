@@ -34,7 +34,7 @@ function CopyButton({text, label, onCopied}){
   return (
     <button className="hof-press" title={`Copy ${label}`} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       onClick={e=>{ e.stopPropagation(); copyText(text).then(ok => { if(ok) flagDone(); onCopied(ok ? `${label[0].toUpperCase()+label.slice(1)} copied` : 'Copy failed'); }); }}
-      style={{border:'none', background: h ? (dark ? HERO.fillHover : T.headerBg) : 'transparent', borderRadius:6, width:24, height:24,
+      style={{border:'none', background: h && dark ? HERO.fillHover : 'transparent', borderRadius:6, width:24, height:24,
               display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}>
       {done ? <span key="done" className="hof-card-in" style={{display:'flex'}}><Icon name="check" size={13} color={dark ? '#fff' : T.attioText}/></span>
         : <span key="copy" className="hof-fade-in" style={{display:'flex'}}><Icon name="copy" size={13} color={dark ? HERO.muted : T.attioMuted}/></span>}
@@ -121,14 +121,14 @@ function QuickAction({icon, label, onClick, caption}){
     <button className="hof-press" onClick={onClick} title={label} aria-label={label}
       onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{width:34, height:32, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0,
-              border:`1px solid ${dark ? HERO.line : T.borderStrong}`, background: dark ? (h ? HERO.fillHover : HERO.fill) : h ? T.headerBg : '#fff', borderRadius:8, cursor:'pointer'}}>
+              border:`1px solid ${dark ? HERO.line : T.borderStrong}`, background: dark ? (h ? HERO.fillHover : HERO.fill) : '#fff', borderRadius:8, cursor:'pointer'}}>
       <Icon name={icon} size={15} color={dark ? HERO.icon : T.gray600}/>
     </button>
   );
   if(!caption) return btn;
   return (
     <div style={{display:'flex', flexDirection:'column', alignItems:'center', gap:5, minWidth:34}}>
-      {btn}<span onClick={onClick} style={{fontSize:11.5, color: dark ? HERO.muted : T.attioMuted, whiteSpace:'nowrap', cursor:'pointer', lineHeight:1.2}}>{caption}</span>
+      {btn}<span onClick={onClick} data-hof-hover-to="prev" style={{fontSize:11.5, color: dark ? HERO.muted : T.attioMuted, whiteSpace:'nowrap', cursor:'pointer', lineHeight:1.2}}>{caption}</span>
     </div>
   );
 }
@@ -795,7 +795,7 @@ function OwnerEditableValue({prop, value, onSave, options, display, pencil:penci
   );
   return (
     <button ref={flashRef} onClick={open} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} title={`Edit ${label}`}
-      style={{flex:1, minWidth:0, textAlign:'left', border:'none', background: hover ? T.headerBg : 'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
+      style={{flex:1, minWidth:0, textAlign:'left', border:'none', background:'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
         cursor:'text', fontFamily:'inherit', fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere'}}>{shown || '—'}</button>
   );
 }

@@ -387,7 +387,7 @@ function SpringChatRow({c, on, onOpen, onPin, onRename, onArchive, onDelete, arc
     {label: archivedRow ? 'Unarchive Chat' : 'Archive Chat', onClick:onArchive}, {label:'Delete Chat', danger:true, onClick:onDelete}];
   return (
     <div data-motion-id={c.id} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} onClick={onOpen}
-      style={{display:'flex', alignItems:'center', gap:6, minHeight:34, padding:'0 4px 0 10px', borderRadius:8, cursor:'pointer', background: on ? '#E6E7EB' : h ? '#EEEFF2' : 'transparent'}}>
+      style={{display:'flex', alignItems:'center', gap:6, minHeight:34, padding:'0 4px 0 10px', borderRadius:8, cursor:'pointer', background: on ? '#E6E7EB' : 'transparent'}}>
       <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight: on ? 500 : 400, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{c.title}</span>
       <span onClick={e=>e.stopPropagation()} style={{display:'flex', flexShrink:0, opacity: h || on ? 1 : 0, transition:'opacity var(--hof-fast) var(--hof-out)'}}><RowActionsMenu title="Chat Actions" width={170} items={items}/></span>
     </div>
@@ -458,7 +458,6 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
       {listOpen && <aside style={{width:260, flexShrink:0, borderRight:`1px solid ${T.border}`, background:T.pageBg, display:'flex', flexDirection:'column', minHeight:0}}>
         <div style={{padding:'12px 10px 10px', display:'flex', alignItems:'center', gap:4}}>
           <button type="button" onClick={()=>{ setChatId(null); setText(''); setFiles([]); setTimeout(() => box.current && box.current.focus(), 0); }}
-            onMouseEnter={e=>e.currentTarget.style.background = '#EEEFF2'} onMouseLeave={e=>e.currentTarget.style.background = 'transparent'}
             style={{flex:1, minWidth:0, height:36, display:'flex', alignItems:'center', gap:8, padding:'0 10px', border:'none', borderRadius:8, background:'transparent', cursor:'pointer',
               fontFamily:'inherit', fontSize:13.5, fontWeight:500, color:T.attioText}}><Icon name="plus" size={14} color={T.attioText}/>New Chat</button>
           {sideBtn('Collapse Chats', ()=>setListOpen(false))}

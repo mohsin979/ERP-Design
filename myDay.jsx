@@ -350,10 +350,10 @@ const MYDAY_EMPTY = {toContact:'No leads to contact', followUps:'No follow-ups d
 // `spring`: a Spring action (Brief) — Spring's mark on its slight orange ground (shared.jsx SPRING, 2026-11-23).
 function MyDayAction({icon, label, onClick, spring}){
   const [h, setH] = React.useState(false);
-  if(spring) return <button type="button" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+  if(spring) return <button type="button" data-hof-hover="" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
     style={{width:32, height:32, borderRadius:9999, border:`1px solid ${h ? SPRING.accent : SPRING.line}`, background:SPRING.tint, display:'inline-flex', alignItems:'center', justifyContent:'center',
       cursor:'pointer', flexShrink:0, transition:'border-color var(--hof-fast) var(--hof-out)'}}><SpringMark w={18}/></button>;
-  return <button type="button" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+  return <button type="button" data-hof-hover="" title={label} aria-label={label} onClick={(e)=>{ e.stopPropagation(); onClick(); }} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
     style={{width:32, height:32, borderRadius:9999, border:`1px solid ${h ? T.black : T.borderStrong}`, background: h ? T.black : '#fff', display:'inline-flex', alignItems:'center', justifyContent:'center',
       cursor:'pointer', flexShrink:0, transition:'background var(--hof-fast) var(--hof-out), border-color var(--hof-fast) var(--hof-out)'}}><Icon name={icon} size={14} color={h ? '#fff' : T.gray800}/></button>;
 }

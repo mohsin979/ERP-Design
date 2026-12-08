@@ -196,8 +196,7 @@ function FieldLabelInput({value, onChange, suggestions, ariaLabel}){
           boxShadow:'0 8px 24px rgba(16,24,40,.12)', maxHeight:200, overflowY:'auto', padding:'4px 0'}}>
           {list.map(x => (
             <div key={x} onMouseDown={e=>e.preventDefault()} onClick={()=>{ onChange(x); setOpen(false); }}
-              style={{padding:'7px 10px', fontSize:13, color:T.attioText, cursor:'pointer'}}
-              onMouseEnter={e=>e.currentTarget.style.background = T.headerBg} onMouseLeave={e=>e.currentTarget.style.background = 'transparent'}>{x}</div>
+              style={{padding:'7px 10px', fontSize:13, color:T.attioText, cursor:'pointer'}}>{x}</div>
           ))}
         </div>
       )}

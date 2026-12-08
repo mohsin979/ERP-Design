@@ -49,7 +49,7 @@ function FileNavItem({a, selected, onSelect}){
   const who = a.origin === 'received' ? (a.emailFrom || 'Customer') : a.source === 'you' ? 'You' : a.by;
   return (
     <div onClick={onSelect} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{display:'flex', alignItems:'center', gap:10, padding:'10px 20px', cursor:'pointer', background: selected ? '#F4F5F7' : h ? T.headerBg : 'transparent'}}>
+      style={{display:'flex', alignItems:'center', gap:10, padding:'10px 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent'}}>
       <FileTile a={a}/>
       <div style={{minWidth:0, flex:1}}>
         <div title={a.name} style={{fontSize:13, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{a.name}</div>

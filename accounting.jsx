@@ -532,8 +532,8 @@ function DayOrDateField({value, onChange, ariaLabel}){
   const setDay = () => { if(days === '') return; onChange({day:Math.round(Number(days)), date:''}); close(); };
   const pickDate = (d) => { onChange({day:'', date:d}); close(); };
   const item = (id, label) => (
-    <div role="menuitem" aria-haspopup="true" aria-expanded={sub === id} onMouseEnter={()=>setSub(id)} onClick={()=>setSub(id)}
-      style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer', background: sub === id ? T.headerBg : 'transparent'}}>
+    <div role="menuitem" data-hof-hover="" aria-haspopup="true" aria-expanded={sub === id} onMouseEnter={()=>setSub(id)} onClick={()=>setSub(id)}
+      style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer', background: sub === id ? HOVER_TINT.light : 'transparent'}}>
       <span style={{flex:1}}>{label}</span><Icon name="chevDown" size={11} color={T.gray600} style={{transform:`rotate(${pos && pos.flip ? 90 : -90}deg)`}}/>
     </div>);
   const cells = [];

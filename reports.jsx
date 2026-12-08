@@ -419,7 +419,7 @@ function ReportPickerRow({item, onPick}){
   return (
     <button type="button" onClick={onPick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{display:'flex', alignItems:'center', gap:10, width:'100%', textAlign:'left', border:'none', borderRadius:6, padding:'8px', cursor:'pointer', fontFamily:'inherit',
-        fontSize:13, color:T.attioText, background: h ? T.headerBg : 'transparent'}}>
+        fontSize:13, color:T.attioText, background:'transparent'}}>
       <span style={{flex:1, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{item.name}</span>
       {item.sub && <span style={{fontSize:12, color:T.attioMuted, flexShrink:0}}>{item.sub}</span>}
     </button>

@@ -20,6 +20,7 @@
        bar filling, 400 ms), hof-text-shimmer (Spring's "Reading…", 1.2 s);
      · a keyboard focus ring (focus-visible only) and hover colours that fade (120 ms) on buttons,
        tabs, menu items and rows;
+     · hover and press on everything clickable (2026-12-08 — see "Hover and press" below);
      · motionAnimate(el, frames, opts) — Element.animate unless Reduce Motion;
      · useExitGhost(ref, frames, ms) — on unmount, a still copy of the element animates out (a
        panel sliding away, a modal fading) — the callers don't keep anything mounted;
@@ -43,9 +44,9 @@ if(!document.getElementById('hof-motion-css')){
   st.textContent = [
     `:root{--hof-fast:${MOTION.fast}ms;--hof-base:${MOTION.base}ms;--hof-slow:${MOTION.slow}ms;--hof-out:${MOTION.out};--hof-inout:${MOTION.inout}}`,
     // Hover colours fade instead of snapping (an inline transition of the element's own wins).
-    `button,a,[role="tab"],[role="row"],[role="radio"],[data-hof-hover]{transition-property:background-color,border-color,color,box-shadow,opacity;transition-duration:var(--hof-fast);transition-timing-function:var(--hof-out)}`,
+    `button,a,[role="tab"],[role="row"],[role="radio"],[data-hof-hover],[data-hof-k]{transition-property:background-color,border-color,color,box-shadow,opacity,--hof-tint;transition-duration:var(--hof-fast);transition-timing-function:var(--hof-out)}`,
     // Press feedback.
-    `.hof-press{transition:transform var(--hof-fast) var(--hof-out),background-color var(--hof-fast) var(--hof-out),border-color var(--hof-fast) var(--hof-out),color var(--hof-fast) var(--hof-out)}`,
+    `.hof-press{transition:transform var(--hof-fast) var(--hof-out),background-color var(--hof-fast) var(--hof-out),border-color var(--hof-fast) var(--hof-out),color var(--hof-fast) var(--hof-out),--hof-tint var(--hof-fast) var(--hof-out)}`,
     `.hof-press:not(:disabled):active{transform:scale(.97)}`,
     // The keyboard focus ring: only from the keyboard, over any inline outline:none.
     `:where(button,a,[role="button"],[role="tab"],[role="switch"],[role="radio"],[role="checkbox"],[role="menuitem"],[role="option"],[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid rgba(24,105,236,.45)!important;outline-offset:2px;transition:outline-offset var(--hof-fast) var(--hof-out)}`,
@@ -70,6 +71,114 @@ if(!document.getElementById('hof-motion-css')){
     `@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.hof-text-shimmer{color:#6B6A70;background:none}}`,
   ].join('');
   document.head.appendChild(st);
+}
+
+/* Hover and press (2026-12-08, Mohsin: "everything that is clickable should have a hover state, and
+   the hover state should be different from the press state"). One rule for every clickable thing —
+   a button, link, tab, pill, menu item, row, card, checkbox, icon — whatever its colours:
+     · only the innermost clickable thing under the pointer lights up (a button in a row, not both);
+     · hover: a light tint over its own ground; press: a deeper one (and the 97% shrink where hof-press
+       is on). On a dark ground (a black button, a checked box, a blue fill) the hover lightens and the
+       press darkens;
+     · a small control with no padding (an icon, an avatar with a name) gets the tint as a rounded halo
+       4px around it, so the hover isn't tighter than the thing;
+     · plain text with no padding (a text action) underlines on hover and dims while pressed;
+     · something that draws its own hover keeps it (data-hof-hover; LINK_CLASS and REACH_LINK_CLASS
+       links, which turn blue) and gets the press only;
+     · disabled — or not showing a pointer — no hover, no press. data-hof-nohover opts out entirely.
+   How: a delegated pointerover finds the clickable element (a button, link or role, or an inline
+   cursor:pointer), sorts it once into a kind (data-hof-k) and marks the one under the pointer
+   (data-hof-on); the CSS below draws the kind's tint through --hof-tint (a registered colour, so it
+   fades where the element has no inline transition of its own). Nothing is added to an element until
+   the pointer first reaches it. */
+const HOVER_TINT = {light:'rgba(21,20,27,.045)', lightPress:'rgba(21,20,27,.1)', dark:'rgba(255,255,255,.18)', darkPress:'rgba(0,0,0,.2)'};
+if(!document.getElementById('hof-hover-css')){
+  const st = document.createElement('style'); st.id = 'hof-hover-css';
+  const on = (k) => k.split(',').map(x => `[data-hof-k="${x}"][data-hof-on]:not(:disabled):not([aria-disabled="true"])`).join(',');
+  const pressed = (k) => k.split(',').flatMap(x => [':active', '[data-hof-down]'].map(p => `[data-hof-k="${x}"][data-hof-on]:not(:disabled):not([aria-disabled="true"])${p}`)).join(',');
+  st.textContent = [
+    `@property --hof-tint{syntax:'<color>';inherits:false;initial-value:rgba(0,0,0,0)}`,
+    `[data-hof-k="tint"],[data-hof-k="dark"]{background-image:linear-gradient(var(--hof-tint),var(--hof-tint))!important}`,
+    `[data-hof-k="inset"],[data-hof-k="inset-dark"]{box-shadow:inset 0 0 0 999px var(--hof-tint)!important}`,
+    `[data-hof-k="halo"],[data-hof-k="halo-dark"]{box-shadow:0 0 0 4px var(--hof-tint),inset 0 0 0 999px var(--hof-tint)!important}`,
+    `[data-hof-k][data-hof-r]{border-radius:6px!important}`,
+    `${on('tint,inset,halo')}{--hof-tint:${HOVER_TINT.light}}`,
+    `${pressed('tint,inset,halo')}{--hof-tint:${HOVER_TINT.lightPress}}`,
+    `${on('dark,inset-dark,halo-dark')}{--hof-tint:${HOVER_TINT.dark}}`,
+    `${pressed('dark,inset-dark,halo-dark')}{--hof-tint:${HOVER_TINT.darkPress}}`,
+    `${on('text')}{text-decoration-line:underline!important;text-decoration-thickness:1px;text-underline-offset:2px}`,
+    `${on('text-u')}{text-decoration-color:currentColor!important}`,
+    `${pressed('text,text-u,link')}{opacity:.6}`,
+    `${pressed('own')}{opacity:.7}`,
+  ].join('');
+  document.head.appendChild(st);
+}
+const HOVER_CLICKABLE = 'button,a[href],[role="button"],[role="tab"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],[role="radio"],[role="checkbox"],[role="switch"],summary,label';
+// The luminance (0–1) of a CSS colour, or null when it's (mostly) transparent.
+const hoverLum = (c) => { const m = String(c || '').match(/[\d.]+/g); if(!m || m.length < 3) return null; const [r, g, b, a = 1] = m.map(Number); if(a < .5) return null; return (.2126 * r + .7152 * g + .0722 * b) / 255; };
+// The colour an element is seen on: the first ancestor (or itself) with a ground of its own.
+const hoverGround = (el) => { for(let e = el; e && e.nodeType === 1; e = e.parentElement){ const l = hoverLum(getComputedStyle(e).backgroundColor); if(l != null) return l; } return 1; };
+// The clickable element a pointer over `t` is on — the innermost — or null.
+function hoverTarget(t){
+  for(let e = t && t.nodeType === 1 ? t : t && t.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement){
+    if(e.hasAttribute('data-hof-nohover')) return null;
+    // data-hof-hover-to="prev": a part that lights the thing before it (a quick action's caption, its button).
+    if((e.style && e.style.cursor === 'pointer') || e.matches(HOVER_CLICKABLE)) return e.getAttribute('data-hof-hover-to') === 'prev' && e.previousElementSibling ? e.previousElementSibling : e;
+  }
+  return null;
+}
+// How `el` shows its hover (see above), or null for none.
+function hoverKind(el){
+  const cs = getComputedStyle(el);
+  if(cs.cursor !== 'pointer' || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
+  const r = el.getBoundingClientRect();
+  if(!r.width || !r.height || r.width * r.height > window.innerWidth * window.innerHeight * .4) return null;   // a whole surface (a backdrop)
+  const textLike = parseFloat(cs.paddingTop) < 2 && parseFloat(cs.paddingBottom) < 2 && parseFloat(cs.paddingLeft) < 2 && parseFloat(cs.paddingRight) < 2 && !(parseFloat(cs.borderTopWidth) > 0);
+  if(el.hasAttribute('data-hof-hover') || el.classList.contains('hof-link') || el.classList.contains('hof-reach')) return textLike && hoverLum(cs.backgroundColor) == null ? 'link' : 'own';
+  const own = hoverLum(cs.backgroundColor);
+  if(own != null){
+    if(/gradient|url\(/.test(el.style.backgroundImage)) return own < .45 ? 'inset-dark' : 'inset';   // its own gradient stays
+    return own < .45 ? 'dark' : 'tint';
+  }
+  const dark = hoverGround(el.parentElement) < .45;
+  if(!textLike || (r.width >= 24 && r.height >= 24 && !el.matches('label'))) return dark ? 'dark' : 'tint';
+  const plain = !el.querySelector('svg,img,canvas,video,input,textarea,select,[role="checkbox"],[role="switch"],[role="radio"]')
+    && ![...el.querySelectorAll('*')].some(c => hoverLum(getComputedStyle(c).backgroundColor) != null || parseFloat(getComputedStyle(c).borderTopWidth) > 0);
+  if(plain && (el.textContent || '').trim()) return /underline/.test(cs.textDecorationLine) ? 'text-u' : 'text';
+  if(cs.boxShadow !== 'none' && !/^halo/.test(el.getAttribute('data-hof-k') || '')) return null;   // its own shadow stays
+  return dark ? 'halo-dark' : 'halo';
+}
+let hoverOn = null;
+function hoverMark(el){
+  const kind = el && hoverKind(el);
+  if(el && kind){
+    if(el.getAttribute('data-hof-k') !== kind) el.setAttribute('data-hof-k', kind);
+    // A tint on a square-cornered thing with no ground or border of its own (an underlined tab, a halo)
+    // gets soft corners — nothing else of it changes. Rows and anything with a ground or lines keep theirs.
+    if(!el.hasAttribute('data-hof-r')){
+      const cs = getComputedStyle(el), bare = hoverLum(cs.backgroundColor) == null && !['Top','Right','Bottom','Left'].some(sd => parseFloat(cs[`border${sd}Width`]) > 0);
+      if(parseFloat(cs.borderTopLeftRadius) === 0 && (/^halo/.test(kind) || (/^(tint|dark)$/.test(kind) && bare && el.getBoundingClientRect().height <= 44))) el.setAttribute('data-hof-r', '');
+    }
+  }
+  const next = el && kind ? el : null;
+  if(next === hoverOn) return;
+  if(hoverOn) hoverOn.removeAttribute('data-hof-on');
+  hoverOn = next;
+  if(next) next.setAttribute('data-hof-on', '');
+}
+if(!window.__hofHover){
+  window.__hofHover = true;
+  document.addEventListener('pointerover', (e) => { if(e.pointerType === 'touch') return; const el = hoverTarget(e.target); if(el !== hoverOn) hoverMark(el); }, true);
+  document.addEventListener('pointerout', (e) => { if(!e.relatedTarget) hoverMark(null); }, true);
+  // Pressed: while the pointer is down on the lit thing (also when a part of it is pressed, or the
+  // press is a mousedown the code takes over).
+  let down = null;
+  const up = () => { if(down){ down.removeAttribute('data-hof-down'); down = null; } };
+  document.addEventListener('pointerdown', (e) => { up(); if(e.button === 0 && hoverOn && e.pointerType !== 'touch'){ down = hoverOn; down.setAttribute('data-hof-down', ''); } }, true);
+  window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true); window.addEventListener('blur', up);
+  window.addEventListener('blur', () => hoverMark(null));
+  // A click can change what the element is (a pill becoming the selected, black one): sort it again.
+  document.addEventListener('click', () => requestAnimationFrame(() => { if(hoverOn && hoverOn.isConnected) hoverMark(hoverOn); else hoverMark(null); }), true);
 }
 
 /* A still copy of `node` (still in the page or just taken out of it) where it stood (`r`), animating

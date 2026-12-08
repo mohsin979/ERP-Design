@@ -52,7 +52,9 @@
        address: the one that holds the conversation, else the one last written to, else the first.
        A reply joins the email it answers (`replyToId`) — the CRM's threads are by subject and
        `replyToId` (emails.jsx emailThreadsOf). It's added through the hub, so workflows, sequence
-       exit criteria and notifications see it as any received email.
+       exit criteria and notifications see it as any received email. A failure notice (Mail Delivery
+       Subsystem) about an email it sent marks that email bounced instead (gmailBounce — Emails →
+       Bounced, 2026-12-08); a sequence email that fails, either way, holds the rest of its enrollment.
 
    Shared with booking.jsx (a person's Google Calendar, their booking link): the rows that follow
    the server's list (gmailSynced with a `kind`), the one working tab (useGmailLead with its own
@@ -269,6 +271,45 @@ function gmailReceive(hub, box, m, index, ours){
     ...(m.references && m.references.length ? {references:m.references} : {}), account:box.email, ...(parent ? {replyToId:parent.id} : {})});
   return true;
 }
+/* A failure notice (2026-12-08, Mohsin — Emails → Bounced): Gmail's "Address not found" and the like,
+   from a Mail Delivery Subsystem (mailer-daemon@ / postmaster@), about an email the CRM sent through
+   this mailbox. That email is marked bounced — `delivery.state` 'bounced', with the notice's own
+   reason (its "** … **" heading, else "Not delivered") and the address that failed — and the rest of
+   its sequence enrollment waits (activities.jsx holdAfterFailure). The email: in the conversation
+   Gmail files the notice in (`threadId`), else the latest sent to that address through this mailbox
+   in the three days before it; sent before the notice, not already bounced. A delay notice (Gmail
+   still trying) isn't a failure. → whether the message was a notice (it's never added as an email). */
+const GMAIL_DAEMON = /^(mailer-daemon|postmaster)@/i;
+const GMAIL_ADDRESS_IN = /[^\s<>()"',;:]+@[^\s<>()"',;:]+\.[a-z]{2,}/ig;
+function gmailBounce(hub, box, m){
+  if(!GMAIL_DAEMON.test(m.fromEmail || '')) return false;
+  const subject = String(m.subject || ''), text = String(m.text || '');
+  if(/\(delay\)|delayed|will (retry|keep trying)|still trying/i.test(subject)) return true;
+  if(!/fail|undeliver|not delivered|returned|not found|rejected|blocked/i.test(`${subject}\n${text.slice(0, 400)}`)) return true;
+  const own = gmailKey(box.email);
+  const named = (m.failedRecipients || []).map(gmailKey).filter(Boolean);
+  const said = ((((text.match(/delivered to\s+(\S+)/i) || [])[1]) || '').match(GMAIL_ADDRESS_IN) || [])[0];
+  const failedTo = named[0] || gmailKey(said) || ((text.match(GMAIL_ADDRESS_IN) || []).map(gmailKey).find(x => x !== own && !GMAIL_DAEMON.test(x)) || '');
+  const heading = (text.match(/\*\*\s*([^*\n]{3,60}?)\s*\*\*/) || [])[1];
+  const reason = heading ? heading.charAt(0).toUpperCase() + heading.slice(1) : 'Not delivered';
+  const when = m.date || Date.now(), time = (x) => new Date(x.at).getTime();
+  const sentHere = [];
+  hubObjects().forEach(object => Object.entries((hub.activities || {})[object] || {}).forEach(([rid, list]) => (list || []).forEach(a => {
+    const d = a.delivery;
+    if(a.type !== 'email' || a.status === 'scheduled' || !d || d.state !== 'sent' || gmailKey(d.account) !== own || time(a) > when + 60000) return;
+    sentHere.push({object, recordId:rid, a});
+  })));
+  const toIt = (x) => !failedTo || (x.a.to || []).some(t => gmailKey(t) === failedTo);
+  const latest = (list) => list.sort((x, y) => time(y.a) - time(x.a))[0] || null;
+  const hit = latest(sentHere.filter(x => m.threadId && x.a.delivery.threadId === m.threadId && toIt(x)))
+    || (failedTo ? latest(sentHere.filter(x => toIt(x) && when - time(x.a) <= 3 * 86400000)) : null);
+  if(!hit) return true;
+  const recordId = (((hub.records || {})[hit.object] || []).find(r => String(r.id) === String(hit.recordId)) || {}).id ?? hit.recordId;
+  const delivery = {...hit.a.delivery, state:'bounced', reason, failedTo:failedTo || null, bounceId:m.id, bouncedAt:new Date(when).toISOString()};
+  hub.update(hit.object, recordId, hit.a.id, {delivery});
+  holdAfterFailure(hub, hit.object, recordId, {...hit.a, delivery});
+  return true;
+}
 // Each account's last pull and the ids already looked at — the working tab's own notes (never part of what makes a page out of date).
 const gmailPullsKey = () => `meta:gmail-pulls:${ACTIVE_CRM.id}`;
 const gmailPullsRead = (fresh) => { try { return JSON.parse((fresh ? DB.fresh(gmailPullsKey()) : DB.getItem(gmailPullsKey())) || '{}') || {}; } catch(e){ return {}; } };
@@ -281,7 +322,7 @@ async function gmailPull(hubRef, box){
   const hub = hubRef.current;
   if(res.messages.length){
     const index = gmailAddressIndex(hub), ours = new Set(gmailAccountsOf(hub.data).map(x => gmailKey(x.email)));
-    res.messages.forEach(m => gmailReceive(hub, box, m, index, ours));
+    res.messages.forEach(m => gmailBounce(hub, box, m) || gmailReceive(hub, box, m, index, ours));
   }
   // More waiting than one call reads: the next pull carries on from the newest read.
   const at = res.more && res.messages.length ? Math.max(...res.messages.map(m => m.date || 0)) || started : started;
@@ -357,6 +398,8 @@ function GmailHost(){
         let delivery;
         try { delivery = DB.isStale() ? null : await gmailDeliver(hubRef.current, p); } catch(e){ delivery = {state:'failed', error:'Could not send', account:p.box.email, at:new Date().toISOString()}; }
         if(delivery) hubRef.current.update(p.object, p.recordId, p.a.id, {delivery});
+        // Gmail wouldn't send it: the rest of its sequence enrollment waits (Emails → Bounced — 2026-12-08).
+        if(delivery && delivery.state === 'failed') holdAfterFailure(hubRef.current, p.object, p.recordId, {...p.a, delivery});
         setTimeout(() => busy.current.delete(mine), 5000);   // until the activity shows what came of it
       });
     });
@@ -386,13 +429,14 @@ function GmailDeliveryLine({a}){
   const d = a && a.delivery;
   if(!d || !d.state) return null;
   const where = hub && hubFindActivity(hub, a.id);
-  const retry = where && (() => hub.update(where.object, where.recordId, a.id, {delivery:null, deliveryTry:(a.deliveryTry || 0) + 1}));
+  // Retry: sent again as it is — and the emails it held go too (activities.jsx resendFollowUps).
+  const retry = where && (() => { hub.update(where.object, where.recordId, a.id, {delivery:null, deliveryTry:(a.deliveryTry || 0) + 1}); if(emailFailed(a)) resendFollowUps(hub, where.object, where.recordId, a, (a.to || [])[0]); });
   const quiet = {marginTop:8, fontSize:12, color:T.attioMuted, display:'flex', alignItems:'baseline', gap:8, flexWrap:'wrap'};
   const again = retry && <button type="button" onClick={retry} className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:12, color:T.attioText}}>Retry</button>;
   if(d.state === 'sent') return <div style={quiet}>Delivered through {d.account}</div>;
   if(d.state === 'sending') return <div style={quiet}>Sending through {d.account}…</div>;
   if(d.state === 'none') return <div style={quiet}><span>Not delivered: no connected mailbox</span>{again}</div>;
-  return <div style={quiet}><span style={{color:T.red}}>Not delivered: {d.error || 'could not send'}</span>{again}</div>;
+  return <div style={quiet}><span style={{color:T.red}}>Not delivered: {emailFailReason(a)}</span>{again}</div>;
 }
 
 /* ── Settings ── */

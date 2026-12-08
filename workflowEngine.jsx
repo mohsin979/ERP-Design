@@ -2653,13 +2653,14 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     esRef.current.runs.filter(r => r.status === 'running').forEach(r => r.steps.filter(s => s.status === 'scheduled' && s.dueAt <= now).forEach(s => executeStep(r.id, s.id, true)));
     /* A workflow's scheduled email goes out only while it still applies — as its delayed steps: the
        workflow is on, and the record is still in the stage (stage triggers) or the workflow's context;
-       otherwise it's cancelled (it leaves the activity). Emails enrolled by hand always go. */
+       otherwise it's cancelled (it leaves the activity). Emails enrolled by hand always go. A held one
+       (a failed email before it — activities.jsx holdAfterFailure) waits until that one is resent. */
     const emailStillDue = (dealId, a) => { if(!a.viaWorkflow) return true;
       const w = getWorkflow(a.viaWorkflow), deal = recordSeenFor(w, getDeal(dealId)); if(!w || w.active === false || !deal) return false;
       const run = a.runId && getRun(a.runId);
       if(run && ['stageEntryForward', 'stageEntryBackward', 'stayAtStage'].includes(run.trigger)) return deal.pipeline === run.pipeline && deal.stage === run.stage;
       return inContext(w, deal); };
-    Object.entries(actsRef.current).forEach(([dealId, list]) => list.filter(a => a.type === 'email' && a.status === 'scheduled' && a.scheduledFor && new Date(a.scheduledFor).getTime() <= now).forEach(a => {
+    Object.entries(actsRef.current).forEach(([dealId, list]) => list.filter(a => a.type === 'email' && a.status === 'scheduled' && !a.held && a.scheduledFor && new Date(a.scheduledFor).getTime() <= now).forEach(a => {
       if(!emailStillDue(dealId, a)){ editActivities(m => ({...m, [dealId]:(m[dealId] || []).filter(x => x.id !== a.id)})); return; }
       patchActivity(dealId, a.id, {status:'sent', at:new Date()});
       const deal = getDeal(dealId);
@@ -3005,6 +3006,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
 
   const api = {
     addDealActivity, updateDealActivity, deleteRecordActivity,
+    // A person deletes a record from outside its page (a failed email's ⋯ Delete <Record> — 2026-12-08): as Delete Record does; one with payments stays.
+    deleteRecord: (id) => { const rec = getDeal(id); if(!rec || recordHasPayments(recordObjectOf(rec.id), rec.id)) return false;
+      removeRecord(rec, {chain:{id:wfNewId('ch'), depth:0, visited:[]}}); return true; },
     // A record's automation line: undo what a run did (revertRun); hide its line.
     revertRun,
     hideAutomation: (runId) => patchRun(runId, r => ({...r, noticeHidden:true})),
@@ -4548,7 +4552,6 @@ function DealPromptMarker({dealId}){
           <div style={{padding:'4px 10px 6px', fontSize:11.5, color:T.gray400}}>Workflow Violations</div>
           {list.map(p => (
             <button key={p.id} role="menuitem" onClick={(e)=>{ e.stopPropagation(); view(p); }}
-              onMouseEnter={e=>{ e.currentTarget.style.background = T.headerBg; }} onMouseLeave={e=>{ e.currentTarget.style.background = 'transparent'; }}
               style={{display:'flex', alignItems:'flex-start', gap:8, width:'100%', padding:'8px 10px', border:'none', borderRadius:8, background:'transparent', cursor:'pointer', textAlign:'left', fontFamily:'inherit'}}>
               <Icon name="workflows" size={13} color={t.color} style={{marginTop:2, flexShrink:0}}/>
               <span style={{display:'flex', flexDirection:'column', gap:2, minWidth:0}}>
@@ -4941,8 +4944,7 @@ function WorkflowBell(){
         {!items.length && <div style={{padding:'14px 10px 16px', fontSize:12.5, color:T.gray400}}>No notifications yet</div>}
         <div style={{maxHeight:440, overflowY:'auto', display:'flex', flexDirection:'column', gap:2}}>
           {items.map(it => it.kind === 'prompt' ? (
-            <div key={it.p.id} onClick={()=>{ setOpen(false); ctx.openPrompt(it.p.id); }} style={{display:'flex', alignItems:'flex-start', gap:12, padding:'12px 10px', borderRadius:10, cursor:'pointer'}}
-              onMouseEnter={e=>e.currentTarget.style.background = T.headerBg} onMouseLeave={e=>e.currentTarget.style.background = 'transparent'}>
+            <div key={it.p.id} onClick={()=>{ setOpen(false); ctx.openPrompt(it.p.id); }} style={{display:'flex', alignItems:'flex-start', gap:12, padding:'12px 10px', borderRadius:10, cursor:'pointer'}}>
               <span aria-hidden="true" style={{width:30, height:30, borderRadius:10, flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center', background:'linear-gradient(140deg, #E5484D26, #E5484D12)', boxShadow:'inset 0 0 0 1px #E5484D1F'}}><Icon name="warning" size={15} color="#E5484D"/></span>
               <div style={{minWidth:0, flex:1, display:'flex', flexDirection:'column', gap:6}}>
                 <div style={{fontSize:13, lineHeight:1.45, color:T.attioText, fontWeight:500}}>Workflow violation on {it.p.dealName}: {it.p.title}</div>

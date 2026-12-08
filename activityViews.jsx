@@ -156,11 +156,11 @@ function PrimaryTabs({items, active, onSelect, inset = 'page', right}){
   );
 }
 /* The first level of a record's Email and Meetings tabs (the modules' own): Threads / Sent /
-   Received / Scheduled (2026-11-18 — Threads: every sent and received email, one row
-   per conversation; Received was Inbox and keeps its id); Upcoming / Ongoing / Past. The tab's record feeds (Contact / Deal / Customer) are the second.
+   Received / Scheduled / Bounced (2026-11-18 — Threads: every sent and received email, one row
+   per conversation; Received was Inbox and keeps its id; Bounced since 2026-12-08 (it was Failed for a day) — activities.jsx emailFailed); Upcoming / Ongoing / Past. The tab's record feeds (Contact / Deal / Customer) are the second.
    `tabs`: the first level is a tab strip with the feeds as the toolbar's pills (Email, Meetings). */
 const MEETING_TIME_TABS = [{id:'upcoming', name:'Upcoming', icon:'calendar'}, {id:'ongoing', name:'Ongoing', icon:'videoCamera'}, {id:'past', name:'Past', icon:'clock'}];
-const EMAIL_FOLDER_TABS = [{id:'threads', name:'Threads', icon:'envelope'}, {id:'sent', name:'Sent', icon:'forward'}, {id:'inbox', name:'Received', icon:'reply'}, {id:'scheduled', name:'Scheduled', icon:'clock'}];
+const EMAIL_FOLDER_TABS = [{id:'threads', name:'Threads', icon:'envelope'}, {id:'sent', name:'Sent', icon:'forward'}, {id:'inbox', name:'Received', icon:'reply'}, {id:'scheduled', name:'Scheduled', icon:'clock'}, {id:'failed', name:'Bounced', icon:'warningCircle'}];
 const RECORD_TAB_PRIMARY = {
   /* On a record these sit under its own tab bar, so they're its secondary tabs — the filled pills
      (as Accounting's Active / Paid / Frozen), not a second strip of underlined tabs (2026-11-23). */
