@@ -5,7 +5,7 @@
      and every Settings table): many per list. A view is published for Everyone (the company's), for
      Teams & People (any teams — whose members can be unticked — and single users), or for its owner
      alone (Personal). A person's view bar lists the views published for them and their own; whoever
-     holds the Teams & People tick, or published the view, also finds every Teams & People view in
+     holds the Company-wide tick, or published the view, also finds every Teams & People view in
      Layout Settings (off their bar until they show it). The order of the bar, what it hides and the
      person's own default (Make My Default) are each person's own — no tick (Mohsin: only theirs).
      The view that opens: their own default, else a Teams & People view made the default for them
@@ -19,16 +19,17 @@
      page) fall back each on its own. "Return to Company Default" removes their own. The four Layout
      Settings windows (settingsKit.jsx SettingsModalShell `layoutBar`) have a Layout picker — My
      Layout, Company Default, each Teams & People layout, New Layout for Teams & People — as the
-     person's ticks allow. A record layout opens on the Company Default (one setting for every
+     person's ticks allow (all but My Layout: Company-wide). A record layout opens on the Company Default (one setting for every
      record before), the Dashboard and My Day on their own (each person's own before) — unless their
      own or one published for them is what they see.
 
-   Permissions (`layouts` in a permission matrix): per place three ticks (Mohsin: three, the team
-   one not limited to one's own team) — Company-wide (publish for Everyone, edit and delete what's
-   published for Everyone, set the company's default view), Teams & People (publish for any teams
-   and people, edit and delete those, make one their default), Personal (one's own). Nothing saved:
-   all three — what everyone could do before. A View Seat: none (capBySeat). The Migration presets
-   by role, once (app.jsx `layoutTicks`, LAYOUT_PRESET_TICKS).
+   Permissions (`layouts` in a permission matrix): per place two ticks (2026-12-09, Mohsin: "why
+   three?" — it was three the day before, Teams & People apart) — Company-wide (publish for
+   Everyone or for any teams and people, not only one's own team; edit and delete those; set the
+   company's default view and make one their default; the Company Default layout and the Teams &
+   People layouts) and Personal (one's own). Nothing saved: both — what everyone could do before.
+   A saved Teams & People tick reads as Company-wide (`layoutsFrom`). A View Seat: none
+   (capBySeat). The Migration presets by role (app.jsx `layoutTicks`, LAYOUT_PRESET_TICKS).
 
    Stored: a view's `audience` — absent: Everyone (views saved before are the company's) —
    {level:'people', teams:[{id, off}], users}, {level:'personal', ownerId}; `publishedAt`, `by`,
@@ -40,7 +41,7 @@
    overviewSettings[<object>]), and so do a person's own Dashboard and My Day
    (overviewSettings.userDashboards / userMyDay). */
 
-const LAYOUT_LEVELS = [{key:'company', label:'Company-wide'}, {key:'people', label:'Teams & People'}, {key:'personal', label:'Personal'}];
+const LAYOUT_LEVELS = [{key:'company', label:'Company-wide'}, {key:'personal', label:'Personal'}];
 const LAYOUT_GROUPS = [{id:'records', label:'Records'}, {id:'tools', label:'Tools'}, {id:'lists', label:'Forms & Workflows'}, {id:'settings', label:'Settings'}, {id:'home', label:'Dashboard & My Day'}];
 const recordLayoutPlaces = (o, plural, singular) => [
   {key:`${o}Views`, group:'records', object:o, kind:'views', name:() => `${typePlural(o, plural)} Views`},
@@ -59,13 +60,19 @@ const LAYOUT_PLACES = [
 const layoutPlacesShown = () => LAYOUT_PLACES.filter(p => !p.object || workspaceHasType(p.object));
 
 /* ── Permissions ── */
-const layoutTicks = (company, people, personal) => ({company:{on:!!company}, people:{on:!!people}, personal:{on:!!personal}});
-const layoutDefaults = (on = true) => Object.fromEntries(LAYOUT_PLACES.map(p => [p.key, layoutTicks(on, on, on)]));
-/* The Migration presets (2026-12-08, Mohsin "by role"): Super Admin, Compliance, Head SP and Head CM
-   all three; Team Lead SP Teams & People and Personal; Sales Professional and Case Manager Personal;
+const layoutTicks = (company, personal) => ({company:{on:!!company}, personal:{on:!!personal}});
+const layoutDefaults = (on = true) => Object.fromEntries(LAYOUT_PLACES.map(p => [p.key, layoutTicks(on, on)]));
+/* Saved ticks, read (normalizePermissions): a place not saved has both; a Teams & People tick (the
+   first build, 2026-12-08) is Company-wide now. */
+const layoutsFrom = (saved) => Object.fromEntries(LAYOUT_PLACES.map(p => { const x = (saved || {})[p.key];
+  if(!x) return [p.key, layoutTicks(true, true)];
+  const on = (lv) => !!(x[lv] || {}).on;
+  return [p.key, layoutTicks(on('company') || on('people'), on('personal'))]; }));
+/* The Migration presets (2026-12-08, Mohsin "by role"; two ticks since 2026-12-09): Super Admin,
+   Compliance, Head SP, Head CM and Team Lead SP both; Sales Professional and Case Manager Personal;
    Visitor none — every place alike. */
-const LAYOUT_PRESET_TICKS = {'pp-super-admin':[1, 1, 1], 'pp-compliance':[1, 1, 1], 'pp-head-sp':[1, 1, 1], 'pp-head-cm':[1, 1, 1],
-  'pp-team-lead':[0, 1, 1], 'pp-sales-pro':[0, 0, 1], 'pp-case-manager':[0, 0, 1], 'pp-viewer':[0, 0, 0]};
+const LAYOUT_PRESET_TICKS = {'pp-super-admin':[1, 1], 'pp-compliance':[1, 1], 'pp-head-sp':[1, 1], 'pp-head-cm':[1, 1],
+  'pp-team-lead':[1, 1], 'pp-sales-pro':[0, 1], 'pp-case-manager':[0, 1], 'pp-viewer':[0, 0]};
 const layoutsForPreset = (id) => { const t = LAYOUT_PRESET_TICKS[id]; return t ? Object.fromEntries(LAYOUT_PLACES.map(p => [p.key, layoutTicks(...t)])) : null; };
 // Once (app.jsx): the presets above take their ticks, and everyone on them.
 function withLayoutPresetTicks(people){
@@ -73,7 +80,8 @@ function withLayoutPresetTicks(people){
   const presets = (people.presets || []).map(p => { const l = layoutsForPreset(p.id); if(!l) return p; byName[p.name] = l; return {...p, permissions:{...(p.permissions || {}), layouts:l}}; });
   return {...people, presets, users:(people.users || []).map(u => byName[u.preset] ? {...u, permissions:{...(u.permissions || {}), layouts:JSON.parse(JSON.stringify(byName[u.preset]))}} : u)};
 }
-const layoutCan = (place, level) => !ACCESS_ON() || !!((((ACCESS.perms || {}).layouts || {})[place] || {})[level] || {}).on;
+// Publishing for teams and people is Company-wide's (2026-12-09): 'people' reads that tick.
+const layoutCan = (place, level) => !ACCESS_ON() || !!((((ACCESS.perms || {}).layouts || {})[place] || {})[level === 'people' ? 'company' : level] || {}).on;
 const layoutAnyCan = (place) => LAYOUT_LEVELS.some(l => layoutCan(place, l.key));
 const layoutUid = () => (accessUser() || {}).id || 'erp-admin';
 
@@ -194,7 +202,7 @@ function useLayoutEditor({place, part, prep, company, own, startOwn}){
   const ownGet = () => own ? own.get() : (((store.personal || {})[uid]) || {})[part];
   const companyGet = () => company && company.get ? company.get() : (store.company || {})[part];
   const effective = layoutResolve(hub, place, part, {own:own ? own.get() : undefined, company:companyGet()});
-  const can = Object.fromEntries(LAYOUT_LEVELS.map(l => [l.key, layoutCan(place, l.key)]));
+  const can = Object.fromEntries(['company', 'people', 'personal'].map(l => [l, layoutCan(place, l)]));
   const options = [...(can.personal ? [{value:'personal', label:'My Layout'}] : []), ...(can.company ? [{value:'company', label:'Company Default'}] : []),
     ...(can.people ? people.map(e => ({value:`people:${e.id}`, label:`${e.name} · ${audienceText(e, data)}`})) : []),
     ...(can.people ? [{value:'new', label:'New Layout for Teams & People'}] : [])];
@@ -253,11 +261,11 @@ function useLayoutEditor({place, part, prep, company, own, startOwn}){
 }
 
 /* ── Edit Permissions → Layouts & Views ── a row per place, by group (each an accordion, the first
-   open), and the three ticks; a group's row ticks a column for all of it (as Reports'). */
+   open), and the two ticks; a group's row ticks a column for all of it (as Reports'). */
 function LayoutsViewsEditor({value, viewOnly, onChange}){
   const v = value || {};
   const on = (place, lv) => !!(((v[place] || {})[lv]) || {}).on;
-  const set = (places, lv, to) => onChange({...v, ...Object.fromEntries(places.map(p => [p, {...layoutTicks(on(p, 'company'), on(p, 'people'), on(p, 'personal')), [lv]:{on:to}}]))});
+  const set = (places, lv, to) => onChange({...v, ...Object.fromEntries(places.map(p => [p, {...layoutTicks(on(p, 'company'), on(p, 'personal')), [lv]:{on:to}}]))});
   const [open, setOpen] = React.useState(() => new Set([LAYOUT_GROUPS[0].id]));
   const line = `1px solid ${T.attioLine}`, cols = `minmax(140px, 1fr) repeat(${LAYOUT_LEVELS.length}, minmax(84px, 130px))`;
   const box = (lv, places) => { const n = places.filter(p => on(p, lv)).length, all = n === places.length && n > 0;
@@ -290,5 +298,5 @@ function LayoutsViewsEditor({value, viewOnly, onChange}){
   );
 }
 
-Object.assign(window, {LAYOUT_LEVELS, LAYOUT_PLACES, layoutDefaults, layoutsForPreset, withLayoutPresetTicks, layoutCan, layoutAnyCan, layoutUid,
+Object.assign(window, {LAYOUT_LEVELS, LAYOUT_PLACES, layoutDefaults, layoutsFrom, layoutsForPreset, withLayoutPresetTicks, layoutCan, layoutAnyCan, layoutUid,
   audienceOf, audienceHas, audienceText, audienceEditCan, PublishForModal, useViewAccess, layoutStoreOf, layoutResolve, layoutPart, useLayoutEditor, LayoutsViewsEditor});

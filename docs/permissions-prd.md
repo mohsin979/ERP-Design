@@ -254,17 +254,17 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 
 ### 4.13 Layouts & Views (one row per place)
 
-Who may publish a list's views and a page's layout, and for whom. Edit Permissions → **Layouts & Views**: one row per place, three ticks each.
+Who may publish a list's views and a page's layout, and for whom. Edit Permissions → **Layouts & Views**: one row per place, two ticks each.
 
 - **Places.**
   - **Views** (many per list): Leads, Deals and Customers Views; Quotes, Invoices and Documents Views; Forms and Workflows Views; Settings Views (every Settings table).
   - **Layouts** (one per person): each record type's **Record Layout** (Side Panel Settings, and the full page's Layout Settings: Highlights, Smart Summary, tabs), the **Dashboard Layout** and the **My Day Layout**.
-- **The three ticks:**
-  - **Company-wide:** publish for Everyone; edit and delete what's published for Everyone; set the company's default view (Make Default for Everyone); edit the Company Default layout.
-  - **Teams & People:** publish for any teams (members can be unticked) and single users, not limited to one's own team; edit and delete those; make such a view their default (Make Their Default).
+- **The two ticks:**
+  - **Company-wide:** publish for Everyone, or for any teams (members can be unticked) and single users, not limited to one's own team; edit and delete what's published for them; set the company's default view (Make Default for Everyone) and make a Teams & People view their default (Make Their Default); edit the Company Default layout and the Teams & People layouts.
   - **Personal:** one's own views and one's own layout.
+  - Until 2026-12-09 Teams & People was a tick of its own; a saved one reads as Company-wide.
 - **Views.**
-  - A person's view bar lists the views published for them, plus their own. Anyone holding Teams & People, or who published the view, also finds every Teams & People view in Layout Settings, off their bar until they show it.
+  - A person's view bar lists the views published for them, plus their own. Anyone holding Company-wide, or who published the view, also finds every Teams & People view in Layout Settings, off their bar until they show it.
   - Save View: **Save as Copy** and **Clone** ask a name and **Publish For** (Myself, Teams & People, Everyone — only what the ticks allow). **Save as Existing**, Rename, **Publish For** and Delete appear only on views the person may change.
   - Each person's own, no tick needed: the order of their bar, Hide / Unhide, **Make My Default**.
   - **The view that opens:** their own default, else a Teams & People view made the default for them (one naming them beats one naming their team, then the latest), else the company's default, else the first they see.
@@ -275,8 +275,8 @@ Who may publish a list's views and a page's layout, and for whom. Edit Permissio
   - **The Layout picker** in each Layout Settings window: My Layout, Company Default, each Teams & People layout (named, with who it's for), New Layout for Teams & People. Only what the ticks allow; with one choice, no picker.
   - It opens on what the person is looking at. A record layout opens on the Company Default (it was one setting for every record). The Dashboard and My Day open on their own (they were each person's own).
   - A Teams & People layout has **Publish For** and **Delete Layout**.
-- **Nothing saved:** all three ticks. A View Seat holds none. No ticks at all for a place hides its Layout Settings (Dashboard, My Day) or Side Panel Settings; a list's view bar still shows what's published for the person.
-- **Presets:** Super Admin, Compliance, Head SP and Head CM all three; Team Lead SP Teams & People and Personal; Sales Professional and Case Manager Personal; Visitor none — every place alike.
+- **Nothing saved:** both ticks. A View Seat holds none. No ticks at all for a place hides its Layout Settings (Dashboard, My Day) or Side Panel Settings; a list's view bar still shows what's published for the person.
+- **Presets:** Super Admin, Compliance, Head SP, Head CM and Team Lead SP both; Sales Professional and Case Manager Personal; Visitor none — every place alike.
 
 ---
 

@@ -471,7 +471,7 @@ function extendedPermissions(level){
     reports: {items:{default:true, items:{}}, actions:{export:{default:true, items:{}}, send:{default:true, items:{}}, share:{default:true, items:{}}}},
     // Spring: the master switch (`access`) and each place — all on to start with.
     spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, flag(true)]))},
-    /* Layouts & Views (2026-12-08, layouts.jsx): per place Company-wide, Teams & People, Personal — all on
+    /* Layouts & Views (2026-12-08, layouts.jsx): per place Company-wide and Personal (two since 2026-12-09) — both on
        to start with (what everyone could do before); a View Seat none (capBySeat). */
     layouts: layoutDefaults(true),
     /* Settings & Administration (2026-11-26, Mohsin) — every Settings page's own permissions. Records,
@@ -581,7 +581,7 @@ function normalizePermissions(p, level = 'view'){
       return {items:fillFrom(base.reports.items, r.items), actions}; })(),
     // Reports' Spring Access (the first build, the same day) became Spring → Reports.
     spring:fillFrom(base.spring, p.spring || (p.reports && p.reports.spring && !p.reports.spring.on ? {reports:{on:false}} : null)),
-    layouts:fillFrom(base.layouts, p.layouts),   // Layouts & Views (2026-12-08): a place not saved has all three
+    layouts:layoutsFrom(p.layouts),   // Layouts & Views (2026-12-08): a place not saved has both ticks; Teams & People reads as Company-wide
     admin:(({profileForms, ...rest}) => rest)(fillFrom(base.admin, migrateAdmin(p.admin)))};
 }
 
@@ -2970,7 +2970,7 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
     // Reports: Spring Access and the actions, then a view toggle per report by group (2026-11-26).
     if(category === 'Reports') return section('Reports', <ReportTogglesEditor value={perms.reports || {}} viewOnly={viewOnly}
       onChange={(reports)=>setPerms(p => ({...p, reports}))}/>);
-    // Layouts & Views (2026-12-08): per place, Company-wide · Teams & People · Personal (layouts.jsx).
+    // Layouts & Views (2026-12-08): per place, Company-wide · Personal (layouts.jsx).
     if(category === 'Layouts & Views') return section('Layouts & Views', <LayoutsViewsEditor value={perms.layouts} viewOnly={viewOnly}
       onChange={(layouts)=>setPerms(p => ({...p, layouts}))}/>);
     // Dashboard: the KPIs and widgets the person may have at this level (the catalogue: dashboard.jsx dashPermissionRows) — viewing, so a View Seat has them too.
