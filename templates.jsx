@@ -1,6 +1,8 @@
-/* HOF Pulse ERP — Settings → Templates: Email Templates and Quote Templates; and, each a Settings
-   page of its own since 2026-11-18 (same component, `only`): Email Sequences, Playbooks
-   (playbooks.jsx) and Services (services.jsx — the service catalog).
+/* HOF Pulse ERP — Settings → Templates (a Settings group of its own since 2026-12-10): Email
+   Templates, Quote Templates, Email Sequences, Playbooks (playbooks.jsx) and Services (services.jsx
+   — the service catalog), each a Settings page (same component, `only`; Email and Quote Templates
+   were one page with two tabs until 2026-12-10); Customer Profile is in the group too
+   (customerProfile.jsx).
 
    Foundational for now (to be refined later):
      Email Templates — reusable emails: Email Template Name, Subject and Email Format — Simple
@@ -29,6 +31,16 @@
        been sent, View and Exit. View opens that record's enrollment (EnrollmentPanel): the
        emails sent, a line, the ones still scheduled — edited or removed for this record only —
        and Exit Sequence, which cancels the ones left (as Exit Email Sequence).
+     Folders (2026-12-10, Mohsin — from the dev build; Email Templates only): shared — everyone
+       sees every folder; whoever may create an email template makes, renames and deletes them
+       (New Folder, a white button with the folder icon as tall as New Email Template; a folder
+       tab's ⋯). A template is in one folder or none: the editor's Folder field (a new template
+       made on a folder's tab starts in it), Move to Folder in its ⋯ and in Bulk Actions (Edit on
+       the template). The folders are filled tabs under All / My / Team / Company-wide — All
+       Folders, then each with its count in that tab — the ones that fit, the rest under "<n> More"
+       with a search; the table has a Folder column. Deleting a folder keeps its templates, in no
+       folder. Kept in the settings data, `emailTemplateFolders` ({id, name, createdBy, createdAt});
+       a template's `folderId`.
      Quote Templates — a configured quote (quotes.jsx): its title and description, services and
        milestones, payment terms, discount and VAT, terms and e-signature; each has a code
        (QT-001…). Created and edited here in the quote builder's own six steps (Basics without
@@ -51,6 +63,12 @@
 const TEMPLATE_TABS = [{id:'templates', label:'Email Templates', icon:'envelope', kind:'emailTemplates'}, {id:'sequences', label:'Email Sequences', icon:'listBullets', kind:'emailSequences'},
   {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'},
   {id:'services', label:'Services', icon:'services', kind:'services'}];
+// Email template folders (2026-12-10): shared, kept in the settings data.
+const emailTemplateFoldersOf = (data) => data.emailTemplateFolders || [];
+// New Folder: a white button with the folder icon, as tall as "+ New Email Template" (Mohsin).
+const NewFolderButton = ({onClick}) => <button className="hof-press" onClick={onClick} style={{display:'inline-flex', alignItems:'center', gap:6, height:32, padding:'0 12px', boxSizing:'border-box',
+  border:`1px solid ${T.borderStrong}`, borderRadius:8, background:'#fff', color:T.gray800, fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer', flexShrink:0, whiteSpace:'nowrap'}}>
+  <Icon name="folder" size={14} color={T.gray800}/>New Folder</button>;
 const SEQUENCE_UNITS = ['Days', 'Weeks', 'Months'];
 const SEQUENCE_WHEN = [{value:'after', label:'After Days'}, {value:'date', label:'Specific Date'}];
 // A sequence's settings (2026-11-17): each email's time window, and Exit Criteria — what ends a record's enrollment.
@@ -615,18 +633,22 @@ const panelActions = (onCancel, label, ok, onSave) => <><StSecondary label="Canc
 
 /* New / Edit Email Template: Email Template Name, Subject, Email Format and its content on the
    left, the preview on the right (emails.jsx EmailSplit). */
-function TemplateFormPanel({initial, onCancel, onSave}){
+// `folders`: the email template folders — the Folder field (optional); `defaultFolder`: a new template's (the folder tab open).
+function TemplateFormPanel({initial, onCancel, onSave, folders = [], defaultFolder}){
   const [name, setName] = React.useState((initial && initial.name) || '');
+  const [folderId, setFolderId] = React.useState(() => { const f = initial ? initial.folderId : defaultFolder; return folders.some(x => x.id === f) ? f : 'none'; });
   const [subject, setSubject] = React.useState((initial && initial.subject) || '');
   const [content, setContent] = React.useState(() => initial ? templateContentOf(initial) : newEmailContent());
   const ok = !!name.trim() && !!subject.trim() && emailContentReady(content);
-  const save = () => onSave({name:name.trim(), subject:subject.trim(), ...emailContentToSave(content)});
+  const save = () => onSave({name:name.trim(), subject:subject.trim(), folderId: folderId === 'none' ? null : folderId, ...emailContentToSave(content)});
   const fileView = useFileView();   // an attachment opened beside the email (the built-in viewer)
   return (
     <CreatePanelFrame title={initial ? 'Edit Email Template' : 'Add Email Template'} onClose={onCancel} width={PANEL_LARGE} flush
       actions={panelActions(onCancel, 'Publish Template', ok, save)}>
       <EmailSplit fileView={fileView} form={<>
         <Field label="Email Template Name" required><input autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Document request" style={fieldText}/></Field>
+        {folders.length > 0 && <Field label="Folder"><FormSelect value={folderId} onChange={(v)=>v && setFolderId(v)} ariaLabel="Folder"
+          options={[{value:'none', label:'No Folder'}, ...folders.map(f => ({value:f.id, label:f.name}))]}/></Field>}
         <Field label="Subject" required><SubjectField value={subject} onChange={setSubject}/></Field>
         <EmailContentFields value={content} setValue={setContent}/>
       </>} preview={<EmailPreview content={content} subject={subject}/>}/>
@@ -833,6 +855,14 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
   const setTemplates = (fn) => setData(d => ({...d, emailTemplates:fn(emailTemplatesOf(d))}));
   const setSequences = (fn) => setData(d => ({...d, emailSequences:fn(emailSequencesOf(d))}));
   const templateName = (id) => (templates.find(t => t.id === id) || {}).name || 'Deleted template';
+  // Email template folders (2026-12-10): the folder tab open, New / Rename / Delete Folder, Move to Folder.
+  const folders = emailTemplateFoldersOf(data);
+  const setFolders = (fn) => setData(d => ({...d, emailTemplateFolders:fn(emailTemplateFoldersOf(d))}));
+  const [folderPicked, setFolder] = React.useState('all');
+  const [folderForm, setFolderForm] = React.useState(null);        // {id?, name}
+  const [deletingFolder, setDeletingFolder] = React.useState(null);
+  const [moving, setMoving] = React.useState(null);                // {ids, clear?, to}
+  const folderName = (id) => (folders.find(f => f.id === id) || {}).name || '';
   /* A sequence is also in use while records are enrolled in it (its emails still scheduled for
      them): it can't be deleted until they've gone out or the records exit it. */
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx();
@@ -853,21 +883,26 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
   const [canUseS, canUseSModal] = useCanUse('emailSequences');
   const open = list.find(x => x.id === openId) || null;
   // Subject is a column again (2026-11-17).
-  const cols = isT ? [{key:'name', label:'Template Name', width:240}, {key:'subject', label:'Subject', width:280}, {key:'usedBy', label:'Used By', width:120}, ...TEMPLATE_ACCESS_COLS]
+  const cols = isT ? [{key:'name', label:'Template Name', width:240}, {key:'subject', label:'Subject', width:280}, {key:'folder', label:'Folder', width:160}, {key:'usedBy', label:'Used By', width:120}, ...TEMPLATE_ACCESS_COLS]
     : [{key:'name', label:'Sequence Name', width:240}, {key:'enrolled', label:'Enrolled', width:130}, {key:'usedBy', label:'Used By', width:120}, ...TEMPLATE_ACCESS_COLS];
   // All / My / Team / Company-wide (2026-11-27 — usersTeams.jsx templateScopeTabs), per tab.
   const [scopes, setScopes] = React.useState({});
   const scope = scopes[tab] || 'all', scopeKind = isT ? 'emailTemplates' : 'emailSequences';
-  const rows = list.filter(x => inTemplateScope(scope, x)).map(x => isT ? {id:x.id, name:x.name, subject:x.subject, usedBy:usage('templates', x.id).length, ...templateAccessRow('emailTemplates', x, data)}
+  const scoped = list.filter(x => inTemplateScope(scope, x));
+  const folder = isT && folders.some(f => f.id === folderPicked) ? folderPicked : 'all';
+  const canFolders = isT && can('create');
+  const rows = scoped.filter(x => folder === 'all' || x.folderId === folder).map(x => isT ? {id:x.id, name:x.name, subject:x.subject, folder:folderName(x.folderId), usedBy:usage('templates', x.id).length, ...templateAccessRow('emailTemplates', x, data)}
     : {id:x.id, name:x.name, enrolled:enrolledIn(x.id), usedBy:usage('sequences', x.id).length, ...templateAccessRow('emailSequences', x, data)});
   const noun = isT ? 'template' : 'sequence', Noun = isT ? 'Template' : 'Sequence';
   // Bulk Actions: Delete — one in use (by a sequence or a workflow) is skipped, as its Delete refuses.
   const listBulk = useTableBulkDelete({rows:list, noun, canDelete:(x) => can('delete', x) && !usage(tab, x.id).length, skipNote:'in use or not yours to delete',
     remove:(ids) => { (isT ? setTemplates : setSequences)(xs => xs.filter(x => !ids.includes(x.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, noun)} deleted`)});
   const schema = {
-    properties:cols, noun, searchKeys:['name', 'subject'], fillWidth:true, canCreateProperty:false, boards:false, bulkActions:listBulk.bulkActions,
-    filterProps:[{key:'name', label:'Name', type:'text'}, {key:'usedBy', label:'Used By', type:'number'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
-    selectValues:{createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))], owner:[...new Set(rows.map(r => r.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(r => r.publishedFor))]},
+    properties:cols, noun, searchKeys:['name', 'subject'], fillWidth:true, canCreateProperty:false, boards:false, ...(folder !== 'all' ? {emptyTitle:'No templates in this folder'} : {}),
+    // Bulk Actions: Move to Folder (email templates, while there are folders), then Delete.
+    bulkActions:(ids, clear) => [...(isT && folders.length ? [{label:'Move to Folder', onClick:()=>setMoving({ids, clear, to:folder === 'all' ? 'none' : folder})}] : []), ...listBulk.bulkActions(ids, clear)],
+    filterProps:[{key:'name', label:'Name', type:'text'}, ...(isT ? [{key:'folder', label:'Folder', type:'select'}] : []), {key:'usedBy', label:'Used By', type:'number'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
+    selectValues:{createdBy:[...new Set(rows.map(r => r.createdBy).filter(Boolean))], owner:[...new Set(rows.map(r => r.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(r => r.publishedFor))], folder:folders.map(f => f.name)},
     // A template's or sequence's name opens it for editing straight away — the editor shows it too (a person who can't edit it sees its details).
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} style={{fontSize:'inherit', fontWeight:500}}
         onOpen={()=>{ const x = list.find(y => y.id === r.id); if(can('edit', x)){ setOpenId(null); setForm({kind:tab, initial:x}); } else setOpenId(r.id); }}/>
@@ -877,6 +912,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
     renderActions:(r) => { const x = list.find(y => y.id === r.id);
       return <RowActionsMenu title={`${Noun} Actions`} width={MENU_W} items={[{label:`View ${Noun}`, onClick:()=>setOpenId(r.id)},
         ...(can('edit', x) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:x})}] : []),
+        ...(isT && folders.length && can('edit', x) ? [{label:'Move to Folder', onClick:()=>setMoving({ids:[x.id], to:x.folderId && folders.some(f => f.id === x.folderId) ? x.folderId : 'none'})}] : []),
         ...(!isT && can('create') ? [{label:'Clone Sequence', onClick:()=>clone(x)}] : []),
         ...(can('delete', x) ? [{label:`Delete ${Noun}`, danger:true, onClick:()=>setDeleting({kind:tab, item:x})}] : [])]}/>; },
   };
@@ -929,15 +965,26 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
           <RecordViewsModule key={tab} flushTop={only.length <= 1} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey={isT ? 'views:templates-templates-v2' : 'views:templates-sequences-v2' /* v2: Subject back (templates), Enrolled in place of Emails and Templates */}
             defaultViews={[{id:`tv-${tab}`, name: isT ? 'All Templates' : 'All Sequences', sort:{key:'name', dir:'asc'}}]}
             scopeTabs={{items:templateScopeTabs(scopeKind, isT ? 'Templates' : 'Sequences'), active:scope, onSelect:(id)=>setScopes(m => ({...m, [tab]:id}))}}
-            actions={() => can('create') && <NewButton label={isT ? 'New Email Template' : 'New Email Sequence'} onClick={()=>{ setOpenId(null); setForm({kind:tab}); }}/>}
+            actions={() => <>
+              {canFolders && <NewFolderButton onClick={()=>setFolderForm({name:''})}/>}
+              {can('create') && <NewButton label={isT ? 'New Email Template' : 'New Email Sequence'} onClick={()=>{ setOpenId(null); setForm({kind:tab}); }}/>}</>}
+            /* The folders, under All / My / Team / Company-wide: All Folders, then each with its count in that tab; a folder's ⋯ renames or deletes it. */
+            subTabs={isT && folders.length ? {items:[{id:'all', name:'All Folders', count:scoped.length}, ...folders.map(f => ({id:f.id, name:f.name, count:scoped.filter(x => x.folderId === f.id).length}))],
+              active:folder, onSelect:setFolder, noun:'Folders',
+              right: canFolders && folder !== 'all' && <RowActionsMenu title="Folder Actions" width={MENU_W} items={[{label:'Rename Folder', onClick:()=>setFolderForm({id:folder, name:folderName(folder)})},
+                {label:'Delete Folder', danger:true, onClick:()=>setDeletingFolder(folders.find(f => f.id === folder))}]}/>} : null}
+            adaptSaved={isT ? (vs) => (vs || []).map(v => v.folderCol || !Array.isArray(v.columnOrder) || v.columnOrder.includes('folder') ? v
+              : {...v, folderCol:true, columnOrder:(i => i < 0 ? [...v.columnOrder, 'folder'] : [...v.columnOrder.slice(0, i + 1), 'folder', ...v.columnOrder.slice(i + 1)])(v.columnOrder.indexOf('subject'))}) : undefined}
             overlay={form ? (form.kind === 'templates'
-                ? <TemplateFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} onCancel={()=>setForm(null)} onSave={save}/>
+                ? <TemplateFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} folders={folders} defaultFolder={folder === 'all' ? null : folder} onCancel={()=>setForm(null)} onSave={save}/>
                 : <SequenceFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} templates={templates} onCancel={()=>setForm(null)} onSave={save}/>)
               : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)}
               menuItems={[...(can('edit', open) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:open})}] : []),
+                ...(isT && folders.length && can('edit', open) ? [{label:'Move to Folder', onClick:()=>setMoving({ids:[open.id], to:open.folderId && folders.some(f => f.id === open.folderId) ? open.folderId : 'none'})}] : []),
                 ...(!isT && can('create') ? [{label:'Clone Sequence', onClick:()=>clone(open)}] : []),
                 ...(can('delete', open) ? [{label:`Delete ${Noun}`, danger:true, onClick:()=>setDeleting({kind:tab, item:open})}] : [])]}
               fields={[...(isT ? [['Subject', open.subject], ['Email Format', emailFormatLabel(templateContentOf(open).format)], ['Published For', publishedForLabel(open, data)]] : [['Emails', String(open.emails.length)], ['Published For', publishedForLabel(open, data)]]),
+                ...(isT && folders.length ? [['Folder', folderName(open.folderId) || '—']] : []),
                 ['Used By', usage(tab, open.id).length ? usage(tab, open.id).join(', ') : 'Not used'], ['Created By', creatorOf(open)]]}>
                 {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailHtmlFrame html={emailHtmlOf(templateContentOf(open))}/>
                     {templateContentOf(open).format === 'simple' && <EmailAttachmentList list={templateContentOf(open).attachments}/>}</div>
@@ -953,6 +1000,32 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
         </div>}
       </SettingsPage>
       {listBulk.bulkModal}
+      {/* New Folder / Rename Folder: a name no other folder has. */}
+      {folderForm && (() => { const nm = folderForm.name.trim(), taken = folders.some(f => f.id !== folderForm.id && f.name.trim().toLowerCase() === nm.toLowerCase());
+        return <StModal title={folderForm.id ? 'Rename Folder' : 'New Folder'} primary={folderForm.id ? 'Rename Folder' : 'Create Folder'} canSubmit={!!nm && !taken} onCancel={()=>setFolderForm(null)}
+          onSubmit={()=>{ if(folderForm.id){ setFolders(fs => fs.map(f => f.id === folderForm.id ? {...f, name:nm} : f)); say('Folder renamed'); }
+            else { const id = `etf-${Date.now().toString(36)}`; setFolders(fs => [...fs, {id, name:nm, createdBy:CURRENT_USER.name, createdAt:new Date().toISOString()}]); setFolder(id); say('Folder created'); }
+            setFolderForm(null); }}>
+          <div><label style={fieldLabel}>Folder Name<Req/></label><input autoFocus value={folderForm.name} onChange={e=>setFolderForm(f => ({...f, name:e.target.value}))} style={fieldInput}/>
+            {taken && <div style={{fontSize:12, color:T.red, marginTop:6}}>A folder with this name already exists</div>}</div>
+        </StModal>; })()}
+      {deletingFolder && (() => { const n = templates.filter(x => x.folderId === deletingFolder.id).length;
+        return <StModal title="Delete Folder" primary="Delete Folder" danger onCancel={()=>setDeletingFolder(null)}
+          onSubmit={()=>{ setTemplates(ts => ts.map(x => x.folderId === deletingFolder.id ? {...x, folderId:null} : x)); setFolders(fs => fs.filter(f => f.id !== deletingFolder.id)); setFolder('all'); setDeletingFolder(null); say('Folder deleted'); }}>
+          <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingFolder.name} will be deleted.{n ? ` Its ${bulkPlural(n, 'template')} stay, in no folder.` : ''}</div>
+        </StModal>; })()}
+      {/* Move to Folder (a template's ⋯ or Bulk Actions): only the templates the person may edit move. */}
+      {moving && (() => { const ok = moving.ids.filter(id => can('edit', templates.find(x => x.id === id))), skipped = moving.ids.length - ok.length;
+        return <StModal title="Move to Folder" primary="Move" canSubmit={ok.length > 0} onCancel={()=>setMoving(null)}
+          onSubmit={()=>{ const to = moving.to === 'none' ? null : moving.to;
+            setTemplates(ts => ts.map(x => ok.includes(x.id) ? {...x, folderId:to} : x)); if(moving.clear) moving.clear(); setMoving(null);
+            say(`${ok.length === 1 ? 'Template' : bulkPlural(ok.length, 'template')} moved to ${to ? folderName(to) : 'no folder'}`); }}>
+          <div style={{display:'flex', flexDirection:'column', gap:10}}>
+            <div><label style={fieldLabel}>Folder<Req/></label><Dropdown value={moving.to} onChange={(v)=>v && setMoving(m => ({...m, to:v}))} ariaLabel="Folder" controlStyle={fieldInput}
+              options={[{value:'none', label:'No Folder'}, ...folders.map(f => ({value:f.id, label:f.name}))]}/></div>
+            {skipped > 0 && <div style={{fontSize:12.5, color:T.gray600}}>{bulkPlural(skipped, 'template')} you may not edit won't move.</div>}
+          </div>
+        </StModal>; })()}
       {publishTModal && ReactDOM.createPortal(publishTModal, document.body)}{publishSModal && ReactDOM.createPortal(publishSModal, document.body)}{canUseTModal}{canUseSModal}
       {/* Exit and changes only for whoever enrolled the record, its owner, or Edit on the sequence (sequenceExitCan — 2026-12-01, the audit: the eye bypassed it). */}
       {viewed && <EnrollmentPanel key={`${viewing.seqId}:${viewing.object}:${viewing.recordId}`} entry={viewed} seq={viewedSeq} onClose={()=>setViewing(null)}
@@ -970,9 +1043,11 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
     </div>
   );
 }
-SETTINGS_PAGES['settings.templates'] = TemplatesSettings;
+// Email Templates and Quote Templates, each a Settings page of its own (2026-12-10; they were one Templates page with two tabs).
+SETTINGS_PAGES['settings.emailTemplates'] = (p) => <TemplatesSettings {...p} only={['templates']}/>;
+SETTINGS_PAGES['settings.quoteTemplates'] = (p) => <TemplatesSettings {...p} only={['quoteTemplates']}/>;
 SETTINGS_PAGES['settings.emailSequences'] = (p) => <TemplatesSettings {...p} only={['sequences']}/>;
 SETTINGS_PAGES['settings.playbooks'] = (p) => <TemplatesSettings {...p} only={['playbooks']}/>;
 SETTINGS_PAGES['settings.services'] = (p) => <TemplatesSettings {...p} only={['services']}/>;
 
-Object.assign(window, {TemplatesSettings, SequenceEnrollmentsSettings, templateUsable, sequenceEnrollments, sequenceInstances, sampleSequenceEnrollments, sampleGroupEnrollment, sampleFailedEmails});
+Object.assign(window, {emailTemplateFoldersOf, TemplatesSettings, SequenceEnrollmentsSettings, templateUsable, sequenceEnrollments, sequenceInstances, sampleSequenceEnrollments, sampleGroupEnrollment, sampleFailedEmails});

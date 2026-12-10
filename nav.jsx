@@ -55,7 +55,7 @@ const CRM_NAV_DEFAULT = () => ([
 // Always in the navigation: Settings, and the group it's in.
 const NAV_ALWAYS_SHOWN = ['settings', 'automation'];
 
-/* Settings' secondary navigation (product definition): three collapsible groups, in this
+/* Settings' secondary navigation (product definition): four collapsible groups, in this
    order. Ids are prefixed so they never collide with main-nav ids (Tasks, Calls, …).
    Tools (2026-11-30, Mohsin) is the signed-in person's own: their Email, Calls, Meetings and
    Calendar connections, their Booking Link and their Notifications — always theirs (no
@@ -84,12 +84,17 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.objects',         label:'Records',          icon:'cube'},
     {id:'settings.properties',      label:'Properties',       icon:'listBullets'},
     {id:'settings.pipelines',       label:'Pipelines',        icon:'kanbanView'},
-    {id:'settings.customerProfile', label:'Customer Profile', icon:'profile'},
-    {id:'settings.templates',       label:'Templates',        icon:'files'},
+    {id:'settings.importExport',    label:'Import & Export',  icon:'arrowsDownUp'},
+  ]},
+  /* Templates (2026-12-10, Mohsin: "a separate thing like Data Management"): every kind of template,
+     each its own page — Email Templates and Quote Templates were one Templates page with two tabs. */
+  {id:'settings.templatesGroup', label:'Templates', group:true, items:[
+    {id:'settings.emailTemplates',  label:'Email Templates',  icon:'envelope'},
+    {id:'settings.quoteTemplates',  label:'Quote Templates',  icon:'quote'},
     {id:'settings.emailSequences',  label:'Email Sequences',  icon:'listBullets'},
     {id:'settings.playbooks',       label:'Playbooks',        icon:'playbook'},
     {id:'settings.services',        label:'Services',         icon:'services'},
-    {id:'settings.importExport',    label:'Import & Export',  icon:'arrowsDownUp'},
+    {id:'settings.customerProfile', label:'Customer Profile', icon:'profile'},
   ]},
 ];
 /* Default pages — where a module or section opens, with no in-between "Select an item" screen:
@@ -109,7 +114,8 @@ const SETTINGS_PAGE_CAN = {
   'settings.objects':() => adminRecordsCan('view'),
   'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
   'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),
-  'settings.customerProfile':() => profileFormCan('view'),   // Customer Profile templates' View (2026-12-01) 'settings.templates':() => anyTemplate(['emailTemplates', 'quoteTemplates']),
+  'settings.customerProfile':() => profileFormCan('view'),   // Customer Profile templates' View (2026-12-01)
+  'settings.emailTemplates':() => anyTemplate(['emailTemplates']), 'settings.quoteTemplates':() => anyTemplate(['quoteTemplates']),
   'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']), 'settings.services':() => anyTemplate(['services']),
   'settings.importExport':() => typeof hubObjects !== 'function' || hubObjects().some(importExportCan) || importHistoryAllCan(),
 };

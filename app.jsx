@@ -769,9 +769,11 @@ function App(){
     // A CRM with a sample signature of its own (workspaces.jsx CRM_SIGNATURES): signatures saved there before it are put aside, once.
     const crmSignature = !!CRM_SIGNATURES[ACTIVE_CRM.id], dropSignatures = crmSignature && loaded.mockSignature !== MOCK_SIGNATURE_VERSION;
     // The Sales Professional preset and its users view the activity tools on Their Team's records, once (usersTeams.jsx withTeamViewTools, 2026-11-23).
-    const teamTools = (name, perms) => loaded.salesProTools !== 1 && name === 'Sales Professional' ? withTeamViewTools(perms) : perms;
+    // Each tool's and Payment Plans' View takes View Associated Records where it followed the record type's, once (usersTeams.jsx withToolAssociated, 2026-12-10).
+    const teamTools0 = (name, perms) => loaded.salesProTools !== 1 && name === 'Sales Professional' ? withTeamViewTools(perms) : perms;
+    const teamTools = (name, perms) => { const p = teamTools0(name, perms); return loaded.toolAssociated !== 1 ? withToolAssociated(p) : p; };
     const base = {...loaded, users:(loaded.users || []).map(u => ({...u, ...(SEED && !u.signature && SAMPLE_SIGNATURES[u.id] ? {signature:SAMPLE_SIGNATURES[u.id]} : {}), ...(dropSignatures ? {signature:null} : {}), permissions:teamTools(u.preset, normalizePermissions(u.permissions, levelOfPreset(u.preset)))})),
-      presets:(presets0 || []).map(x => ({...x, permissions:teamTools(x.name, normalizePermissions(x.permissions, levelOfPreset(x.name)))})), presetDefaults:PRESET_DEFAULTS_VERSION, salesProTools:1};
+      presets:(presets0 || []).map(x => ({...x, permissions:teamTools(x.name, normalizePermissions(x.permissions, levelOfPreset(x.name)))})), presetDefaults:PRESET_DEFAULTS_VERSION, salesProTools:1, toolAssociated:1};
     // The signed-in person is one of this CRM's users (added when they aren't yet).
     // One identity per person across the Organization: the signed-in person joins under their shared name.
     const shared = signedInOrgUser();

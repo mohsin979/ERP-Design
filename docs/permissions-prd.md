@@ -28,7 +28,7 @@ A person's effective access is the result of three things, in this order:
 | **Team** | A user belongs to at most one team. A user with no team has no "team" records. |
 | **Type** (the scope of a permission) | **Their**: records they own. **Their Team**: records owned by anyone in their team, themselves included. **All**: every record. One choice per permission. |
 | **+ Unassigned** | Add-on to Their / Their Team: also covers records with no owner. **All** already covers them. |
-| **+ View Associated Records** | A tick on a record type's **View** only (Leads, Deals, Customers). It also covers records **associated** with a record the person may view. "May view" means by that other record type's own View Type, or one step further through a record whose type's View also has View Associated Records (a customer's leads through its deals; a customer on the same deal as theirs). Associations are a deal's and a customer's leads, and a customer's deals. The tools' and payment plans' View follow it automatically. |
+| **+ View Associated Records** | A tick on a record type's **View** (Leads, Deals, Customers). It also covers records **associated** with a record the person may view. "May view" means by that other record type's own View Type, or one step further through a record whose type's View also has View Associated Records (a customer's leads through its deals; a customer on the same deal as theirs). Associations are a deal's and a customer's leads, and a customer's deals. **Each tool's View and Payment Plans' View has the same tick of its own** (since 2026-12-10): ticked, that tool's items show on the associated records too. It reaches no further than the record type's own tick. |
 | **Permission Life** | Applies to Their / Their Team only. **Until the record is reassigned**: only the current owner counts. **Until the record is removed**: earlier owners count too, so the person keeps access after the record moves to someone else. |
 | **Collaborator** | A user added to a record (for example the host of an in-person meeting once they accept). A collaborator views, edits and adds activity like the owner. They never delete or reassign. |
 | **Record types** | Leads, Deals, Customers. They are the same kind of object, and only their links differ. Every Records permission exists once per record type. |
@@ -43,7 +43,8 @@ if action in (view, edit, add activity) and u is a collaborator on r → yes
 owners = [r.owner] + (r.past owners if p.life == "until removed")
 if p.type == Their      and u in owners                 → yes
 if p.type == Their Team and u.team and any owner in u.team → yes
-if p.viewAssociated (View only) and r is associated with a record u may view → yes
+if p.viewAssociated (a View) and r is associated with a record u may view → yes
+   (a tool's or Payment Plans' View: only while the record type's View has View Associated Records, or is All)
 else → no
 ```
 
@@ -81,7 +82,7 @@ else → no
   - That tool's View stays within the record type's View.
   - Calls' Create stays within the record type's View.
   - Pipelines' moves count as the record type's own.
-- View Associated Records is View's own: it widens View only.
+- **View Associated Records:** on the record type's View it widens View only. On a tool's or Payment Plans' View it stays within the record type's tick: ticking it ticks the record type's, and unticking the record type's unticks it on every tool and on Payment Plans.
 
 **Pipelines** (its own card, separate from Edit):
 
@@ -103,7 +104,7 @@ else → no
 
 ### 4.2 Tools (per record type, judged on the record the item belongs to)
 
-Each tool has **Create · View · Edit · Delete**, each with a Type and Life. Calls has Create only.
+Each tool has **Create · View · Edit · Delete**, each with a Type and Life. Calls has Create only. **View** also has **+ View Associated Records** (its own tick, per tool): the tool's items on records associated with a record the person may view. For example, a Case Manager can see the notes on a linked deal but not its emails.
 
 | Tool | Create | View | Edit | Delete |
 |---|---|---|---|---|
@@ -126,7 +127,7 @@ Rules:
 
 ### 4.3 Accounting → Payment Plans (per record type)
 
-**Create · View · Edit · Delete**, each with a Type. A plan is shown on the record it was added to and on the records above and below it (Lead → Deal → Customer). It is always **judged on the record it was added to**.
+**Create · View · Edit · Delete**, each with a Type; **View** also has **+ View Associated Records**, as a tool's. A plan is shown on the record it was added to and on the records above and below it (Lead → Deal → Customer). It is always **judged on the record it was added to**.
 
 ### 4.4 Customer Profile Properties
 
@@ -342,9 +343,9 @@ Who may publish a list's views and a page's layout, and for whom. Edit Permissio
 
 #### Case Manager
 - **Customers:** Create ✓; View Their + View Associated Records; Edit Their; Delete, Merge, Assign Owner, Create Associated —.
-- **Tools on customers:** every tool Create / View / Edit on Their, Delete —, **except Quotes: view only**.
-- **Payment Plans on customers:** Create / View / Edit Their, Delete —.
-- **Leads and Deals:** View Their + View Associated Records (the leads and deals of their customers); nothing created, edited, moved or deleted. Tools and plans view only.
+- **Tools on customers:** every tool Create / View / Edit on Their, Delete —, **except Quotes: view only**. Each tool's View also has View Associated Records.
+- **Payment Plans on customers:** Create / View / Edit Their, Delete —; View with View Associated Records.
+- **Leads and Deals:** View Their + View Associated Records (the leads and deals of their customers); nothing created, edited, moved or deleted. Tools and plans view only, every tool's and Payment Plans' View with View Associated Records.
 - **Templates:** as Sales Professional.
 - **Workflows:** none. **Customer Profile:** all.
 - **Dashboard:** Personal and Team. **My Day:** off.
@@ -353,7 +354,7 @@ Who may publish a list's views and a page's layout, and for whom. Edit Permissio
 #### Head CM (head of case management)
 - **Customers:** everything on All: Create, View, Edit, Delete, Merge, Assign Owner, Import & Export, every tool, Payment Plans with delete. **Quotes: view only.** Create Associated — (no deal from a customer).
 - **Deals:** View All, with **Create Associated All** (Create Customer from any deal). Nothing else: no activity added, nothing edited.
-- **Leads:** View Their + View Associated Records (every lead tied to a deal or a customer), read-only.
+- **Leads:** View Their + View Associated Records (every lead tied to a deal or a customer), read-only; every tool's and Payment Plans' View with View Associated Records.
 - **Templates, Workflows, Customer Profile, Dashboard, Forms, Reports, Spring, Settings:** as Head SP.
 
 #### Compliance (with Act As)

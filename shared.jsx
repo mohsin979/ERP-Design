@@ -159,6 +159,7 @@ const ICON_PATHS = {
   overview: 'M104,40H56A16,16,0,0,0,40,56v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,104,40Zm0,64H56V56h48v48Zm96-64H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,64H152V56h48v48Zm-96,32H56a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,104,136Zm0,64H56V152h48v48Zm96-64H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,200,136Zm0,64H152V152h48v48Z',
   activity: 'M240,128a8,8,0,0,1-8,8H204.94l-37.78,75.58A8,8,0,0,1,160,216h-.4a8,8,0,0,1-7.08-5.14L95.35,60.76,63.28,131.31A8,8,0,0,1,56,136H24a8,8,0,0,1,0-16H50.85L88.72,36.69a8,8,0,0,1,14.76.46l57.51,151,31.85-63.71A8,8,0,0,1,200,120h32A8,8,0,0,1,240,128Z',
   profile: 'M200,112a8,8,0,0,1-8,8H152a8,8,0,0,1,0-16h40A8,8,0,0,1,200,112Zm-8,24H152a8,8,0,0,0,0,16h40a8,8,0,0,0,0-16Zm40-80V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56ZM216,200V56H40V200H216Zm-80.26-34a8,8,0,1,1-15.5,4c-2.63-10.26-13.06-18-24.25-18s-21.61,7.74-24.25,18a8,8,0,1,1-15.5-4,39.84,39.84,0,0,1,17.19-23.34,32,32,0,1,1,45.12,0A39.76,39.76,0,0,1,135.75,166ZM96,136a16,16,0,1,0-16-16A16,16,0,0,0,96,136Z',
+  floppyDisk: 'M219.31,72,184,36.69A15.86,15.86,0,0,0,172.69,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V83.31A15.86,15.86,0,0,0,219.31,72ZM168,208H88V152h80Zm40,0H184V152a16,16,0,0,0-16-16H88a16,16,0,0,0-16,16v56H48V48H172.69L208,83.31ZM160,72a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h56A8,8,0,0,1,160,72Z',   // Phosphor regular FloppyDisk (Save View, 2026-12-10)
   folder: 'M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z',
   quote: 'M72,104a8,8,0,0,1,8-8h96a8,8,0,0,1,0,16H80A8,8,0,0,1,72,104Zm8,40h96a8,8,0,0,0,0-16H80a8,8,0,0,0,0,16ZM232,56V208a8,8,0,0,1-11.58,7.15L192,200.94l-28.42,14.21a8,8,0,0,1-7.16,0L128,200.94,99.58,215.15a8,8,0,0,1-7.16,0L64,200.94,35.58,215.15A8,8,0,0,1,24,208V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56Zm-16,0H40V195.06l20.42-10.22a8,8,0,0,1,7.16,0L96,199.06l28.42-14.22a8,8,0,0,1,7.16,0L160,199.06l28.42-14.22a8,8,0,0,1,7.16,0L216,195.06Z',
   playbook: 'M232,48H160a40,40,0,0,0-32,16A40,40,0,0,0,96,48H24a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8H96a24,24,0,0,1,24,24,8,8,0,0,0,16,0,24,24,0,0,1,24-24h72a8,8,0,0,0,8-8V56A8,8,0,0,0,232,48ZM96,192H32V64H96a24,24,0,0,1,24,24V200A39.81,39.81,0,0,0,96,192Zm128,0H160a39.81,39.81,0,0,0-24,8V88a24,24,0,0,1,24-24h64Z',
@@ -383,12 +384,124 @@ function NewButton({label, onClick, title}){
     background:T.black, color:'#fff', fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer', flexShrink:0, whiteSpace:'nowrap'}}><Icon name="plus" size={13} color="#fff"/>{label}</button>;
 }
 /* Layout Settings entry point — the one button pattern for it (Table / Board toolbar, Contact
-   Overview). */
-function ViewSettingsButton({onClick}){
+   Overview). `iconOnly` (2026-12-10, Mohsin — as the dev build): a list's toolbar shows the gear
+   alone, its name the tooltip; a record's top bar, the Dashboard and My Day keep the name. */
+function ViewSettingsButton({onClick, iconOnly}){
+  if(iconOnly) return <button className="hof-press" onClick={onClick} data-tip="Layout Settings" aria-label="Layout Settings" style={TOOL_ICON_BUTTON}>
+    <Icon name="settingsGear" size={15} color={T.gray600}/></button>;
   return (
     <button className="hof-press" onClick={onClick} style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, padding:'7px 12px', fontSize:13, color:T.gray800, cursor:'pointer', flexShrink:0}}>
       <Icon name="settingsGear" size={13} color={T.gray600}/> Layout Settings
     </button>
+  );
+}
+/* A list toolbar's icon-only button (2026-12-10): 32 × 32, as tall as "+ New …", hairline edge; what
+   it is in its tooltip (`data-tip`) and accessible name. */
+const TOOL_ICON_BUTTON = {width:32, height:32, display:'flex', alignItems:'center', justifyContent:'center', gap:6, padding:0, boxSizing:'border-box',
+  border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, cursor:'pointer', flexShrink:0, fontFamily:'inherit'};
+
+/* ── Tooltips (2026-12-10, Mohsin: icon-only buttons get "proper on hover tooltips, so we will get
+   what this feature is about") ── any element with `data-tip` shows it on hover (after 400 ms) and
+   on keyboard focus: a small near-black label, white 12px text, under the element (above it when
+   there's no room), centred on it; it fades in (120 ms) and goes as the pointer leaves, on a press,
+   a key or a scroll. One label for the page, outside React. Native `title` isn't used with it. */
+(function tipHost(){
+  if(typeof document === 'undefined' || window.__hofTipHost) return; window.__hofTipHost = true;
+  let tip = null, timer = null, on = null;
+  const el = () => { if(tip) return tip; tip = document.createElement('div'); tip.setAttribute('role', 'tooltip');
+    Object.assign(tip.style, {position:'fixed', zIndex:'2000', pointerEvents:'none', background:'#15141B', color:'#fff', fontSize:'12px', lineHeight:'16px', fontWeight:'500',
+      padding:'4px 8px', borderRadius:'6px', whiteSpace:'nowrap', boxShadow:'0 4px 12px rgba(16,24,40,.18)', fontFamily:"'DM Sans', sans-serif", opacity:'0', transition:'opacity var(--hof-fast, 120ms) var(--hof-out, ease-out)'});
+    document.body.appendChild(tip); return tip; };
+  const hide = () => { clearTimeout(timer); timer = null; on = null; if(tip) tip.style.opacity = '0'; };
+  const show = (target) => { const text = target.getAttribute('data-tip'); if(!text || !target.isConnected) return; const t = el(); t.textContent = text;
+    const r = target.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight, below = r.bottom + 6 + h < window.innerHeight;
+    t.style.left = `${Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2))}px`;
+    t.style.top = `${below ? r.bottom + 6 : r.top - 6 - h}px`; t.style.opacity = '1'; };
+  const find = (n) => n && n.closest ? n.closest('[data-tip]') : null;
+  document.addEventListener('mouseover', (e) => { const t = find(e.target); if(t === on) return; hide(); if(!t) return; on = t; timer = setTimeout(() => show(t), 400); }, true);
+  document.addEventListener('mouseout', (e) => { if(on && !(e.relatedTarget && on.contains(e.relatedTarget))) hide(); }, true);
+  document.addEventListener('focusin', (e) => { const t = find(e.target); if(t && t.matches(':focus-visible')){ on = t; show(t); } }, true);
+  ['focusout', 'mousedown', 'keydown', 'scroll'].forEach(ev => document.addEventListener(ev, hide, true));
+})();
+
+/* ── Tabs that fit (2026-12-10, Mohsin: "when we have multiple tabs … a drop down on the right side
+   near the layout setting, and there you can search a tab, and you can also go to that tab") ── a row
+   of tabs shows as many as fit, in order — the open one always — and the rest under "<n> More" at the
+   row's right end, beside Layout Settings: a dropdown with a search ("Search <noun>") over the list,
+   which scrolls; picking one opens it and brings it into the row. `renderTab(item, active)` draws a
+   tab (keyed); `look`: 'pill' (filled view pills) or 'tab' (underlined primary tabs) for "<n> More".
+   `rowRef`: the row of tabs (the pill slide reads it). */
+const FIT_MORE_W = 104;
+function FitTabs({items, active, onSelect, renderTab, look = 'pill', noun = 'Tabs', gap = 8, rowRef, align = 'center'}){
+  const outer = React.useRef(null), measure = React.useRef(null);
+  const [width, setWidth] = React.useState(0), [widths, setWidths] = React.useState({});
+  React.useLayoutEffect(()=>{
+    const node = outer.current; if(!node) return;
+    const ro = new ResizeObserver(() => setWidth(node.clientWidth));
+    ro.observe(node); setWidth(node.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  // Each tab's width, measured off-screen as the open tab (its widest).
+  const key = items.map(t => `${t.id}:${t.name}:${t.count == null ? '' : t.count}`).join('|');
+  React.useLayoutEffect(()=>{
+    const m = measure.current; if(!m) return;
+    const read = () => { const next = {}; [...m.children].forEach(c => { next[c.dataset.id] = c.offsetWidth; }); setWidths(next); };
+    read();
+    const ro = new ResizeObserver(read); ro.observe(m);   // again once the font has loaded
+    return () => ro.disconnect();
+  }, [key]);
+  const w = (t) => (widths[t.id] || 0) + gap;
+  let visible = items;
+  if(width && Object.keys(widths).length && items.reduce((s, t) => s + w(t), 0) - gap > width){
+    const room = width - FIT_MORE_W, open = items.find(t => t.id === active);
+    const keep = new Set(open ? [open.id] : []);
+    let used = open ? w(open) : 0;
+    for(const t of items){ if(keep.has(t.id)) continue; if(used + w(t) > room) break; used += w(t); keep.add(t.id); }
+    visible = items.filter(t => keep.has(t.id));
+  }
+  const more = items.filter(t => !visible.includes(t));
+  return (
+    <div ref={outer} style={{position:'relative', display:'flex', alignItems:align, gap, flex:1, minWidth:0}}>
+      <div ref={rowRef} style={{display:'flex', alignItems:align, gap, minWidth:0, overflow:'hidden'}}>{visible.map(t => renderTab(t, t.id === active))}</div>
+      {more.length > 0 && <div style={{marginLeft:'auto', flexShrink:0, display:'flex', alignItems:align}}><MoreTabsMenu items={more} onPick={onSelect} noun={noun} look={look}/></div>}
+      <div ref={measure} aria-hidden="true" style={{position:'absolute', top:0, left:0, height:0, width:'max-content', overflow:'hidden', visibility:'hidden', pointerEvents:'none', display:'flex', gap}}>
+        {items.map(t => <div key={t.id} data-id={t.id} style={{flexShrink:0, display:'flex'}}>{renderTab(t, true)}</div>)}
+      </div>
+    </div>
+  );
+}
+// "<n> More" and its dropdown: a search, then the tabs (each with its count, where it has one); "No matches".
+function MoreTabsMenu({items, onPick, noun = 'Tabs', look = 'pill'}){
+  const [open, setOpen] = React.useState(false), [q, setQ] = React.useState('');
+  const query = q.trim().toLowerCase(), shown = items.filter(t => String(t.name).toLowerCase().includes(query));
+  const close = () => { setOpen(false); setQ(''); };
+  const label = <>{items.length} More<Icon name="chevDown" size={T.chevronSize} color={look === 'tab' ? T.gray600 : T.gray800} style={{transform: open ? 'rotate(180deg)' : 'none', transition:'transform var(--hof-base) var(--hof-inout)'}}/></>;
+  return (
+    <div style={{position:'relative', display:'flex', flexDirection:'column'}} onMouseDown={e=>e.stopPropagation()}>
+      {look === 'tab'
+        ? <div role="button" tabIndex={0} aria-haspopup="menu" aria-expanded={open} onClick={()=>open ? close() : setOpen(true)} onKeyDown={e=>{ if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open ? close() : setOpen(true); } }}
+            style={{display:'flex', flexDirection:'column', gap:8, cursor:'pointer'}}>
+            <div style={{display:'flex', alignItems:'center', gap:6, height:30, padding:'4px 12px', borderRadius:8, fontSize:13, fontWeight:500, color:T.black, whiteSpace:'nowrap'}}>{label}</div>
+            <div style={{height:1}}/>
+          </div>
+        : <button className="hof-press" aria-haspopup="menu" aria-expanded={open} onClick={()=>open ? close() : setOpen(true)}
+            style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', cursor:'pointer', fontSize:13, padding:'6px 10px 6px 12px', borderRadius:8, fontWeight:500, color:T.gray800, flexShrink:0, fontFamily:'inherit', whiteSpace:'nowrap'}}>{label}</button>}
+      <MenuShell open={open} onClose={close} anchorRight width={260}>
+        <div style={{position:'relative', marginBottom:4}}>
+          <div style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none', display:'flex'}}><Icon name="search" size={13} color={T.gray400}/></div>
+          <input autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder={`Search ${noun}`} aria-label={`Search ${noun}`}
+            onKeyDown={e=>{ if(e.key === 'Enter' && shown[0]){ onPick(shown[0].id); close(); } }}
+            style={{width:'100%', boxSizing:'border-box', height:32, padding:'0 10px 0 30px', fontSize:13, fontFamily:'inherit', color:T.attioText, border:`1px solid ${T.borderStrong}`, borderRadius:8, outline:'none'}}/>
+        </div>
+        <div role="menu" style={{maxHeight:288, overflowY:'auto', display:'flex', flexDirection:'column'}}>
+          {shown.map(t => <MenuItem key={t.id} label={<span style={{display:'flex', alignItems:'center', gap:6, minWidth:0, width:'100%'}}>
+              <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{t.name}</span>
+              {t.count != null && <span style={{fontSize:12, color:T.attioMuted}}>{Number(t.count).toLocaleString('en-US')}</span>}</span>}
+            onClick={()=>{ onPick(t.id); close(); }}/>)}
+          {!shown.length && <div style={{padding:'8px 10px', fontSize:12.5, color:T.gray400}}>No matches</div>}
+        </div>
+      </MenuShell>
+    </div>
   );
 }
 
@@ -896,7 +1009,7 @@ function SpringButton({label = 'Ask Spring', onClick, disabled}){
 // HubSpot's mark (the sprocket, in its orange): notes that came from HubSpot (2026-11-23).
 const HubSpotMark = ({size = 13}) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{display:'block', flexShrink:0}}>
   <path fill="#FF7A59" d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"/></svg>;
-Object.assign(window, {HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, StubPanel});
+Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, StubPanel});
 /* Status marks (2026-11-27 — Tools → Quotes, Invoices, Documents): one small mark before a status's
    name, the same on its filled tab and on its Status tag. A status map's entry may carry `mark`:
    'check' (green, as Signed / Paid — Signed, Paid), 'grey' (a grey dot — Draft, Archived), 'red'

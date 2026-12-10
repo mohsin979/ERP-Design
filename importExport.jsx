@@ -271,10 +271,10 @@ function RecordExportMenu({object, onExport, style}){
   if(!importExportCan(object)) return null;
   const plural = typePlural(object, object);
   return (
-    <div style={{position:'relative', display:'flex', alignSelf:'stretch'}}>
-      {/* Icon only (Mohsin 2026-11-30): the menu holds Import and Export. As tall as the buttons beside it. */}
-      <button onClick={()=>setOpen(v => !v)} aria-expanded={open} title="Import & Export" aria-label="Import & Export"
-        style={{...style, gap:0, padding:0, width:36, alignSelf:'stretch', justifyContent:'center'}}><Icon name="export" size={15} color={T.gray600}/></button>
+    <div style={{position:'relative', display:'flex'}}>
+      {/* Icon only (Mohsin 2026-11-30): the menu holds Import and Export. The toolbar's icon button (2026-12-10: 32 × 32, its name the tooltip). */}
+      <button className="hof-press" onClick={()=>setOpen(v => !v)} aria-expanded={open} data-tip="Import & Export" aria-label="Import & Export"
+        style={TOOL_ICON_BUTTON}><Icon name="export" size={15} color={T.gray600}/></button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={160}>
         {importCan(object) && <MenuItem label="Import" onClick={()=>{ setOpen(false); setImporting(true); }}/>}
         {exportCan(object) && <MenuItem label="Export" onClick={()=>{ setOpen(false); onExport(); }}/>}

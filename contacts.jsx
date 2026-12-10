@@ -1438,18 +1438,16 @@ function Pagination({page, totalPages, onChange, totalRows, selectedCount=0, nou
    text link — blue border/text when there's something to save, neutral/disabled otherwise. */
 /* Layouts & Views (layouts.jsx): Save as Existing only on a view the person may change, Save as Copy
    only where they may publish one; neither — no Save View. */
+/* Icon-only since 2026-12-10 (Mohsin, as the dev build): the floppy disk, "Save View" its tooltip;
+   blue while the view has unsaved changes, greyed (not clickable) without. */
 function SaveViewMenu({dirty, onSaveCopy, onSaveExisting, canCopy = true, canExisting = true}){
   const [open, setOpen] = React.useState(false);
   if(!canCopy && !canExisting) return null;
   return (
     <div style={{position:'relative'}}>
-      <button disabled={!dirty} onClick={()=>setOpen(o=>!o)} onMouseDown={e=>e.stopPropagation()} style={{
-        display:'flex', alignItems:'center', gap:6,
-        border:`1px solid ${dirty ? T.blue : T.borderStrong}`, background:'#fff', borderRadius:8,
-        padding:'7px 12px', fontSize:13, fontWeight:500,
-        color: dirty ? T.blue : T.gray400,
-        cursor: dirty ? 'pointer' : 'default',
-      }}>Save View <Icon name="chevDown" size={T.chevronSize} color={dirty?T.blue:T.gray400}/></button>
+      <button className="hof-press" disabled={!dirty} onClick={()=>setOpen(o=>!o)} onMouseDown={e=>e.stopPropagation()} data-tip="Save View" aria-label="Save View" aria-haspopup="menu" aria-expanded={open}
+        style={{...TOOL_ICON_BUTTON, border:`1px solid ${dirty ? T.blue : T.borderStrong}`, cursor: dirty ? 'pointer' : 'default'}}>
+        <Icon name="floppyDisk" size={15} color={dirty ? T.blue : T.gray400}/></button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={180}>
         {canCopy && <MenuItem label="Save as Copy" onClick={()=>{onSaveCopy(); setOpen(false);}}/>}
         {canExisting && <MenuItem label="Save as Existing" onClick={()=>{onSaveExisting(); setOpen(false);}}/>}
@@ -1956,7 +1954,7 @@ function TableBoardSwitch({mode, onChange}){
   return (
     <div ref={row} style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
       {[['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']].map(([m, icon, title]) => (
-        <button key={m} data-tab-on={mode === m ? '1' : undefined} onClick={()=>onChange(m)} title={title} style={{border:'none', borderRadius:6, padding:'6px 8px', cursor:'pointer', display:'flex',
+        <button key={m} data-tab-on={mode === m ? '1' : undefined} onClick={()=>onChange(m)} data-tip={title} aria-label={title} style={{border:'none', borderRadius:6, padding:'6px 8px', cursor:'pointer', display:'flex',
           background: mode === m ? T.headerBg : 'transparent'}}>
           <Icon name={icon} size={15} color={mode === m ? T.gray800 : T.gray400}/>
         </button>
@@ -2022,7 +2020,12 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
    tabs above them — Sequence Control, Settings History, Records, Properties, Pipelines …): they
    read as the primary, underlined tabs (UtTab) on their line, the row's buttons at its right — the
    filled pills are for views under a page's tabs. */
-function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false}){
+/* The views' row shows the views that fit and the rest under "<n> More" at its right, beside Layout
+   Settings — a dropdown with "Search Views" (shared.jsx FitTabs, 2026-12-10); `moreNoun` names what
+   the row holds when it isn't views (the Templates pages' tabs). `subTabs` ({items, active, onSelect,
+   noun, right}): a row of filled tabs under the first row, fitted the same way (Email Templates'
+   folders, 2026-12-10). */
+function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false, moreNoun = 'Views', subTabs}){
   const [showFilters, setShowFilters] = React.useState(false);
   const pad = TOOLBAR_INSETS[inset] || TOOLBAR_INSETS.page;
   const pillRow = React.useRef(null);
@@ -2067,27 +2070,21 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
     {primaryViews ? (
       <div style={{padding:'12px 16px 0'}}>
         <div style={{display:'flex', alignItems:'flex-end', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
-          <div style={{display:'flex', alignItems:'flex-end', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
-            {views.map(v => <UtTab key={v.id} label={v.name} active={activeViewId === v.id} onClick={()=>onSelectView(v.id)}/>)}
-          </div>
+          <FitTabs items={views} active={activeViewId} onSelect={onSelectView} look="tab" noun={moreNoun} align="flex-end"
+            renderTab={(v, on) => <UtTab key={v.id} label={v.name} active={on} onClick={()=>onSelectView(v.id)}/>}/>
           {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0, paddingBottom:8}}>{viewControls}</div>}
           {controls && <div style={{display:'flex', alignItems:'center', gap:10, flexShrink:0, paddingBottom:8}}>{controls}</div>}
         </div>
       </div>
     ) :
     <div style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
-      <div ref={pillRow} style={{display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0, overflowX:'auto'}}>
-        {views.map(v => {
-          const isActive = activeViewId === v.id;
-          return (
-            <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>
-          );
-        })}
-      </div>
+      <FitTabs items={views} active={activeViewId} onSelect={onSelectView} look="pill" noun={moreNoun} rowRef={pillRow}
+        renderTab={(v, isActive) => <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>}/>
       {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{viewControls}</div>}
       {controls && <div style={{display:'flex', alignItems:'center', gap:10, flexShrink:0}}>{controls}</div>}
     </div>}
 
+    {subTabs && <SubTabsRow {...subTabs} pad={pad}/>}
     {/* Row 2: Search + Filters */}
     <div style={{display:'flex', alignItems:'center', gap:10, padding:pad.row2, borderBottom:`1px solid ${T.border}`}}>
       <ToolbarSearch search={search} onSearch={onSearch} placeholder={searchPlaceholder}/>
@@ -2095,6 +2092,18 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
       {filterControls && <div style={{marginLeft:'auto', display:'flex', alignItems:'center', gap:8}}>{filterControls}</div>}
     </div>
   </>);
+}
+
+/* A row of filled tabs under a list's first row (Email Templates' folders): the ones that fit, the rest
+   under "<n> More" with its search; `right`: its buttons at the right. Each item {id, name, count?}. */
+function SubTabsRow({items, active, onSelect, noun = 'Tabs', right, pad}){
+  const row = React.useRef(null);
+  usePillSlide(row, active);
+  return <div style={{display:'flex', alignItems:'center', gap:12, padding:(pad || TOOLBAR_INSETS.page).row2, borderBottom:`1px solid ${T.border}`}}>
+    <FitTabs items={items} active={active} onSelect={onSelect} look="pill" noun={noun} rowRef={row}
+      renderTab={(t, on) => <button key={t.id} data-tab-on={on ? '1' : undefined} onClick={()=>onSelect(t.id)} style={viewPillStyle(on)}>{t.name}{t.count != null && <span style={{marginLeft:6, opacity:.7, fontWeight:500}}>{t.count.toLocaleString('en-US')}</span>}</button>}/>
+    {right && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{right}</div>}
+  </div>;
 }
 
 /* `contacts` / `setContacts` come from the app (so a workflow prompt can create a contact);
@@ -2540,7 +2549,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     <div ref={springRoot} style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, overflow:'hidden', position:'relative'}}>
       <RecordToolbar inset="page" views={visibleViews} activeViewId={activeViewId} onSelectView={setActiveViewId} searchPlaceholder={recordSearchLabel({noun:typeNoun('contacts', 'lead')})}
         viewControls={<>
-          <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
+          <ViewSettingsButton iconOnly onClick={()=>setAllViewsOpen(true)}/>
           <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}
             canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>
         </>}
@@ -2727,5 +2736,5 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   );
 }
 
-Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, viewRowsOf, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
+Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, viewRowsOf, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, SubTabsRow, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
   TableSettingsModal, MergeColumnsModal, isMergedKey, mergedOf, ViewSettingsDrawer, ConfirmOverwriteModal, SaveAsCopyModal, applyFilters, countAppliedFilters, EMPTY_FILTERS});

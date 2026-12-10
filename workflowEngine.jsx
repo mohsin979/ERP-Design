@@ -4587,20 +4587,21 @@ function PendingMoveChip({dealId, pending}){
    filters) opens a compact list over the right side: each violation's record, workflow and required
    action, with Resolve. Violations can't be dismissed; closing the list dismisses nothing.
    The button, for the pipelines in view (`pipelines`): hidden when no enabled workflow applies;
-   disabled when one does but there are no violations; otherwise enabled, with the count. */
+   disabled when one does but there are no violations; otherwise enabled, with the count. Icon-only since
+   2026-12-10 (the warning and the count; "Workflow Violations" the tooltip). */
 const violationsAvailable = (ctx, object, pipelines) => !!ctx && applicableWorkflows(ctx.data, object, pipelines).length > 0;
 function ViolationsButton({active, onClick, object = 'deals', pipelines}){
   const ctx = useWorkflowEngineCtx();
   if(!violationsAvailable(ctx, object, pipelines)) return null;
   const n = dealViolations(ctx, object, pipelines).length;
   if(!n) return (
-    <button className="hof-press" disabled aria-disabled="true" title="No workflow violations" style={{...toolbarButton, border:`1px solid ${T.border}`, background:'#fff', color:T.gray400, fontWeight:500, cursor:'default'}}>
-      <Icon name="warning" size={13} color={T.gray400}/> Workflow Violations
+    <button className="hof-press" disabled aria-disabled="true" data-tip="No workflow violations" aria-label="No workflow violations" style={{...TOOL_ICON_BUTTON, border:`1px solid ${T.border}`, cursor:'default'}}>
+      <Icon name="warning" size={15} color={T.gray400}/>
     </button>
   );
   return (
-    <button className="hof-press" onClick={onClick} aria-pressed={active} style={{...toolbarButton, border:`1px solid ${VIOLATION_TONE.border}`, background: active ? VIOLATION_TONE.bg : '#fff', color:T.red, fontWeight:500}}>
-      <Icon name="warning" size={13} color={T.red}/> Workflow Violations
+    <button className="hof-press" onClick={onClick} aria-pressed={active} data-tip="Workflow Violations" aria-label={`Workflow Violations (${n})`} style={{...TOOL_ICON_BUTTON, width:'auto', padding:'0 8px', border:`1px solid ${VIOLATION_TONE.border}`, background: active ? VIOLATION_TONE.bg : '#fff'}}>
+      <Icon name="warning" size={15} color={T.red}/>
       {n > 0 && <PopCount n={n} style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff', fontSize:11, fontWeight:700,
         display:'inline-flex', alignItems:'center', justifyContent:'center'}}/>}
     </button>

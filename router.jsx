@@ -57,6 +57,8 @@ function parseRoute(hash){
   if(!p) return r;
   const object = routeKeyOf(ROUTE_REC_SLUG, p);
   if(object){ r.page = object; if(x) r.record = {id:x, mode: y === 'full' ? 'full' : 'panel'}; if(!r.record || r.record.mode !== 'full') r.tab = null; return r; }
+  // The old Templates page (two tabs until 2026-12-10) opens the page its tab became.
+  if(p === 'settings' && x === 'templates'){ r.page = r.tab === 'quoteTemplates' ? 'settings.quoteTemplates' : 'settings.emailTemplates'; r.tab = null; return r; }
   if(p === 'settings'){ r.page = x ? 'settings.' + (routeKeyOf(ROUTE_SETTINGS_SLUG, x) || routeCamel(x)) : 'settings'; return r; }
   if(p === 'reports'){ r.page = ['reports', ...rest.slice(2)].join('.'); return r; }
   r.page = routeKeyOf(ROUTE_PAGE_SLUG, p) || p;

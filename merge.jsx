@@ -194,7 +194,8 @@ const mergeOrdinal = (i) => MERGE_ORDINALS[i] || `No. ${i + 1}`;
 const mergeChip = (label) => <span style={{display:'inline-flex', alignItems:'center', height:20, padding:'0 8px', borderRadius:9999, fontSize:11.5, fontWeight:500, whiteSpace:'nowrap',
   color:WF_TONES.neutral.color, background:WF_TONES.neutral.bg, flexShrink:0}}>{label}</span>;
 
-/* ── Merge Cases ── a button beside Workflow Violations (far right of the filters), with the count;
+/* ── Merge Cases ── a button beside Workflow Violations (far right of the filters): the merge icon and
+   the count, its name the tooltip (icon-only since 2026-12-10);
    it opens the cases as a dropdown — clicking a case opens its merge review. Hidden when there are none. */
 function MergeCasesButton({object}){
   const hub = useRecordHub();
@@ -211,9 +212,9 @@ function MergeCasesButton({object}){
   return (
     <span style={{position:'relative', display:'inline-flex'}} onMouseDown={e=>e.stopPropagation()}>
       {cases.length > 0 && (
-        <button className="hof-press" onClick={()=>setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-haspopup="menu"
-          style={{...toolbarButton, background: menuOpen ? T.headerBg : '#fff', color:T.attioText, fontWeight:500}}>
-          <Icon name="merge" size={13} color={T.attioText}/> Merge Cases
+        <button className="hof-press" onClick={()=>setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-haspopup="menu" data-tip="Merge Cases" aria-label={`Merge Cases (${cases.length})`}
+          style={{...TOOL_ICON_BUTTON, width:'auto', padding:'0 8px', background: menuOpen ? T.headerBg : '#fff'}}>
+          <Icon name="merge" size={15} color={T.attioText}/>
           <PopCount n={cases.length} style={{minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.attioText, color:'#fff', fontSize:11, fontWeight:700,
             display:'inline-flex', alignItems:'center', justifyContent:'center'}}/>
         </button>

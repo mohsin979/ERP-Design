@@ -376,10 +376,10 @@ const SCOPED_PERMISSION_KEYS = [...STANDARD_PERMISSIONS.filter(a => !a.unscoped)
 // A scoped permission, always complete: on, a Type, and a Permission Life only where it applies.
 /* `unassigned` (Records only, 2026-11-26): "+ Unassigned <records>" — the Type also covers records with
    no owner. All <records> covers them already, so it's kept only beside Their / Their Team. */
-/* `extra` (2026-12-01): `associated` — View Associated Records, on a record type's View only: the Type
-   also covers records associated with a record the person may view (associatedSeen). It doesn't matter
-   with All. Saved before as Linked to their Customers (`linked`) or On a Deal with their Customers
-   (`sameDeal`) — both read as it. */
+/* `extra` (2026-12-01): `associated` — View Associated Records, on a record type's View and (2026-12-10,
+   Mohsin) on each tool's and Payment Plans' View: the Type also covers records associated with a record
+   the person may view (associatedSeen). It doesn't matter with All. Saved before as Linked to their
+   Customers (`linked`) or On a Deal with their Customers (`sameDeal`) — both read as it. */
 const scopedPermission = (on, scope = 'own', life = 'reassigned', unassigned = false, extra = {}) => ({on:!!on, scope, life: scope === 'all' ? null : (life || 'reassigned'),
   ...(unassigned && scope !== 'all' ? {unassigned:true} : {}),
   ...(extra && extra.associated && scope !== 'all' ? {associated:true} : {})});
@@ -423,10 +423,13 @@ function normalizeObjectPermissions(o){
    record's owner, as the Object's own. None saved yet → mirroring the Object's (as Payment Plans
    followed the record's Edit before). Without View the record's payment plans and every
    accounting figure from them (Accounting properties, cash KPIs and statistics) don't show. */
+/* View Associated Records on View (2026-12-10): kept as saved; none saved — the record type's own, as it mirrors its View. */
+const scopedMirror = (v, fallback, viewTick) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, viewTick ? keptExtra(v) : {})
+  : scopedPermission(fallback.on, fallback.scope, fallback.life, false, viewTick ? keptExtra(fallback) : {});
 function normalizeAccountingPermissions(a, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned) : scopedPermission(fallback.on, fallback.scope, fallback.life, false);
+  const scoped = scopedMirror;
   const cur = a || {};
-  return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
+  return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
 }
 /* Create on Tools and Payment Plans has a Type too (2026-11-26): Their / Their Team / All records
    (+ Unassigned) and a Permission Life, by the record it's created on. One saved before as on / off
@@ -435,14 +438,14 @@ const scopedCreate = (v, fallbackOn) => v && v.scope ? scopedPermission(v.on, v.
 /* An Object's Tools: saved ones as they are; none yet → mirroring the Object's own Create / View /
    Edit / Delete (Tools on). Calls: Create only. */
 function normalizeToolPermissions(t, std){
-  const scoped = (v, fallback) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned) : scopedPermission(fallback.on, fallback.scope, fallback.life, false);
+  const scoped = scopedMirror;
   return {enabled: t ? t.enabled !== false : true,
     ...Object.fromEntries(PERMISSION_TOOLS.map(tool => {
       const cur = (t || {})[tool.key] || {};
       /* Emails (a tool since 2026-12-01): none saved yet — sending follows the record's View, as anyone
          who saw a record could email it before; the rest mirror the record's own. */
       const create = tool.key === 'emails' && !cur.create ? scopedPermission(std.view.on, std.view.scope, std.view.life, std.view.unassigned) : scopedCreate(cur.create, std.create.on);
-      return [tool.key, tool.createOnly ? {create} : {create, view:scoped(cur.view, std.view), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.delete)}];
+      return [tool.key, tool.createOnly ? {create} : {create, view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.delete)}];
     }))};
 }
 /* ── Beyond Records ── one shape for everything with Create / View / Edit / Delete: Create on /
@@ -649,8 +652,10 @@ function recordOwners(object, record, withHistory){
    a record the person may view — by that record type's own View Type, or one step further through an
    associated record of a type whose View has View Associated Records too (a customer's leads through
    its deals; a customer on the same deal as theirs). Associations: a deal's and a customer's leads, a
-   customer's deals; from the engine's one list of every record, rebuilt when it changes. Tools' and
-   Payment Plans' View follow it (toolCan, paymentTermsCan): on, they cover what's seen this way. */
+   customer's deals; from the engine's one list of every record, rebuilt when it changes. Each tool's
+   and Payment Plans' View has the tick of its own (2026-12-10, Mohsin — toolCan, paymentTermsCan):
+   ticked, it covers that tool's items on what's seen this way; it sits within the record type's
+   (withViewFloor). */
 let ASSOC_INDEX = {src:null, map:new Map()};
 const assocKey = (object, id) => `${object}:${String(id)}`;
 const assocIndex = () => {
@@ -703,9 +708,11 @@ function toolCan(object, record, tool, action){
   if(!p) return false;
   // Create: by the record it's created on, where it has a Type (one without — on / off).
   if(action === 'create' && !p.scope) return !!p.on;
-  // View follows the record type's View Associated Records.
-  return permissionCovers(p, object, record, action) || (action === 'view' && !!p.on && viewAssociatedOn(object) && associatedSeen(object, record));
+  return permissionCovers(p, object, record, action) && toolAssociatedWithin(p, object, record);
 }
+/* A tool's or Payment Plans' View Associated Records (2026-12-10) reaches only as far as the record
+   type's: a record seen through the tick needs the record type's View to have it too. */
+const toolAssociatedWithin = (p, object, record) => !p.associated || permissionCoversBase(p, object, record, 'view') || viewAssociatedOn(object);
 /* ── Access beyond tools ── each check: no acting user (nothing registered) → allowed. Create needs
    only to be on; a check without the item ("may they view any?") needs only the permission on;
    with the item, its Type is checked against its owner — the record's owner, or the item's
@@ -789,7 +796,7 @@ const paymentTermsCan = (action, object, record) => {
   const p = o && o.enabled && o.accounting && o.accounting[action];
   if(!p) return false;
   if(!record || (action === 'create' && !p.scope)) return !!p.on;
-  return permissionCovers(p, object, record, action) || (action === 'view' && !!p.on && viewAssociatedOn(object) && associatedSeen(object, record));
+  return permissionCovers(p, object, record, action) && toolAssociatedWithin(p, object, record);
 };
 // May see accounting figures at all (any record): cash KPIs and statistics show only then.
 const accountingViewAny = () => !ACCESS_ON() || ADMIN_RECORD_OBJECTS.filter(workspaceHasType).some(o => paymentTermsCan('view', o));
@@ -1153,6 +1160,17 @@ const withTeamViewTools = (permissions) => { if(!permissions) return permissions
   ['contacts', 'deals', 'customers'].forEach(o => { const p = next[o]; if(!p || !p.tools) return;
     next[o] = {...p, tools:{...p.tools, ...Object.fromEntries(TEAM_VIEW_TOOLS.filter(k => p.tools[k]).map(k => [k, {...p.tools[k], view:teamScope()}]))}}; });
   return next; };
+/* Each tool's and Payment Plans' View has its own View Associated Records (2026-12-10, Mohsin); before,
+   they followed the record type's. A CRM saved before takes it once (`toolAssociated`, app.jsx) where
+   they followed it — the record type's View with View Associated Records, or All — so no one sees
+   less; it can then be unticked tool by tool. */
+const withToolAssociated = (permissions) => { if(!permissions) return permissions;
+  const next = {...permissions}, tick = (p) => p && p.on && p.scope !== 'all' ? {...p, associated:true} : p;
+  ADMIN_RECORD_OBJECTS.forEach(o => { const p = next[o]; if(!p || !p.view || !p.view.on || !(p.view.scope === 'all' || p.view.associated)) return;
+    next[o] = {...p,
+      ...(p.tools ? {tools:Object.fromEntries(Object.entries(p.tools).map(([k, g]) => [k, g && typeof g === 'object' && g.view ? {...g, view:tick(g.view)} : g]))} : {}),
+      ...(p.accounting && p.accounting.view ? {accounting:{...p.accounting, view:tick(p.accounting.view)}} : {})}; });
+  return next; };
 /* The Team Lead and Sales Professional presets as defined on 2026-11-17, in a CRM saved before
    (once — `presetDefaults`, app.jsx): the preset's own matrix; its users keep theirs. */
 const PRESET_DEFAULTS_VERSION = 1;
@@ -1432,7 +1450,8 @@ function UsersTeamsSettings({data, setData}){
 /* `scopeTabs` ({items:[{id, name}], active, onSelect}, 2026-11-27 — the Templates pages' All / My /
    Team / Company-wide): pills in the view pills' place, choosing which rows the page lists; the view
    itself stays the page's (its columns, filters, sort, Layout Settings and Save View). */
-function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, place, children}){
+/* `subTabs` (2026-12-10): a row of filled tabs under the first row — Email Templates' folders (contacts.jsx SubTabsRow). */
+function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, subTabs, place, children}){
   const makeDefault = (v, i) => makeRecordView(v.id, v.name, columns, {filters:v.filters || {nodes:[]}, sort:v.sort || null, isDefault:i === 0,
     ...(board ? {pipelineId:v.pipelineId || board.defaultPipelineId, ...(board.cardSettings ? {cardSettings:board.cardSettings.defaults()} : {})} : {})});
   /* A default view added later (`addOnce`, e.g. Quotes → Signed): views saved before it get it once
@@ -1507,9 +1526,9 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
           padding is cancelled so the toolbar and grid run flush to the Settings navigation. */}
       <div ref={springRoot} style={{display:'flex', flexDirection:'column', position:'relative', flex:1, minHeight:0, ...(inset === 'settings' ? {margin:`${flushTop ? -12 : 0}px -16px -16px`} : {minWidth:0, overflow:'hidden'})}}>
         {/* The one record toolbar (contacts.jsx), as on Contacts. */}
-        <RecordToolbar inset={inset} primaryViews={inset === 'settings' && !!flushTop && !searchOnly} views={searchOnly ? [] : scopeTabs ? scopeTabs.items : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={scopeTabs ? scopeTabs.active : activeViewId} onSelectView={scopeTabs ? scopeTabs.onSelect : setActiveViewId} searchPlaceholder={recordSearchLabel(schema)}
+        <RecordToolbar inset={inset} primaryViews={inset === 'settings' && !!flushTop && !searchOnly} views={searchOnly ? [] : scopeTabs ? scopeTabs.items : visibleViews} oneRow={!!searchOnly} searchInRow={!!searchOnly} activeViewId={scopeTabs ? scopeTabs.active : activeViewId} onSelectView={scopeTabs ? scopeTabs.onSelect : setActiveViewId} searchPlaceholder={recordSearchLabel(schema)} subTabs={searchOnly ? null : subTabs} moreNoun={scopeTabs ? 'Tabs' : 'Views'}
           viewControls={savedViews && <>
-            <ViewSettingsButton onClick={()=>setAllViewsOpen(true)}/>
+            <ViewSettingsButton iconOnly onClick={()=>setAllViewsOpen(true)}/>
             {saveView && <SaveViewMenu dirty={dirty} onSaveCopy={()=>setShowSaveAsCopy(true)} onSaveExisting={()=>setConfirmOverwrite(true)}
               canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>}
           </>}
@@ -2468,23 +2487,24 @@ function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave
        Team; Create ticks View (Their).
    One level down the same holds inside Tools and Payment Plans: each tool's Create, Edit and Delete
    within that tool's View, and the tool's View within the record type's View (Calls' Create within
-   the record type's View). Pipelines' moves count as the record type's. View Associated Records stays
-   View's own (it widens View only). */
+   the record type's View). Pipelines' moves count as the record type's. View Associated Records widens
+   View only; a tool's or Payment Plans' (2026-12-10) sits within the record type's — ticking it ticks
+   the record type's, unticking the record type's unticks theirs. */
 const FLOOR_RANK = {own:0, team:1, all:2};
 const FLOOR_KEYS = ['edit', 'delete', 'merge', 'assign', 'createAssociated'];
 // Does `a` cover everything `b` reaches?
 const floorCovers = (a, b) => !b || !b.on || (!!a && !!a.on && (a.scope === 'all' || (b.scope !== 'all' && FLOOR_RANK[a.scope] >= FLOOR_RANK[b.scope]
-  && (!b.unassigned || !!a.unassigned) && (b.life !== 'removed' || a.life === 'removed'))));
+  && (!b.unassigned || !!a.unassigned) && (!b.associated || !!a.associated) && (b.life !== 'removed' || a.life === 'removed'))));
 // `b` within `a` (narrowed where it was wider; off when `a` is off).
 const floorNarrow = (b, a) => { if(!b || !b.on || floorCovers(a, b)) return b; if(!a || !a.on) return {...b, on:false};
   const scope = a.scope === 'all' ? b.scope : b.scope === 'all' || FLOOR_RANK[b.scope] > FLOOR_RANK[a.scope] ? a.scope : b.scope;
   const life = b.life === 'removed' && (a.scope === 'all' || a.life === 'removed') ? 'removed' : 'reassigned';
-  return {...scopedPermission(true, scope, life, !!b.unassigned && (a.scope === 'all' || !!a.unassigned)), ...(b.associated ? {associated:true} : {})}; };
+  return scopedPermission(true, scope, life, !!b.unassigned && (a.scope === 'all' || !!a.unassigned), {associated:!!b.associated && (a.scope === 'all' || !!a.associated)}); };
 // `a` widened to cover `b` (ticked, at `b`'s reach, when it was off).
 const floorWiden = (a, b) => { if(!b || !b.on || floorCovers(a, b)) return a;
   const base = a && a.on ? a : {on:true, scope:b.scope === 'all' ? 'own' : b.scope, life:'reassigned'};
   const scope = b.scope === 'all' || FLOOR_RANK[b.scope] > FLOOR_RANK[base.scope] ? b.scope : base.scope;
-  return {...scopedPermission(true, scope, base.life === 'removed' || b.life === 'removed' ? 'removed' : 'reassigned', !!base.unassigned || !!b.unassigned), ...(a && a.associated ? {associated:true} : {})}; };
+  return scopedPermission(true, scope, base.life === 'removed' || b.life === 'removed' ? 'removed' : 'reassigned', !!base.unassigned || !!b.unassigned, {associated:!!(a && a.associated) || !!b.associated}); };
 const floorScoped = (p) => p && (p.scope ? p : {...p, scope:'all'});   // a Create kept as on / off reaches every record
 /* `what`: what was clicked — {key} for the record type's own (view, create, edit …, movePipelines,
    stage:<pipeline>), {tool, key}, {plans:true, key}. */
@@ -2526,8 +2546,8 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
   const accounting = v.accounting || normalizeAccountingPermissions(null, v);
   const setTool = (tool, key, patch) => change({tool, key}, o => ({...o, tools:{...o.tools, [tool]:{...o.tools[tool], [key]:applyPermission(o.tools[tool][key], key, patch)}}}));
   // Edit is a card of its own (2026-11-26): its Type and Permission Life, then — once ticked — its options, in the one card.
-  /* View's extra tick (2026-12-01, Mohsin): View Associated Records — on the record type's View only;
-     its tools' and payment plans' View follow it. */
+  /* View's extra tick (2026-12-01, Mohsin): View Associated Records — on the record type's View, and
+     (2026-12-10, Mohsin) on each tool's and Payment Plans' View, within the record type's. */
   const viewExtra = {key:'associated', label:'View Associated Records'};
   const withViewExtra = (a) => a.key === 'view' ? {...a, extraTick:viewExtra} : a;
   const standard = STANDARD_PERMISSIONS.filter(a => a.key !== 'edit').map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}));
@@ -2589,7 +2609,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
         </div>
         {tools.enabled && PERMISSION_TOOLS.map(tool => (
           <PermissionTable key={tool.key} title={tool.label} obj={obj} idKey={`${obj.key}-${tool.key}`}
-            rows={toolActionsOf(tool).map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            rows={toolActionsOf(tool).map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
             value={tools[tool.key]} set={(key, patch)=>setTool(tool.key, key, patch)} unassigned/>
         ))}
         {/* Accounting: the record's Payment Plans (its Accounting tab), by the record's owner. */}
@@ -2597,7 +2617,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Accounting</span>
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
           rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
-            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => ({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
           value={accounting} set={(key, patch)=>change({plans:true, key}, o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>
       </>)}
@@ -2765,7 +2785,7 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat, children, u
                     </div>
                     <label onClick={flip} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: fixed ? T.gray400 : T.attioText, cursor: fixed ? 'default' : 'pointer', minHeight:22}}>
                       <span style={{display:'flex', opacity: fixed ? .5 : 1}}><RowCheckbox checked={ticked} onChange={flip}/></span>Unassigned {obj.plural}</label>
-                    {/* A row's `extraTick` (2026-12-01, the Case Manager): Linked to their Customers / On a Deal with their Customers. */}
+                    {/* A row's `extraTick` (2026-12-01, the Case Manager): View Associated Records — a record type's View, a tool's, Payment Plans'. */}
                     {a.extraTick && (() => { const k = a.extraTick.key, on2 = on && (p.scope === 'all' || !!p[k]), flip2 = () => !fixed && set(a.key, {[k]:!p[k]});
                       return <label onClick={flip2} style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color: fixed ? T.gray400 : T.attioText, cursor: fixed ? 'default' : 'pointer', minHeight:22}}>
                         <span style={{display:'flex', opacity: fixed ? .5 : 1}}><RowCheckbox checked={on2} onChange={flip2}/></span>{a.extraTick.label}</label>; })()}
@@ -3278,4 +3298,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, accessAs, permsOfUser, userAdminCan, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
