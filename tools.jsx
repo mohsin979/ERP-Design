@@ -71,7 +71,7 @@ function ToolPanel({page, entry, creating, onClose, onCreated}){
   const onUpdate = (id, patch) => hub.update(object, recordId, id, patch);
   const title = entry ? page.label : creating;
   return (
-    <PageSidePanel title={title} onClose={onClose}
+    <PageSidePanel width={PANEL_DETAIL} title={title} onClose={onClose}
       menuItems={record ? [{label:`Open ${HUB_NOUN[object]}`, onClick:()=>hub.openRecord(object, recordId, 'panel')}] : undefined}>
       {!entry && (
         <div style={{padding:'4px 20px 16px', borderBottom:`1px solid ${T.border}`}}>
@@ -725,7 +725,7 @@ function TasksBoardPage(){
           onDone={(id, target)=>{ setAdding(false); if(id){ setPanel({ref:{object:target.object, recordId:target.id, actId:id}}); hub.toast('Task added'); } }}/>}
         </div>
         {panel && (
-          <PageSidePanel title={(openEntry && openEntry.act.title) || 'Task'}
+          <PageSidePanel width={PANEL_DETAIL} title={(openEntry && openEntry.act.title) || 'Task'}
             onClose={()=>setPanel(null)} menuItems={openEntry ? [{label:`Open ${HUB_NOUN[openEntry.object]}`, onClick:()=>hub.openRecord(openEntry.object, openEntry.recordId, 'panel')}] : undefined}>
             <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
               {openEntry ? <RecordAccessCtx.Provider value={{object:openEntry.object, record:openEntry.record}}>

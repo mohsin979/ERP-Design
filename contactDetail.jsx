@@ -18,6 +18,9 @@
    The open workspace tab is in the address on the full page (router.jsx useRouteRecordTab,
    2026-11-30: #/crm/<branch>/leads/<id>/full?tab=emails); the record lists keep the open record.
 
+   Floating tabs (2026-12-10): every tab but Overview can be pulled out of the row into a window
+   above the page, with everything it opens inside it (FloatingTabWindow, WorkspaceTabPane).
+
    The body (header, quick actions, Summary/activity section, Contact Properties) is a single
    component rendered in both, so the two can't drift apart. Layout follows the Attio record
    page; styling is the product's own. */
@@ -477,18 +480,57 @@ function ReferralsTab({object, record, q}){
   return <AssociatedRecords columns={REFERRAL_COLUMNS} rows={rows} q={q} empty="No referrals yet" onOpen={(r)=>hub.openRecord(r.object, r.recordId, 'full')}/>;
 }
 
-/* `more`: the bar's "<n> More" — semibold, no icon, a chevron, and no underline (it isn't a tab). */
-function WorkspaceTab({tab, active, onClick, more, open}){
+/* Pulling a tab out of the row (2026-12-10, Mohsin — floating tabs): press a tab and drag it; past
+   a few pixels a lifted copy follows the pointer (as the board's card) and the tab dims in the row;
+   let go outside the row and `onDragOut(id, point)` floats it there; let go inside, or Escape, and
+   nothing happens. A plain click still opens the tab. */
+function useTabPullOut(tab, onDragOut, barRef){
+  const [drag, setDrag] = React.useState(null);   // {x, y, dx, dy, out} while pulling
+  const moved = React.useRef(false);
+  const onPointerDown = (e) => {
+    if(!onDragOut || e.button !== 0) return;
+    const r = e.currentTarget.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    moved.current = false;
+    const outside = (x, y) => { const b = barRef && barRef.current ? barRef.current.getBoundingClientRect() : r;
+      return y > b.bottom + 10 || y < b.top - 10 || x < b.left - 10 || x > b.right + 10; };
+    const entry = {close:() => stop()};   // Escape while pulling: put it back
+    const move = (ev) => {
+      if(!moved.current){ if(Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+        moved.current = true; document.body.style.userSelect = 'none'; ESCAPE_STACK.push(entry); }
+      setDrag({x:ev.clientX, y:ev.clientY, dx:sx - r.left, dy:sy - r.top, out:outside(ev.clientX, ev.clientY)});
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', stop);
+      const i = ESCAPE_STACK.indexOf(entry); if(i >= 0) ESCAPE_STACK.splice(i, 1);
+      document.body.style.userSelect = ''; setDrag(null);
+      setTimeout(() => { moved.current = false; }, 0);   // after the click this pointer-up may cause
+    };
+    const up = (ev) => { const pulled = moved.current && outside(ev.clientX, ev.clientY); stop(); if(pulled) onDragOut(tab.id, {x:ev.clientX, y:ev.clientY}); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', stop);
+  };
+  const ghost = drag && ReactDOM.createPortal(
+    <div aria-hidden="true" style={{position:'fixed', left:drag.x - drag.dx, top:drag.y - drag.dy, zIndex:200, pointerEvents:'none', display:'flex', alignItems:'center', gap:6,
+      padding:'8px 12px', background:'#fff', border:`1px solid ${T.border}`, borderRadius:8, transform:'scale(1.02)', fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap',
+      boxShadow: drag.out ? '0 14px 32px rgba(16,24,40,.18)' : '0 4px 12px rgba(16,24,40,.12)', transition:`box-shadow var(--hof-fast) var(--hof-out)`}}>
+      <Icon name={tab.icon} size={14} color={T.attioText}/>{tab.label}
+    </div>, document.body);
+  return {onPointerDown, pulled:() => moved.current, dragging:!!drag, ghost};
+}
+
+/* `more`: the bar's "<n> More" — semibold, no icon, a chevron, and no underline (it isn't a tab).
+   `onDragOut`: the tab can be pulled out of the row into a floating window (useTabPullOut). */
+function WorkspaceTab({tab, active, onClick, more, open, onDragOut, barRef}){
   const [h, setH] = React.useState(false);
   const line = React.useRef(null);
   useTabLine(line, active && !more);   // the underline glides to the tab opened (motion.jsx)
-  return (
-    <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
+  const pull = useTabPullOut(tab, onDragOut, barRef);
+  return (<>
+    <button onClick={(e)=>{ if(!pull.pulled()) onClick(e); }} onPointerDown={pull.onPointerDown} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{
         display:'flex', alignItems:'center', gap:6, padding:'12px 10px', border:'none', background:'transparent',
         cursor:'pointer', whiteSpace:'nowrap', fontSize:13, flexShrink:0, marginBottom:-1, position:'relative',
         color: active || open || more ? T.attioText : h ? T.gray800 : T.attioMuted, fontWeight: active || more ? 600 : 400,
-        borderBottom:'2px solid transparent',
+        borderBottom:'2px solid transparent', opacity: pull.dragging ? .35 : 1,
       }}>
       <span ref={line} aria-hidden="true" style={{position:'absolute', left:0, right:0, bottom:-2, height:2, background: active && !more ? T.attioText : 'transparent', pointerEvents:'none'}}/>
       {more ? <>{tab.label}<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'rotate(180deg)' : 'none', transition:'transform var(--hof-base) var(--hof-inout)'}}/></>
@@ -496,13 +538,14 @@ function WorkspaceTab({tab, active, onClick, more, open}){
           {/* An open workflow violation resolved in this tab (workflowEngine.jsx). */}
           <ViolationMark tab={tab.id}/></>}
     </button>
-  );
+    {pull.ghost}
+  </>);
 }
 
 /* The workspace's tab bar: as many tabs as fit, in order, and the rest under "<n> More" — a
    dropdown that opens the one picked. The open tab always stays in the bar. */
 const WORKSPACE_TAB_GAP = 2, WORKSPACE_MORE_W = 96;
-function WorkspaceTabBar({tabs, activeId, onPick}){
+function WorkspaceTabBar({tabs, activeId, onPick, onDragOut}){
   const barRef = React.useRef(null), measureRef = React.useRef(null);
   const [width, setWidth] = React.useState(0);
   const [widths, setWidths] = React.useState({});
@@ -534,7 +577,8 @@ function WorkspaceTabBar({tabs, activeId, onPick}){
   React.useEffect(()=>{ if(!more.length) setOpen(false); }, [more.length]);
   return (
     <div ref={barRef} style={{position:'relative', display:'flex', gap:WORKSPACE_TAB_GAP, padding:'0 12px', borderBottom:`1px solid ${T.border}`, flexShrink:0, minWidth:0}}>
-      {visible.map(t => <WorkspaceTab key={t.id} tab={t} active={t.id === activeId} onClick={()=>onPick(t.id)}/>)}
+      {/* Every tab but Overview can be pulled out into a floating window (2026-12-10). */}
+      {visible.map(t => <WorkspaceTab key={t.id} tab={t} active={t.id === activeId} onClick={()=>onPick(t.id)} onDragOut={t.id === 'overview' ? undefined : onDragOut} barRef={barRef}/>)}
       {more.length > 0 && (
         <div onMouseDown={e=>e.stopPropagation()} style={{position:'relative', flexShrink:0, display:'flex'}}>
           <WorkspaceTab tab={{id:'more', label:`${more.length} More`}} more open={open} onClick={()=>setOpen(o => !o)}/>
@@ -550,31 +594,21 @@ function WorkspaceTabBar({tabs, activeId, onPick}){
   );
 }
 
-/* Right-hand workspace: tabs, Search/Filter under list-type tabs, placeholder content. Its tab
-   state lives here, and the component stays mounted in both modes, so collapsing and
-   re-expanding returns to the same tab. Another record (a Deal) passes its own `tabs` and
-   `renderTab(tab, openTab, search)` for the tabs it fills itself (Overview, Customer Profile, Contacts);
-   the activity tabs work the same for any record (`contact` is the record: id, name, owner). */
-/* `activityViews` ({store, names, sources, schemaFor(tabId)}): the activity tabs get saved views,
-   search and filters (ActivityViewsArea, activityViews.jsx) over the record's own and associated
-   activity; without it they list the record's own activity, as before. */
-function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profiles, requestedTab, team, onUpdateActivity, onAddActivity, onReassignOwner, tabs:allTabs = recordWorkspaceTabs('contacts'), renderTab, activityViews}){
+/* One tab's content — the Overview's Highlights, the toolbar (search, Filters, Add) and what the tab
+   holds — with its own search, the form being added and the Tasks board / table. The workspace shows
+   the open tab with it, and each floating window its own tab (2026-12-10). `openTab(id)`: another tab
+   asked for from inside (a renderTab's link). `request`: a form to open as it shows ({adding, prefill,
+   nonce} — a workflow event's "Create Call task"); `onRequestDone` once opened. */
+function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, profiles, team, onUpdateActivity, onAddActivity, onReassignOwner, renderTab, activityViews, openTab,
+                           request, onRequestDone, taskView:taskViewIn, setTaskView:setTaskViewIn}){
   const hub = useRecordHub(), ra = useRecordAccess();
-  // The tabs in the order Layout Settings → Tab Settings gives the record type, hidden ones left out.
-  const tabObj = ra ? ra.object : 'contacts';
-  const tabs = arrangeRecordTabs(allTabs, (layoutPart(hub, `${tabObj}Layout`, 'overview', {company:((hub && hub.overviewSettings) || {})[tabObj] || null}) || {}).tabs);   // the person's Record Layout (layouts.jsx)
-  const [tabId, setTabId] = React.useState(requestedTab ? requestedTab.id : 'overview');
   const [q, setQ] = React.useState('');
-  // A hidden tab opened from elsewhere (a violation, a saved Customer Profile) still opens, and shows in the bar while open.
-  const tab = allTabs.find(t => t.id === tabId) || tabs[0];
-  // The open tab is in the address on the full page (router.jsx).
-  useRouteRecordTab(ra && ra.record ? ra.object : null, ra && ra.record ? String(ra.record.id) : null, tab.id);
-  const barTabs = tabs.some(t => t.id === tab.id) ? tabs : [...tabs, tab];
   // Activity tabs: the item being added (Note, Log Call, Task), if any, and what its form starts with.
   const [adding, setAdding] = React.useState(null);
   const [prefill, setPrefill] = React.useState(null);
-  // Tasks tab: the board or the table (TaskStatusBoard / TaskTable, tools.jsx).
-  const [taskView, setTaskView] = React.useState('board');
+  // Tasks tab: the board or the table (TaskStatusBoard / TaskTable, tools.jsx) — the workspace keeps the open tab's.
+  const [ownTaskView, setOwnTaskView] = React.useState('board');
+  const taskView = taskViewIn || ownTaskView, setTaskView = setTaskViewIn || setOwnTaskView;
   /* Overview: the record's Highlights, then its activity (what the Activity tab held — the full
      history, search, filters, views, Add). A request for the old Activity tab opens Overview. */
   const overview = tab.id === 'overview';
@@ -588,19 +622,10 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
     if(o === 'Start Meeting') return onStub(o);   // a live meeting from the record: not defined yet
     setAdding(o); setPrefill(start || null);
   };
-  /* Opening straight to a tab (e.g. Customer Profile right after saving one) — with a form open
-     when asked (`adding`, `prefill`: e.g. a workflow event's "Create Call task"). */
-  const pendingAdd = React.useRef(null);
-  const flushAdd = () => { const r = pendingAdd.current; if(r && r.id === tabId){ pendingAdd.current = null; pickAdd(r.adding, r.prefill); } };
-  React.useEffect(()=>{ setQ(''); setAdding(null); setPrefill(null); flushAdd(); }, [tabId]);
-  React.useEffect(()=>{
-    if(!requestedTab) return;
-    pendingAdd.current = requestedTab.adding ? requestedTab : null;
-    if(requestedTab.id !== tabId) setTabId(requestedTab.id); else flushAdd();
-  }, [requestedTab && requestedTab.nonce]);
-  return (
-    <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
-      <WorkspaceTabBar tabs={barTabs} activeId={tab.id} onPick={setTabId}/>
+  React.useEffect(()=>{ setQ(''); setAdding(null); setPrefill(null); }, [tab.id]);
+  // Opening straight to a form (after the reset above when the tab changed with it).
+  React.useEffect(()=>{ if(!request) return; pickAdd(request.adding, request.prefill); onRequestDone && onRequestDone(); }, [request && request.nonce]);
+  return (<>
       {overview && (
         <div style={{padding:'20px 24px 16px', flexShrink:0, borderBottom:`1px solid ${T.border}`}}>
           <RecordHighlights object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact} view={contact} acts={acts}
@@ -619,8 +644,8 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
           {isActivityTab && <><div style={{flex:1}}/><ActivityAddButton tabId={actTabId} onPick={pickAdd}/></>}
         </div>
       )}
-      {renderTab && renderTab(tab, setTabId, q) !== undefined ? (
-        <div style={{flex:1, minHeight:0, overflowY:'auto'}}>{renderTab(tab, setTabId, q)}</div>
+      {renderTab && renderTab(tab, openTab, q) !== undefined ? (
+        <div style={{flex:1, minHeight:0, overflowY:'auto'}}>{renderTab(tab, openTab, q)}</div>
       ) : tab.id === 'profile' ? (
         <div style={{flex:1, minHeight:0, overflowY:'auto'}}>
           <CustomerProfileTab contact={contact} profiles={profiles} onCall={()=>onCall && onCall(contact)}
@@ -664,6 +689,157 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
           <div style={{fontSize:13, color:T.gray400}}>Content for this tab hasn't been defined yet.</div>
         </div>
       )}
+  </>);
+}
+
+/* Floating tabs (2026-12-10, Mohsin): on a record's full page every tab but Overview can be pulled
+   out of the row (useTabPullOut) into a window above the page — the page behind stays usable. Several
+   at once, each its own tab's content (WorkspaceTabPane), and what the tab opens — an email or note
+   clicked, Add Note, Reply — opens inside it (activityCards.jsx PanelHostCtx), so one window can be
+   read while another is written in. The window: the tab's name in its header (dragged to move it)
+   and × (closes it — the tab goes back to its place in the row, not opened); resized from its edges
+   and corners, 360 × 280 at least, at most the screen under the app header, always on screen. The
+   windows and the side panels at the screen's edge take turns in front — the one clicked last
+   (activityCards.jsx useFrontOrder); Escape closes the one in front. It opens where the tab is let go, at
+   that tab's last size (each person's, in this browser — `hof-erp-tab-windows:<user>`). Leaving the
+   record — closing it, collapsing it to the side panel, another record, another page — closes them. */
+const TAB_WINDOW_MIN = {w:360, h:280}, TAB_WINDOW_DEFAULT = {w:640, h:520};
+const tabWindowBounds = () => ({left:0, top:APP_HEADER_H, right:window.innerWidth, bottom:window.innerHeight});
+const tabWindowClamp = (f) => { const B = tabWindowBounds();
+  const w = Math.max(Math.min(f.w, B.right - B.left), Math.min(TAB_WINDOW_MIN.w, B.right - B.left)), h = Math.max(Math.min(f.h, B.bottom - B.top), Math.min(TAB_WINDOW_MIN.h, B.bottom - B.top));
+  return {...f, w, h, x:Math.min(Math.max(f.x, B.left), B.right - w), y:Math.min(Math.max(f.y, B.top), B.bottom - h)}; };
+// A move or a resize from an edge or corner (`mode`: 'move', or n / s / e / w and the corners), by (dx, dy) from where it started.
+const tabWindowGesture = (f, mode, dx, dy) => { const B = tabWindowBounds(), cl = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+  if(mode === 'move') return {...f, x:cl(f.x + dx, B.left, B.right - f.w), y:cl(f.y + dy, B.top, B.bottom - f.h)};
+  let {x, y, w, h} = f; const right = f.x + f.w, bottom = f.y + f.h;
+  if(mode.includes('e')) w = cl(f.w + dx, TAB_WINDOW_MIN.w, B.right - f.x);
+  if(mode.includes('w')){ w = cl(f.w - dx, TAB_WINDOW_MIN.w, right - B.left); x = right - w; }
+  if(mode.includes('s')) h = cl(f.h + dy, TAB_WINDOW_MIN.h, B.bottom - f.y);
+  if(mode.includes('n')){ h = cl(f.h - dy, TAB_WINDOW_MIN.h, bottom - B.top); y = bottom - h; }
+  return {...f, x, y, w, h}; };
+const tabWindowSizesKey = () => { const me = typeof accessUser === 'function' ? accessUser() : null; return `hof-erp-tab-windows:${(me && me.id) || CURRENT_USER.email || 'me'}`; };
+const tabWindowSize = (id) => { try { const v = JSON.parse(localStorage.getItem(tabWindowSizesKey()) || '{}')[id]; if(v && v.w > 0 && v.h > 0) return v; } catch(e){} return TAB_WINDOW_DEFAULT; };
+const saveTabWindowSize = (id, w, h) => { try { const k = tabWindowSizesKey(), all = JSON.parse(localStorage.getItem(k) || '{}');
+  all[id] = {w:Math.round(w), h:Math.round(h)}; localStorage.setItem(k, JSON.stringify(all)); } catch(e){} };
+const TAB_WINDOW_CURSORS = {move:'grabbing', n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize', ne:'nesw-resize', sw:'nesw-resize', nw:'nwse-resize', se:'nwse-resize'};
+// The resize handles reach 4px outside the window, so its rounded corners never clip them.
+const TAB_WINDOW_OUT = -4, TAB_WINDOW_EDGE = 8, TAB_WINDOW_CORNER = 16;
+const TAB_WINDOW_HANDLES = [
+  ['n', {top:TAB_WINDOW_OUT, left:12, right:12, height:TAB_WINDOW_EDGE}], ['s', {bottom:TAB_WINDOW_OUT, left:12, right:12, height:TAB_WINDOW_EDGE}],
+  ['e', {right:TAB_WINDOW_OUT, top:12, bottom:12, width:TAB_WINDOW_EDGE}], ['w', {left:TAB_WINDOW_OUT, top:12, bottom:12, width:TAB_WINDOW_EDGE}],
+  ['nw', {top:TAB_WINDOW_OUT, left:TAB_WINDOW_OUT, width:TAB_WINDOW_CORNER, height:TAB_WINDOW_CORNER}], ['ne', {top:TAB_WINDOW_OUT, right:TAB_WINDOW_OUT, width:TAB_WINDOW_CORNER, height:TAB_WINDOW_CORNER}],
+  ['sw', {bottom:TAB_WINDOW_OUT, left:TAB_WINDOW_OUT, width:TAB_WINDOW_CORNER, height:TAB_WINDOW_CORNER}], ['se', {bottom:TAB_WINDOW_OUT, right:TAB_WINDOW_OUT, width:TAB_WINDOW_CORNER, height:TAB_WINDOW_CORNER}]];
+/* In front: the windows and the side panels at the screen's edge share one order, the one clicked last
+   in front (activityCards.jsx useFrontOrder) — `win.at` changing (the tab asked for again) brings it there too. */
+function FloatingTabWindow({win, tab, onClose, onChange, onResized, children}){
+  const root = React.useRef(null);
+  const [host, setHost] = React.useState(null);   // where its tab's side panels open (PanelHostCtx)
+  const live = React.useRef(null); live.current = {win, onClose};
+  const escape = React.useRef(null); if(!escape.current) escape.current = {close:() => live.current.onClose()};
+  // It grows from where the tab was let go, and fades away on closing (motion.jsx).
+  useExitGhost(root, [{opacity:1, transform:'scale(1)'}, {opacity:0, transform:'scale(.97)'}], 140);
+  React.useLayoutEffect(() => { const el = root.current; if(!el) return;
+    if(win.from) el.style.transformOrigin = `${Math.round(win.from.x - win.x)}px ${Math.round(Math.max(0, win.from.y - win.y))}px`;
+    motionAnimate(el, [{opacity:0, transform:'scale(.92)'}, {opacity:1, transform:'scale(1)'}], {duration:200, easing:MOTION.out}); }, []);
+  // Escape closes the one in front: its entry's place in the stack follows the order (useFrontOrder).
+  React.useEffect(() => { const entry = escape.current; ESCAPE_STACK.push(entry);
+    return () => { const i = ESCAPE_STACK.indexOf(entry); if(i >= 0) ESCAPE_STACK.splice(i, 1); }; }, []);
+  const front = useFrontOrder(true, true, escape.current, root);
+  React.useEffect(() => { front.raise(); }, [win.at]);
+  const gesture = (e, mode) => {
+    if(e.button !== 0) return; e.preventDefault(); e.stopPropagation(); front.raise();
+    const sx = e.clientX, sy = e.clientY, start = live.current.win, cursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none'; document.body.style.cursor = TAB_WINDOW_CURSORS[mode];
+    let last = null;
+    const move = (ev) => { last = tabWindowGesture(start, mode, ev.clientX - sx, ev.clientY - sy); onChange(last); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      document.body.style.userSelect = ''; document.body.style.cursor = cursor; if(last && mode !== 'move') onResized(last.w, last.h); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  };
+  return ReactDOM.createPortal(
+    <div ref={root} data-hof-tab-window="" role="dialog" aria-label={tab.label} onPointerDownCapture={front.raise}
+      style={{position:'fixed', left:win.x, top:win.y, width:win.w, height:win.h, zIndex:front.z || 72}}>
+      <div style={{position:'absolute', inset:0, background:'#fff', border:`1px solid ${T.border}`, borderRadius:12,
+        boxShadow:'0 18px 48px rgba(16,24,40,.18), 0 2px 8px rgba(16,24,40,.06)', display:'flex', flexDirection:'column', overflow:'hidden'}}>
+      <div onPointerDown={(e)=>gesture(e, 'move')} style={{display:'flex', alignItems:'center', gap:8, height:44, padding:'0 8px 0 14px', borderBottom:`1px solid ${T.border}`, flexShrink:0, cursor:'grab', userSelect:'none'}}>
+        <Icon name={tab.icon} size={14} color={T.attioText}/>
+        <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{tab.label}</span>
+        <button type="button" data-tip="Close" aria-label="Close" onPointerDown={e=>e.stopPropagation()} onClick={onClose} style={barIconBtn}><Icon name="close" size={13} color={T.gray600}/></button>
+      </div>
+      <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', position:'relative'}}>
+        <PanelHostCtx.Provider value={host}>{children}</PanelHostCtx.Provider>
+        <div ref={setHost} style={{position:'absolute', inset:0, pointerEvents:'none', zIndex:5}}/>
+      </div>
+      </div>
+      {TAB_WINDOW_HANDLES.map(([mode, at]) => <div key={mode} aria-hidden="true" data-hof-nohover="" onPointerDown={(e)=>gesture(e, mode)} style={{position:'absolute', zIndex:10, cursor:TAB_WINDOW_CURSORS[mode], ...at}}/>)}
+    </div>, document.body);
+}
+// Whether the record's workspace is showing — its full page (ContactDetail); collapsed to the side panel its floating tabs close.
+const DetailFullCtx = React.createContext(true);
+
+/* Right-hand workspace: tabs, Search/Filter under list-type tabs, placeholder content. Its tab
+   state lives here, and the component stays mounted in both modes, so collapsing and
+   re-expanding returns to the same tab. Another record (a Deal) passes its own `tabs` and
+   `renderTab(tab, openTab, search)` for the tabs it fills itself (Overview, Customer Profile, Contacts);
+   the activity tabs work the same for any record (`contact` is the record: id, name, owner). */
+/* `activityViews` ({store, names, sources, schemaFor(tabId)}): the activity tabs get saved views,
+   search and filters (ActivityViewsArea, activityViews.jsx) over the record's own and associated
+   activity; without it they list the record's own activity, as before. Its tabs can float
+   (FloatingTabWindow, above). */
+function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profiles, requestedTab, team, onUpdateActivity, onAddActivity, onReassignOwner, tabs:allTabs = recordWorkspaceTabs('contacts'), renderTab, activityViews}){
+  const hub = useRecordHub(), ra = useRecordAccess();
+  const full = React.useContext(DetailFullCtx), pageVisible = React.useContext(PageVisibleCtx);
+  // The tabs in the order Layout Settings → Tab Settings gives the record type, hidden ones left out.
+  const tabObj = ra ? ra.object : 'contacts';
+  const tabs = arrangeRecordTabs(allTabs, (layoutPart(hub, `${tabObj}Layout`, 'overview', {company:((hub && hub.overviewSettings) || {})[tabObj] || null}) || {}).tabs);   // the person's Record Layout (layouts.jsx)
+  const [tabId, setTabId] = React.useState(requestedTab ? requestedTab.id : 'overview');
+  // The floating tabs: {id, x, y, w, h, at — raised to the front when it changes, from — where it was let go}.
+  const [floating, setFloating] = React.useState([]);
+  const floatIds = floating.map(f => f.id);
+  const seq = React.useRef(0);
+  // A hidden tab opened from elsewhere (a violation, a saved Customer Profile) still opens, and shows in the bar while open.
+  const tab = (!floatIds.includes(tabId) && allTabs.find(t => t.id === tabId)) || tabs[0];
+  // The open tab is in the address on the full page (router.jsx).
+  useRouteRecordTab(ra && ra.record ? ra.object : null, ra && ra.record ? String(ra.record.id) : null, tab.id);
+  const rowTabs = tabs.filter(t => !floatIds.includes(t.id));
+  const barTabs = rowTabs.some(t => t.id === tab.id) ? rowTabs : [...rowTabs, tab];
+  const [taskView, setTaskView] = React.useState('board');
+  const [request, setRequest] = React.useState(null);   // a form to open as its tab shows (requestedTab.adding)
+  const front = (id) => setFloating(fs => fs.map(f => f.id === id ? {...f, at:++seq.current} : f));
+  const openTab = (id) => floatIds.includes(id) ? front(id) : setTabId(id);
+  // Pulled out of the row: a window where it was let go, at that tab's last size; the open tab gives way to the one before it.
+  const dragOut = (id, pt) => {
+    if(id === 'overview' || floatIds.includes(id) || !allTabs.some(t => t.id === id)) return;
+    const size = tabWindowSize(id);
+    setFloating(fs => [...fs, tabWindowClamp({id, w:size.w, h:size.h, x:pt.x - size.w / 2, y:pt.y - 20, at:++seq.current, from:pt})]);
+    if(id === tab.id){ const i = barTabs.findIndex(t => t.id === id), prev = barTabs[i - 1] || barTabs.find(t => t.id !== id); setTabId(prev ? prev.id : 'overview'); }
+  };
+  // Leaving the record closes them: collapsed to the side panel, another page, another record.
+  React.useEffect(()=>{ if(!full || !pageVisible) setFloating(fs => fs.length ? [] : fs); }, [full, pageVisible]);
+  React.useEffect(()=>{ setFloating(fs => fs.length ? [] : fs); }, [contact && contact.id]);
+  // Kept on screen when the browser window changes size.
+  React.useEffect(()=>{ if(!floating.length) return;
+    const on = () => setFloating(fs => fs.map(tabWindowClamp)); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, [floating.length > 0]);
+  /* Opening straight to a tab (e.g. Customer Profile right after saving one) — with a form open
+     when asked (`adding`, `prefill`: e.g. a workflow event's "Create Call task"). A floating tab
+     comes to the front with it. */
+  React.useEffect(()=>{
+    if(!requestedTab) return;
+    setRequest(requestedTab.adding ? requestedTab : null);
+    if(floatIds.includes(requestedTab.id)) front(requestedTab.id);
+    else if(requestedTab.id !== tabId) setTabId(requestedTab.id);
+  }, [requestedTab && requestedTab.nonce]);
+  const paneProps = {contact, acts, onStub, onCall, onCreateProfile, profiles, team, onUpdateActivity, onAddActivity, onReassignOwner, renderTab, activityViews, openTab, onRequestDone:()=>setRequest(null)};
+  return (
+    <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
+      <WorkspaceTabBar tabs={barTabs} activeId={tab.id} onPick={setTabId} onDragOut={full ? dragOut : undefined}/>
+      <WorkspaceTabPane tab={tab} {...paneProps} taskView={taskView} setTaskView={setTaskView} request={request && request.id === tab.id ? request : null}/>
+      {floating.map(f => { const t = allTabs.find(x => x.id === f.id); if(!t) return null;
+        return <FloatingTabWindow key={f.id} win={f} tab={t}
+          onClose={()=>setFloating(fs => fs.filter(x => x.id !== f.id))} onChange={(next)=>setFloating(fs => fs.map(x => x.id === f.id ? {...x, x:next.x, y:next.y, w:next.w, h:next.h} : x))}
+          onResized={(w, h)=>saveTabWindowSize(f.id, w, h)}>
+          <WorkspaceTabPane tab={t} {...paneProps} request={request && request.id === t.id ? request : null}/>
+        </FloatingTabWindow>; })}
     </div>
   );
 }
@@ -688,11 +864,10 @@ let DETAIL_GHOST = null;   // the still copy of a record shell closing in this v
 
 /* ── Record Owner profile ── opened from the Record Owner on a Contact, Deal or Customer; it
    slides in over the record (the record stays open behind it). Country, Language and Designation
-   are the user's own (Settings → Users & Teams); a user who hasn't set one shows a value fixed per
-   user (seeded from their name) until HRMS provides it. The statistics are calculated from the
-   CRM's records (USER_STATS, dashboard.jsx). */
-const OWNER_DESIGNATIONS = {'Super Admin':'Head of Sales', 'Admin':'Sales Manager', 'Team Lead':'Sales Team Lead', 'Team Lead SP':'Sales Team Lead', 'Head SP':'Head of Sales', 'Head CM':'Head of Case Management', 'Sales Professional':'Sales Consultant',
-  'Case Manager':'Case Manager', 'Petition Writer':'Petition Writer', 'Compliance':'Compliance Officer', 'Viewer':'Sales Associate', 'Visitor':'Visitor'};
+   are the user's own (Settings → Users & Teams); a user who hasn't set Country or Language shows a
+   value fixed per user (seeded from their name) until HRMS provides it. Designation is their own
+   from the start — their Permission Preset's name when they joined (2026-12-10; dataModel.jsx
+   migrateDataModel). The statistics are calculated from the CRM's records (USER_STATS, dashboard.jsx). */
 // A language each to start with (a Language property holds one or more), in the same five places so the draws don't move.
 const OWNER_LANGUAGES = ['Urdu', 'Arabic', 'Punjabi', 'Hindi', 'English'];
 const OWNER_COUNTRIES = ['Pakistan', 'United Arab Emirates', 'Pakistan', 'Canada', 'United Kingdom'];
@@ -705,13 +880,14 @@ function ownerProfileMock(name, user){
      what they set replaces the generated value — the draws still happen, in the same order. */
   const own = (user && user.profile) || {}, mine = (k, v) => own[k] != null ? own[k] : v;
   const language = mine('language', OWNER_LANGUAGES[rnd(0, OWNER_LANGUAGES.length - 1)]);
-  const designation = mine('designation', (user && OWNER_DESIGNATIONS[user.preset]) || 'Sales Consultant');
+  const designation = mine('designation', (user && user.preset) || '');
   const country = mine('country', OWNER_COUNTRIES[rnd(0, OWNER_COUNTRIES.length - 1)]);
-  return {language, designation, country, raw:{language, designation, country}};
+  // Full Name (2026-12-10) is a user property too: the user's own name.
+  return {language, designation, country, raw:{name:user ? user.name : name, language, designation, country}};
 }
 // The user-managed properties (editable in Settings → Users); the rest are system-generated, read-only.
 // The user-managed properties when none are passed (Settings → Properties → Users has them).
-const OWNER_EDITABLE_PROPERTIES = [{key:'country', label:'Country', type:'Country'}, {key:'language', label:'Language', type:'Language'}, {key:'designation', label:'Designation', type:'Single-Line Text'}];
+const OWNER_EDITABLE_PROPERTIES = [{key:'country', label:'Country', type:'Country'}, {key:'language', label:'Language', type:'Language'}, {key:'designation', label:'Designation', type:'Single Selection', options:[]}];
 /* An editable value in the panel's row, by its property's type: click to edit with the type's own
    control; a pick (Country, a selection, True / False) saves at once; the others save
    with Save or Enter (Esc cancels). An invalid value isn't saved — its error shows. */
@@ -848,7 +1024,9 @@ function PanelEditableValue({spec, display}){
 
 /* A user's profile: over a record (its Record Owner), or — `editable`, Settings → Users — with the
    User Properties (Country, Language, Designation and any added) edited in place, one field at a
-   time (`onSaveProfile(patch)`). Under them, the user's statistics; a statistic's trend opens in
+   time (`onSaveProfile(patch)`). `editable`: true, or `(key) => bool` — the properties this person
+   may edit (2026-12-10, usersTeams.jsx userPropEditCan); the rest read-only. Full Name is the
+   panel's title (edited in Edit User / Edit Profile), not a row. Under them, the user's statistics; a statistic's trend opens in
    the same panel. `user`: the user record (else looked up by `name`); `fixed`: over the page
    rather than a record. */
 function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfile, fixed, properties}){
@@ -870,7 +1048,8 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
   const users = (hub && hub.data && hub.data.users) || USER_DIRECTORY;
   const user = userProp || users.find(u => u.name === name || u.id === name) || USER_DIRECTORY.find(u => u.name === name || u.id === name) || null;
   const values = React.useMemo(() => ownerProfileMock(user ? user.name : name, user), [name, user]);
-  const props = properties || (hub && hub.data ? (hub.data.properties || []).filter(p => p.objectId === 'users' && !p.archived) : null) || OWNER_EDITABLE_PROPERTIES;
+  const props = (properties || (hub && hub.data ? (hub.data.properties || []).filter(p => p.objectId === 'users' && !p.archived) : null) || OWNER_EDITABLE_PROPERTIES).filter(p => p.key !== 'name');
+  const canEdit = (key) => typeof editable === 'function' ? !!editable(key) : !!editable;
   const valueOf = (p) => p.key in values.raw ? values.raw[p.key] : ((user && user.profile) || {})[p.key];
   const shown = Object.fromEntries(props.map(p => [p.key, formatPropertyValueOf(p, valueOf(p)) || '']));
   const data = useDashBusinessData(hub);
@@ -878,7 +1057,7 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
   return (
     <div role="dialog" aria-label={`${name} profile`} style={{
       // Opened on its own (`fixed`): the small side panel, under the app header (2026-11-27); over a record panel: that panel's width.
-      position: fixed ? 'fixed' : 'absolute', top: fixed ? APP_HEADER_H : 0, right:0, bottom:0, zIndex: fixed ? 90 : 5, width: fixed ? PANEL_SMALL : DETAIL_PANEL_W, maxWidth:'100%',
+      position: fixed ? 'fixed' : 'absolute', top: fixed ? APP_HEADER_H : 0, right:0, bottom:0, zIndex: fixed ? 90 : 5, width: fixed ? PANEL_XS : DETAIL_PANEL_W, maxWidth:'100%',
       transform: entered ? 'none' : 'translateX(100%)', transition:`transform ${DETAIL_MS}ms ${DETAIL_EASE}`,
       background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-12px 0 32px rgba(16,24,40,.10)', display:'flex', flexDirection:'column',
     }}>
@@ -894,7 +1073,7 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
             {props.map(p => (
               <div key={p.key} style={{display:'flex', alignItems:'baseline', gap:12, padding:'7px 0', borderBottom:`1px solid ${T.attioLine}`, minHeight:32}}>
                 <span style={{width:190, flexShrink:0, fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>{p.label}</span>
-                {editable
+                {canEdit(p.key)
                   ? <OwnerEditableValue prop={p} value={valueOf(p)} pencil="always" onSave={(v)=>onSaveProfile && onSaveProfile({[p.key]:v})}/>
                   : <span style={{fontSize:13, color: shown[p.key] ? T.attioText : T.attioFaint, minWidth:0, overflowWrap:'anywhere'}}>{shown[p.key] || '—'}</span>}
               </div>
@@ -1030,11 +1209,13 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
           {/* The minimum width only matters while collapsing (keeps content from squashing as it
               is clipped away); in full mode the workspace takes whatever width is available. */}
           <div style={{flex:1, minWidth: full ? 0 : 560, display:'flex'}}>
+            <DetailFullCtx.Provider value={full}>
             {workspace || <ContactWorkspace contact={contact} acts={acts} onStub={onStub} onCall={actions && actions.onCall}
               onCreateProfile={actions && actions.onCreateProfile}
               profiles={profiles} requestedTab={requestedTab}
               team={team} onUpdateActivity={onUpdateActivity} onAddActivity={onAddActivity} onReassignOwner={onReassignOwner}
               renderTab={actions && actions.renderTab} activityViews={activityViews}/>}
+            </DetailFullCtx.Provider>
           </div>
         </div>
       </div>
@@ -1046,4 +1227,4 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
   );
 }
 
-Object.assign(window, {ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});
+Object.assign(window, {ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, WorkspaceTabPane, FloatingTabWindow, DetailFullCtx, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});

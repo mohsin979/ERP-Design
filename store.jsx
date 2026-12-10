@@ -295,10 +295,40 @@ const APP_SAVED = (() => {
     return raw ? JSON.parse(raw, (k, v) => typeof v === 'string' && ISO_DATE_RE.test(v) ? new Date(v) : v) : null;
   } catch(e){ return null; }
 })();
+/* A person renamed (2026-12-10, Mohsin: "everywhere, past too" — usersTeams.jsx renameUser): this
+   branch's users take the Organization's name for them (by email), and wherever their old name was
+   written as a person — who did it, who a task is for, who organised, an owner change's from and to,
+   a colleague on Cc — it becomes the new one, in every slice, before anything reads them. A record's
+   own name is never touched; nor are sentences (a notification's text). Saved at once. */
+const RENAMED_PERSON_FIELDS = new Set(['by', 'assignee', 'organizer', 'host', 'from', 'to', 'cc', 'bcc', 'attendees', 'pointOfContact', 'createdBy', 'savedBy',
+  'recordedBy', 'reversedBy', 'connectedBy', 'ownerSetBy', 'ownerAssignedBy']);
+const RENAMED_AT_LOAD = (() => {
+  const s = APP_SAVED && APP_SAVED.settings;
+  if(!s || !Array.isArray(s.users)) return false;
+  const mail = (x) => String((x && x.email) || '').toLowerCase();
+  const org = new Map(((ORG_REGISTRY && ORG_REGISTRY.users) || []).filter(u => mail(u)).map(u => [mail(u), u]));
+  const names = {};
+  s.users.forEach(u => { const o = org.get(mail(u)); if(o && o.name && u.name && o.name !== u.name){ names[u.name] = o.name; u.name = o.name; } });
+  if(!Object.keys(names).length) return false;
+  (s.people || []).forEach(e => { const o = org.get(mail(e)); if(o && o.name && names[e.name] === o.name) e.name = o.name; });
+  const renamed = (v) => typeof v === 'string' && Object.prototype.hasOwnProperty.call(names, v) ? names[v] : v;
+  const walk = (o) => {
+    if(!o || typeof o !== 'object' || o instanceof Date) return;
+    if(Array.isArray(o)){ o.forEach(walk); return; }
+    Object.keys(o).forEach(k => { const v = o[k];
+      if(RENAMED_PERSON_FIELDS.has(k)){
+        if(typeof v === 'string'){ o[k] = renamed(v); return; }
+        if(Array.isArray(v)){ o[k] = v.map(renamed); o[k].forEach(walk); return; }
+      }
+      walk(v); });
+  };
+  Object.keys(APP_SAVED).forEach(k => walk(APP_SAVED[k]));
+  return true;
+})();
 const appStore = {...(APP_SAVED || {})};
 let appStoreTimer = null, appStoreCleared = false;
-// What was last saved (without its time): a store saved unchanged isn't written again.
-let appStoreBody = APP_SAVED ? JSON.stringify({...appStore, version:2}) : null;
+// What was last saved (without its time): a store saved unchanged isn't written again — one renamed at load is written.
+let appStoreBody = APP_SAVED && !RENAMED_AT_LOAD ? JSON.stringify({...appStore, version:2}) : null;
 function writeAppStore(){
   clearTimeout(appStoreTimer); appStoreTimer = null;
   if(appStoreCleared) return;
@@ -312,6 +342,7 @@ function persistSlice(name, value){
   appStore[name] = value;
   if(!appStoreTimer) appStoreTimer = setTimeout(writeAppStore, 120);
 }
+if(RENAMED_AT_LOAD) appStoreTimer = setTimeout(writeAppStore, 120);
 // Anything not yet written goes out before the page closes.
 window.addEventListener('beforeunload', () => { if(appStoreTimer) writeAppStore(); });
 // Stop saving (before the page reloads into a store rewritten outside the app).

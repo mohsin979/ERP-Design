@@ -279,7 +279,7 @@ function RecordExportMenu({object, onExport, style}){
         {importCan(object) && <MenuItem label="Import" onClick={()=>{ setOpen(false); setImporting(true); }}/>}
         {exportCan(object) && <MenuItem label="Export" onClick={()=>{ setOpen(false); onExport(); }}/>}
       </MenuShell>
-      {importing && <CreatePanelFrame title={`Import ${plural}`} onClose={()=>setImporting(false)} placement="fixed" width={PANEL_LARGE}>
+      {importing && <CreatePanelFrame title={`Import ${plural}`} onClose={()=>setImporting(false)} placement="fixed" width={panelWidth(760)}>
         <div style={{padding:20}}><ImportTab hub={hub} fixedObject={object} onDone={()=>setImporting(false)}/></div>
       </CreatePanelFrame>}
     </div>

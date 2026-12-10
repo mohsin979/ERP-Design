@@ -59,7 +59,7 @@ function PlaybookEditorPanel({playbook, onCancel, onSave}){
   const label = {fontSize:12.5, color:T.attioMuted};
   const sectionLabel = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
   return (
-    <CreatePanelFrame title={playbook ? 'Edit Playbook' : 'Add Playbook'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
+    <CreatePanelFrame title={playbook ? 'Edit Playbook' : 'Add Playbook'} onClose={onCancel} placement="fixed" width={PANEL_BUILDER} flush
       actions={<>
         <StSecondary label="Cancel" onClick={onCancel}/>
         <StCta label="Publish Playbook" disabled={!ok} onClick={save}/>

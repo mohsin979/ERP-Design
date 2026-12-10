@@ -216,13 +216,18 @@ const CUSTOMER_PROPERTY_SETUP = [
   {key:'phone',   label:'Phone Number',   type:'Phone Number',     onCreate:true, width:170},
 ];
 /* Users: the user-managed properties every user has (Settings → Users & Teams → a user) — more
-   can be added in Settings → Properties. The metrics beside them are system-generated. */
+   can be added in Settings → Properties. The metrics beside them are system-generated.
+   The user profile (2026-12-10, Mohsin): Full Name is one (the user's `name` — one name across the
+   Organization; required, can't be removed), and Designation a Single Selection — its options start
+   as the branch's Permission Presets' names (migrateDataModel). Who may edit which: Settings &
+   Administration → Users → Edit User and Edit Own Profile (usersTeams.jsx userPropEditCan). */
 const USER_PROPERTY_SETUP = [
+  {key:'name',        label:'Full Name',   type:'Single-Line Text', locked:true, mandatory:true},
   {key:'country',     label:'Country',     type:'Country'},
   {key:'language',    label:'Language',    type:'Language'},
-  {key:'designation', label:'Designation', type:'Single-Line Text'},
+  {key:'designation', label:'Designation', type:'Single Selection', options:[]},
 ];
-const userDefaultProperties = () => USER_PROPERTY_SETUP.map(p => ({...p, system:true, objectId:'users', onCreate:false, mandatory:false, locked:false}));
+const userDefaultProperties = () => USER_PROPERTY_SETUP.map(({locked = false, mandatory = false, ...p}) => ({...p, system:true, objectId:'users', onCreate:false, mandatory, locked}));
 const customerDefaultProperties = () => CUSTOMER_PROPERTY_SETUP.map(({onCreate = false, mandatory = false, locked = false, ...p}) => ({...p, system:true, objectId:'customers', onCreate, mandatory, locked}));
 const DEFAULT_PROPERTIES = () => [
   ...CONTACT_PROPERTIES.map(p => {
@@ -327,6 +332,19 @@ const migrateDataModel = (d0) => {
   }
   // Users' properties: the defined ones (saved ones as saved), then any added.
   properties = [...properties, ...userDefaultProperties().filter(up => !properties.some(p => p.objectId === 'users' && p.key === up.key))];
+  /* The user profile (2026-12-10, Mohsin), once (`userProfileV1`): Full Name first among the users'
+     properties; Designation a Single Selection whose options are the branch's Permission Presets'
+     names and any designation already given. */
+  if(d.userProfileV1 !== 1){
+    const given = (d.users || []).map(u => (u.profile || {}).designation).filter(v => typeof v === 'string' && v.trim());
+    const options = [...new Set([...(d.presets || []).map(x => x.name).filter(Boolean), ...given])];
+    properties = properties.map(p => p.objectId === 'users' && p.key === 'designation' && propertyTypeId(p.type) !== 'Single Selection' ? {...p, type:'Single Selection', options} : p);
+    const nameProp = properties.find(p => p.objectId === 'users' && p.key === 'name'), first = properties.findIndex(p => p.objectId === 'users');
+    if(nameProp && first >= 0){ const rest = properties.filter(p => p !== nameProp), at = rest.findIndex(p => p.objectId === 'users'); rest.splice(at < 0 ? rest.length : at, 0, nameProp); properties = rest; }
+  }
+  /* Every user has a designation of their own: one with none yet starts with their Permission
+     Preset's name — set once; a later preset change doesn't touch it (Mohsin 2026-12-10). */
+  const users = d.users && d.users.map(u => (u.profile || {}).designation != null || !u.preset ? u : {...u, profile:{...(u.profile || {}), designation:u.preset}});
   // Form Name and Form Submission Date, on each record type that doesn't have them yet.
   // (Not in a workspace whose template leaves them out — `noFormProperties`.)
   if(!d.noFormProperties) properties = [...properties, ...['contacts', 'deals', 'customers'].filter(has).flatMap(formRecordProperties).filter(fp => !properties.some(p => p.objectId === fp.objectId && p.key === fp.key))];
@@ -408,7 +426,7 @@ const migrateDataModel = (d0) => {
   // Settings → Defaults' currency is a code (was "AED — UAE Dirham"); the earlier default, PKR, is AED (decided 2026-11-11).
   const cur = d.defaults && d.defaults.currency;
   if(cur && !/^[A-Z]{3}$/.test(cur)) rest.defaults = {...d.defaults, currency:/^PKR/.test(cur) ? 'AED' : cur.slice(0, 3)};
-  return {...rest, objects, associations, properties, pipelines:withPropertyStages({properties, pipelines}).pipelines, profileForms, postponedOpen:true, closeDateDay:true, lostReasonProperty:true, notQualifiedReasonProperty:true, referredByProperty:true, sharedPropertiesV2:true, propertySet:PROPERTY_SET_VERSION, propertiesObjectId: has(d.propertiesObjectId) ? d.propertiesObjectId : null};
+  return {...rest, ...(users ? {users} : {}), userProfileV1:1, objects, associations, properties, pipelines:withPropertyStages({properties, pipelines}).pipelines, profileForms, postponedOpen:true, closeDateDay:true, lostReasonProperty:true, notQualifiedReasonProperty:true, referredByProperty:true, sharedPropertiesV2:true, propertySet:PROPERTY_SET_VERSION, propertiesObjectId: has(d.propertiesObjectId) ? d.propertiesObjectId : null};
 };
 
 /* Pipelines — one store for every Object's pipelines. Contacts' Types of Contact is the existing
@@ -1072,7 +1090,7 @@ function RecordTypePanel({data, objectId, onClose, onSave, records = {}}){
   useEscapeClose(onClose);
   // A side panel like the others (beneath the app header, title left, × right; Escape closes it), wide for its two columns.
   return (
-    <ContentSidePanel width={PANEL_LARGE} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_DOC} zIndex={100} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
         <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{flex:1, fontSize:15, fontWeight:600, color:T.attioText}}>{editing ? 'Edit Record' : 'Add Record'}</span>
           <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>

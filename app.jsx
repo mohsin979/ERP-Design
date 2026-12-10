@@ -415,14 +415,23 @@ function HeaderSearch(){
 }
 
 /* Profile ▾ — shortened name in the header, full details inside. Three clear sections: the
-   profile (name, email, Organization / Role, the Time Zone the CRM shows times in), then the menu. ⋯ → Go to Profile leads to the
-   person's ERP / HRMS profile (the header is ERP-scoped; not defined yet). The entries are not
-   defined yet and open the standard placeholder. (The Time Clock lives in the header.) */
+   profile (name, email, Organization, Designation, the Time Zone the CRM shows times in), then the
+   menu: Training (not defined yet — the standard placeholder), Settings, Sign Out. The ⋯ (2026-12-10,
+   Mohsin): Edit Profile — the person's own user properties, each as Edit Own Profile allows
+   (usersTeams.jsx UserEditPanel `self`; not there without it) — then Go to Profile (HRMS), the
+   person's HRMS profile (not defined yet). Designation was Role (their Permission Preset); Privacy
+   Policy is gone. (The Time Clock lives in the header.) */
 // `inCrm`: opened from the CRM's header — a time zone change reloads back into the CRM.
 function ProfileMenu({onStub, inCrm}){
   const [open, setOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
   const u = CURRENT_USER;
+  // The person's own user in the open CRM branch (whoever is acted as, while acting): their Designation, and Edit Profile.
+  const hub = useRecordHub(), me = hub && hub.data && typeof accessUser === 'function' ? accessUser() : null;
+  const mine = me && (hub.data.users || []).find(x => x.id === me.id);
+  const designation = mine ? ownerProfileMock(mine.name, mine).designation : '';
+  const mayEdit = !!mine && userPropEditAny(hub.data, mine);
   // Header shows a shortened, title-cased name ("Waleed Bi…"); the menu shows it in full.
   const titled = u.name.replace(/\b\w/g, c => c.toUpperCase());
   const short = titled.length > 9 ? `${titled.slice(0, 9)}…` : titled;
@@ -460,14 +469,15 @@ function ProfileMenu({onStub, inCrm}){
                         display:'flex', alignItems:'center', justifyContent:'center'}}>
                 <Icon name="moreDots" size={15} color={T.attioMuted}/>
               </button>
-              <MenuShell open={moreOpen} onClose={()=>setMoreOpen(false)} anchorRight width={180}>
-                <MenuItem label="Go to Profile" onClick={()=>go('Go to Profile')}/>
+              <MenuShell open={moreOpen} onClose={()=>setMoreOpen(false)} anchorRight width={200}>
+                {mayEdit && <MenuItem label="Edit Profile" onClick={()=>{ setOpen(false); setMoreOpen(false); setEditing(true); }}/>}
+                <MenuItem label="Go to Profile (HRMS)" onClick={()=>go('Go to Profile (HRMS)')}/>
               </MenuShell>
             </div>
           </div>
           <div style={{marginTop:10}}>
             {prop('Organization', u.orgRole)}
-            {prop('Role', u.role)}
+            {prop('Designation', designation || u.role)}
             {/* The time zone the CRM shows times in for this person (Settings → Defaults' until changed). */}
             <div style={{display:'flex', alignItems:'center', gap:12, padding:'8px 0 0'}}>
               <span style={{width:96, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>Time Zone</span>
@@ -476,12 +486,13 @@ function ProfileMenu({onStub, inCrm}){
           </div>
         </div>
         <div style={{height:1, background:T.border, margin:'0 2px 4px'}}/>
-        {['Training', 'Privacy Policy'].map(l => <MenuItem key={l} label={l} onClick={()=>go(l)}/>)}
+        <MenuItem label="Training" onClick={()=>go('Training')}/>
         {/* Settings (2026-11-30; it was My Settings): in the CRM, its Settings — on Tools → Email, else the first page the person may open (settings.jsx openSettingsPage). */}
         {inCrm ? <MenuItem label="Settings" onClick={()=>{ setOpen(false); setMoreOpen(false); openSettingsPage(); }}/> : <MenuItem label="Settings" onClick={()=>go('Settings')}/>}
         <div style={{height:1, background:T.border, margin:'4px 2px'}}/>
         <MenuItem label="Sign Out" onClick={()=>{ setOpen(false); signOut(); }}/>
       </MenuShell>
+      {editing && mine && <UserEditPanel self data={hub.data} setData={hub.setData} user={mine} onClose={()=>setEditing(false)} onStub={onStub}/>}
     </div>
   );
 }
@@ -784,7 +795,9 @@ function App(){
     // The Migration branch's eight presets (2026-12-01; usersTeams.jsx withMigrationPresets), once, in the sample CRM — before the personas take theirs.
     const staff1 = SEED && loaded.migrationPresets !== 1 ? withMigrationPresets(staff0) : staff0;
     // Layouts & Views by role (2026-12-08; layouts.jsx LAYOUT_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
-    const staff = SEED && loaded.layoutTicks !== 1 ? withLayoutPresetTicks(staff1) : staff1;
+    const staff2 = SEED && loaded.layoutTicks !== 1 ? withLayoutPresetTicks(staff1) : staff1;
+    // The user profile's ticks by role (2026-12-10; usersTeams.jsx PROFILE_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
+    const staff = SEED && loaded.profileTicks !== 1 ? withProfilePresetTicks(staff2) : staff2;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -796,7 +809,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});

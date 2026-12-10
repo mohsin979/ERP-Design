@@ -63,8 +63,8 @@ const serviceRow = (s) => ({...s, createdBy:creatorOf(s), price:servicePrice(s),
 /* A side panel over the page (a service, a quote, an activity on the Tools pages): the Contact
    side panel's header — its title only, no subtitle (panels carry none) — its content scrolling
    below. `divided`: a separator under the header. Escape closes it. */
-// One width for every detail panel (DETAIL_SIDE_W): the small side panel, 2/3 of the screen (2026-11-27).
-const DETAIL_SIDE_W = PANEL_SMALL;
+// A detail panel's width to start with (DETAIL_SIDE_W): a form's, 560 (2026-12-10, as before 2026-11-27); a page shown in it, PANEL_DOC.
+const DETAIL_SIDE_W = PANEL_FORM;
 function PageSidePanel({title, onClose, menuItems, children, width = DETAIL_SIDE_W, divided}){
   useEscapeClose(onClose);
   return (

@@ -330,7 +330,7 @@ function RecordInfoModal({defaultRecord, onCancel, onSave}){
    above it. `mode` 'new' (`object` / `id`: the record it's for, when started from one) or 'edit'
    (`id`: the document). `onClose(saved)`: the saved document, or nothing (cancelled). Send Document
    saves it, then asks whom to send it to. */
-const DOC_PAGE_W = 880, DOC_PANEL_W = PANEL_LARGE;   // the large side panel (2026-11-27); the page narrows within it
+const DOC_PAGE_W = 880, DOC_PANEL_W = panelWidth(1360);   // the page and its tools beside it (2026-12-10, as before 2026-11-27); the page narrows within it
 function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
   const hub = useRecordHub();
   const existing = mode === 'edit' ? hub.documents.find(d => d.id === id) : null;
@@ -542,7 +542,7 @@ function DocumentsPage(){
         defaultViews={[{id:'docv-all', name:'All Documents', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['docv-draft', 'docv-sent'], {id:'docv-all', name:'All Documents'})}
         overlay={builder ? <DocumentBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); setFollow(saved.id); } }}/>
-          : open && <PageSidePanel title={open.number} onClose={()=>setOpenId(null)} menuItems={documentActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSend:setSending})}>
+          : open && <PageSidePanel width={PANEL_DOC} title={open.number} onClose={()=>setOpenId(null)} menuItems={documentActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSend:setSending})}>
             <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView doc={open}/></div>
           </PageSidePanel>}/>
       {docBulk.bulkModal}

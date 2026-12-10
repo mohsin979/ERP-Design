@@ -495,7 +495,11 @@ function adminDefaults(all){
     pipelines: perObject(() => adminCrud(all)),
     importExport: {history:flag(all)},                                     // View All History
     defaults: {edit:flag(all), rates:flag(all)},                           // Edit Defaults (with Tasks and Office Meetings), Edit Exchange Rates
-    users: {add:flag(all), edit:scopedPermission(all, 'all'), deactivate:scopedPermission(all, 'all'), reactivate:scopedPermission(all, 'all'), delete:scopedPermission(all, 'all'),   // Reactivate User: its own tick (2026-12-01, decision 19)
+    /* Edit User and Edit Own Profile (2026-12-10, Mohsin): each with its property values — All
+       Properties, or the user properties ticked (`editProps`). One's own Full Name, Country and
+       Language to start with; an administrator's every property. */
+    users: {add:flag(all), edit:{...scopedPermission(all, 'all'), editProps:'all'}, editOwn:{on:true, editProps: all ? 'all' : ['name', 'country', 'language']},
+      deactivate:scopedPermission(all, 'all'), reactivate:scopedPermission(all, 'all'), delete:scopedPermission(all, 'all'),   // Reactivate User: its own tick (2026-12-01, decision 19)
       actAs:flag(false)},   // Act As (2026-12-01): no one's to start with — the Compliance preset's (a Super Admin may give it)
     permissions: {edit:scopedPermission(all, 'all')},                      // Edit Permissions (applying a preset with it)
     seats: {view:flag(all), assign:scopedPermission(all, 'all')},
@@ -1012,6 +1016,36 @@ const userAdminCan = (section, action, target) => {
   if(!target || action === 'add' || p.scope === 'all' || !('scope' in p)) return true;
   return !!ACCESS.user.teamId && target.teamId === ACCESS.user.teamId;
 };
+/* The user profile (2026-12-10, Mohsin): which of a user's properties (Full Name, Country, Language,
+   Designation and any added) this person may edit. Someone else's: Edit User (Their Team Users / All
+   Users) and its property values; their own: Edit Own Profile and its property values — All
+   Properties, or the ones ticked. */
+const editPropsCover = (p, key) => !!p && !!p.on && (!Array.isArray(p.editProps) || p.editProps.includes(key));
+const userPropEditCan = (target, key) => {
+  if(!ACCESS_ON()) return true;
+  const u = adminOf().users || {};
+  if(target && ACCESS.user && target.id === ACCESS.user.id) return editPropsCover(u.editOwn, key);
+  return userAdminCan('users', 'edit', target) && editPropsCover(u.edit, key);
+};
+/* The Migration presets' profile ticks (2026-12-10, Mohsin: "a sales professional and case manager would
+   only be able to edit their country and language, and they won't be able to even edit their full name"):
+   Edit Own Profile — Sales Professional and Case Manager their Country and Language; Team Lead SP, Head
+   SP, Head CM and Compliance their Full Name, Country and Language; Super Admin every property; Visitor
+   none. Edit User keeps its tick, with All Properties. Once (app.jsx `profileTicks`), the presets and
+   everyone on them; migrationPresets.js carries them. */
+const PROFILE_PRESET_TICKS = {'pp-super-admin':'all', 'pp-sales-pro':['country', 'language'], 'pp-case-manager':['country', 'language'],
+  'pp-team-lead':['name', 'country', 'language'], 'pp-head-sp':['name', 'country', 'language'], 'pp-head-cm':['name', 'country', 'language'],
+  'pp-compliance':['name', 'country', 'language'], 'pp-viewer':null};
+const withProfileTicks = (perms, ticks) => { const a = (perms && perms.admin) || {}, u = a.users || {};
+  return {...perms, admin:{...a, users:{...u, edit:{...(u.edit || {}), editProps:(u.edit || {}).editProps || 'all'},
+    editOwn: ticks == null ? {on:false, editProps:'all'} : {on:true, editProps:ticks === 'all' ? 'all' : [...ticks]}}}}; };
+function withProfilePresetTicks(people){
+  const byName = {};
+  const presets = (people.presets || []).map(p => { if(!(p.id in PROFILE_PRESET_TICKS)) return p; byName[p.name] = PROFILE_PRESET_TICKS[p.id]; return {...p, permissions:withProfileTicks(p.permissions, byName[p.name])}; });
+  return {...people, presets, users:(people.users || []).map(u => u.preset in byName ? {...u, permissions:withProfileTicks(u.permissions, byName[u.preset])} : u)};
+}
+const userPropKeys = (data) => ((data && data.properties) || []).filter(p => p.objectId === 'users' && !p.archived).map(p => p.key);
+const userPropEditAny = (data, target) => userPropKeys(data).some(k => userPropEditCan(target, k));
 // Changing a user's team: Edit User with All Users (2026-11-26).
 const userTeamChangeCan = (u) => userAdminCan('users', 'edit', u) && (!ACCESS_ON() || (((adminOf().users || {}).edit) || {}).scope === 'all');
 /* What a user would hold with a seat, their saved permissions uncapped (2026-12-01, the audit): a
@@ -1605,34 +1639,60 @@ const personName = (users, uid) => (users.find(u => u.id === uid) || {}).name ||
 const teamName = (teams, tid) => (teams.find(t => t.id === tid) || {}).name || '';
 
 /* ── Users ── the four status views; seat type and team are read from the seat and team records. */
-/* ── Edit User ── Users & Teams → a user's ⋯ → Edit User: the Edit contact panel (CreatePanelFrame +
-   RecordFields) with the User Properties (Country, Language, Designation and any added). Footer:
-   Cancel, Edit User in HRMS (placeholder until HRMS exists), Save Changes. */
+/* ── Edit User / Edit Profile ── Users & Teams → a user's ⋯ → Edit User, or the profile menu's ⋯ →
+   Edit Profile (one's own, `self`): the Edit contact panel (CreatePanelFrame + RecordFields) with the
+   User Properties — Full Name, Country, Language, Designation and any added (2026-12-10). The ones
+   this person may edit (userPropEditCan) are fields; the rest show their value, greyed. Footer:
+   Cancel, Edit User in HRMS (placeholder until HRMS exists; not on Edit Profile), Save Changes. */
 const saveUserProfileIn = (setData, id, patch) => setData(d => ({...d, users:d.users.map(u => u.id === id ? {...u, profile:{...(u.profile || {}), ...patch}} : u)}));
-function UserEditPanel({data, setData, user, onClose, onStub}){
+/* Renaming a person (2026-12-10, Mohsin: "everywhere, past too"): one name across the Organization —
+   the Organization's user and their employee in every People branch take it, then the page starts
+   over; each CRM branch, as it opens, renames them in its Users and wherever their name was written
+   as a person (store.jsx RENAMED_AT_LOAD). A name another user of this branch has isn't allowed: a
+   person's name is how their activity names them. */
+function renameUser(user, name){
+  const mail = String(user.email || '').toLowerCase(), same = (x) => !!x && (x.id === user.id || (!!mail && String(x.email || '').toLowerCase() === mail));
+  ORG_REGISTRY.people.forEach(pi => { const list = readStore(peopleStoreKey(pi.id));
+    if(Array.isArray(list) && list.some(same)) writeStore(peopleStoreKey(pi.id), list.map(e => same(e) ? {...e, name} : e)); });
+  reloadInto({users:orgUsers().map(u => same(u) ? {...u, name} : u)});
+}
+const userNameTaken = (data, user, name) => (data.users || []).some(u => u.id !== user.id && String(u.name || '').trim().toLowerCase() === name.trim().toLowerCase());
+function UserEditPanel({data, setData, user, onClose, onStub, self}){
   const hub = useRecordHub();
-  const fields = (data.properties || []).filter(p => p.objectId === 'users' && !p.archived).map(p => ({...p, required:!!p.mandatory}));
+  const fields = (data.properties || []).filter(p => p.objectId === 'users' && !p.archived)
+    .map(p => { const may = userPropEditCan(user, p.key); return {...p, required:may && !!p.mandatory, ...(may ? {} : {fixed:true})}; });
   const current = ownerProfileMock(user.name, user).raw;
   const initial = Object.fromEntries(fields.map(p => [p.key, p.key in current ? current[p.key] : (user.profile || {})[p.key]]));
   const [v, setV] = React.useState(() => emptyValues(fields, initial));
   const [tried, setTried] = React.useState(false);
   const set = (patch) => setV(x => ({...x, ...patch}));
+  const name = String(v.name || '').trim(), renamed = fields.some(p => p.key === 'name' && !p.fixed) && name && name !== user.name;
+  const taken = renamed && userNameTaken(data, user, name);
   const submit = () => {
     setTried(true);
-    if(Object.keys(formErrors(fields, v)).length) return;
-    saveUserProfileIn(setData, user.id, storedValues(fields, v));
-    hub && hub.toast('User saved');
+    if(taken || Object.keys(formErrors(fields, v)).length) return;
+    // Only what was changed is written (a value shown but never set stays unset).
+    const start = storedValues(fields, emptyValues(fields, initial)), now = storedValues(fields.filter(p => !p.fixed), v);
+    const patch = Object.fromEntries(Object.entries(now).filter(([k, x]) => k !== 'name' && JSON.stringify(x) !== JSON.stringify(start[k])));
+    if(Object.keys(patch).length) saveUserProfileIn(setData, user.id, patch);
+    if(renamed){
+      // Kept in Settings History (Users) before the page starts over: the rename is made as each branch loads, where no one watches.
+      if(typeof SH_APPEND === 'function' && typeof shEntry === 'function') SH_APPEND([shEntry('Users', [{what:`${user.name} · Full Name`, before:user.name, after:name}])]);
+      setTimeout(() => renameUser(user, name), 200); return;   // the rest is saved first; the page starts over in the new name
+    }
+    hub && hub.toast(self ? 'Profile saved' : 'User saved');
     onClose();
   };
   return (
-    <CreatePanelFrame title="Edit User" onClose={onClose} zIndex={130} actions={<>
+    <CreatePanelFrame title={self ? 'Edit Profile' : 'Edit User'} onClose={onClose} zIndex={130} actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
-      <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}>Edit User in HRMS <Icon name="externalLink" size={13} color={T.gray600}/></span>}
-        onClick={()=>onStub('Edit User in HRMS')}/>
+      {!self && <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}>Edit User in HRMS <Icon name="externalLink" size={13} color={T.gray600}/></span>}
+        onClick={()=>onStub('Edit User in HRMS')}/>}
       <StCta label="Save Changes" onClick={submit}/>
     </>}>
       <div style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr)', gap:16}}>
         <RecordFields fields={fields} values={v} set={set} optionsFor={(p)=>p.options || []} tried={tried}/>
+        {taken && tried && <div style={{fontSize:12, color:T.red}}>Another user already has this name.</div>}
       </div>
     </CreatePanelFrame>
   );
@@ -1879,7 +1939,8 @@ function UsersModule({data, setData, onStub, focus}){
         ...(canPerms ? [{label:'Edit Permissions', onClick:()=>setEditing(u)}] : []),
         ...(canNotif ? [{label:'Change Notification Preset', onClick:()=>setNotifUser(u)}] : []),
         // Change Seat: Assign Seats and Edit Permissions; Change Team: Edit User with All Users (2026-11-26).
-        ...(can('edit') ? [{label:'Edit User', onClick:()=>setEditingUser(u.id)}] : []),
+        // Edit User: any of their properties this person may edit — their own with Edit Own Profile (2026-12-10).
+        ...(userPropEditAny(data, u) ? [{label:'Edit User', onClick:()=>setEditingUser(u.id)}] : []),
         ...(u.status === 'Activated' && seatChangeCan(u) ? [{label:'Change Seat', onClick:()=>setChangingSeat(u)}] : []),
         ...(userTeamChangeCan(u) ? [{label:'Change Team', onClick:()=>setChangingTeam(u)}] : []),
         // A pending invite: send it again, or take it back (the person is removed before ever joining).
@@ -1902,7 +1963,7 @@ function UsersModule({data, setData, onStub, focus}){
         {/* Add user — the Contacts toolbar's icon-only + after Export (Users & Teams → Add users). */}
         {userAdminCan('users', 'add') && <NewButton label="New User" onClick={()=>setAddingUser(true)}/>}
       </>}>
-      {viewing && <OwnerProfilePanel key={viewing.id} name={viewing.id} user={viewing} editable={userAdminCan('users', 'edit', viewing)} fixed properties={data.properties.filter(p => p.objectId === 'users' && !p.archived)} onClose={()=>setViewingId(null)} onSaveProfile={(patch)=>saveProfile(viewing.id, patch)}/>}
+      {viewing && <OwnerProfilePanel key={viewing.id} name={viewing.id} user={viewing} editable={(key)=>userPropEditCan(viewing, key)} fixed properties={data.properties.filter(p => p.objectId === 'users' && !p.archived)} onClose={()=>setViewingId(null)} onSaveProfile={(patch)=>saveProfile(viewing.id, patch)}/>}
       {editingUser && data.users.some(u => u.id === editingUser) && <UserEditPanel data={data} setData={setData} user={data.users.find(u => u.id === editingUser)}
         onStub={onStub} onClose={()=>setEditingUser(null)}/>}
       {changingSeat && <ChangeSeatModal data={data} user={changingSeat} onClose={()=>setChangingSeat(null)}
@@ -2445,7 +2506,7 @@ function DeletePermissionPresetModal({data, preset, onCancel, onConfirm}){
 /* The permission editors' frame: a side panel like every other (beneath the app header, the title
    at the left and × at the right, Cancel and Save at the bottom; Escape closes it) — the large
    side panel for the permission tables (Permission | Type | Permission Life): PANEL_PERMISSIONS, 85 %
-   of the screen (2026-12-08; it was PANEL_LARGE). */
+   of the screen (2026-12-08), at most 1320 (2026-12-10). */
 function PermissionsDrawerFrame({title, onClose, onSave, children, note, canSave = true}){
   useEscapeClose(onClose);
   return (
@@ -3040,11 +3101,29 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
     if(tab === 'Pipelines') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => crudCard(A('pipelines', o), `${nounOf(o)} Pipelines`));
     if(tab === 'Import & Export') return ticks(A('importExport'), [['history', 'View All History']], 'Settings → Import & Export');
     if(tab === 'General') return ticks(A('defaults'), [['edit', 'Edit General Settings'], ['rates', 'Edit Exchange Rates']], 'Settings → General');
-    if(tab === 'Users') return <>
-      {scopedTable(A('users'), 'Users', 'Users', [['add', 'Add User'], ['edit', 'Edit User', true], ['deactivate', 'Deactivate User', true], ['reactivate', 'Reactivate User', true], ['delete', 'Delete User', true]])}
-      {scopedTable(A('permissions'), 'Permissions', 'Users', [['edit', 'Edit Permissions', true]])}
-      {ticks(A('users'), [['actAs', 'Act As User']], 'Act As')}
-    </>;
+    /* Users (2026-12-10, Mohsin: every user property with its own tick): Edit User is a card of its own —
+       Their Team Users / All Users, then (ticked) its property values, as Records → Edit's — and so is
+       Edit Own Profile, one's own properties. */
+    if(tab === 'Users'){ const uu = getAt(A('users')), userProps = ((hub && hub.data && hub.data.properties) || []).filter(p => p.objectId === 'users' && !p.archived);
+      const setUsers = (key, fn) => setPerms(p => { const next = copyMatrix(p); next.admin = next.admin || {}; next.admin.users = {...(next.admin.users || {})};
+        next.admin.users[key] = fn(next.admin.users[key] || {}); return next; });
+      const withProps = (cur, next) => cur.editProps !== undefined ? {...next, editProps:cur.editProps} : next;
+      return <>
+        {scopedTable(A('users'), 'Users', 'Users', [['add', 'Add User'], ['deactivate', 'Deactivate User', true], ['reactivate', 'Reactivate User', true], ['delete', 'Delete User', true]])}
+        <PermissionTable title="Edit User" obj={{key:'admin-users-edit', noun:'Users', plural:'Users'}} idKey="admin-users-edit" value={uu} rows={scopedRows([['edit', 'Edit User', true]])}
+          set={(key, patch)=>setUsers('edit', cur => withProps(cur, applyPermission(cur, key, patch)))}>
+          {(uu.edit || {}).on && !viewOnly && <EditOptions obj={{key:'admin-users-edit'}} value={{editProps:(uu.edit || {}).editProps}} properties={userProps}
+            onChange={(patch)=>setUsers('edit', cur => ({...cur, ...patch}))}/>}
+        </PermissionTable>
+        <PermissionTable flat title="Edit Own Profile" obj={{key:'admin-users-own', plural:'Edit Own Profile'}} idKey="admin-users-own" value={uu}
+          rows={[{key:'editOwn', label:() => 'Edit Own Profile', unscoped:true, allowed:!viewOnly}]}
+          set={(key, patch)=>setUsers('editOwn', cur => ({...cur, on:!!patch.on}))}>
+          {(uu.editOwn || {}).on && !viewOnly && <EditOptions obj={{key:'admin-users-own'}} value={{editProps:(uu.editOwn || {}).editProps}} properties={userProps}
+            onChange={(patch)=>setUsers('editOwn', cur => ({...cur, ...patch}))}/>}
+        </PermissionTable>
+        {scopedTable(A('permissions'), 'Permissions', 'Users', [['edit', 'Edit Permissions', true]])}
+        <React.Fragment key="admin-users-act-as">{ticks(A('users'), [['actAs', 'Act As User']], 'Act As')}</React.Fragment>
+      </>; }
     if(tab === 'Seats') return scopedTable(A('seats'), 'Seats', 'Users', [['view', 'View Seats'], ['assign', 'Assign Seats', true]]);
     if(tab === 'Teams') return ticks(A('teams'), ADMIN_CRUD.map(k => [k, `${k.charAt(0).toUpperCase() + k.slice(1)} Teams`]), 'Teams');
     if(tab === 'Permission Presets') return ticks(A('presets'), [['create', 'Create Presets'], ['edit', 'Edit Presets'], ['delete', 'Delete Presets']], 'Permission Presets');
@@ -3298,4 +3377,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});

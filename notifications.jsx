@@ -869,7 +869,7 @@ function HandoverPanel({n, onClose}){
   const line = (label, value) => <div style={{display:'flex', alignItems:'baseline', gap:12, padding:'8px 0', borderBottom:`1px solid ${T.attioLine}`}}>
     <span style={{width:110, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>{label}</span><span style={{fontSize:13, color:T.attioText, minWidth:0}}>{value}</span></div>;
   return (
-    <ContentSidePanel width={PANEL_SMALL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_DETAIL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>Handover</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
@@ -910,7 +910,7 @@ function NotificationPanelBody({n, onClose}){
   const ch = n.channels || {inApp:true}, title = notifTitle(n), link = target ? `Open ${notifNoun(target.object)}` : '';
   const label = (text) => <span style={{fontSize:12.5, fontWeight:500, color:T.gray600}}>{text}</span>;
   return (
-    <ContentSidePanel width={PANEL_SMALL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_DETAIL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
         <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>

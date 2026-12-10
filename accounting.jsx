@@ -772,7 +772,7 @@ function PaymentStructurePanel({initial, onCancel, onSave, heading, zIndex, sign
   const opened = React.useRef(JSON.stringify(plan)).current;
   const save = (freeze) => ok && (!isNew && JSON.stringify(plan) === opened ? onCancel() : onSave(def(), {freeze, quoteId:quoteId || undefined}));
   return (
-    <CreatePanelFrame title={heading || (isNew ? 'Add Payment Plan' : 'Edit Payment Plan')} onClose={onCancel} placement="fixed" width={PANEL_LARGE} zIndex={zIndex}
+    <CreatePanelFrame title={heading || (isNew ? 'Add Payment Plan' : 'Edit Payment Plan')} onClose={onCancel} placement="fixed" width={panelWidth(760)} zIndex={zIndex}
       headerActions={onFreeze && <button type="button" onClick={onFreeze} style={{...btnSecondarySm, display:'inline-flex', alignItems:'center', gap:6}}>
         <Icon name={frozen ? 'unfreeze' : 'freeze'} size={13} color={T.gray600}/>{frozen ? 'Unfreeze Plan' : 'Freeze Plan'}</button>}
       actions={<>
@@ -1288,10 +1288,10 @@ function RecordAccounting({object, record}){
         frozen={!!editingSchedule.frozen} onFreeze={planCan(editingSchedule, 'edit') ? ()=>freezePlan(editingSchedule.id, !editingSchedule.frozen) : null}
         heading={`Edit Payment Plan · ${editingSchedule.number || ''}`} onCancel={()=>setEditing(null)} onSave={editPlan}/>}
       {/* The quotation or document a plan was made from, as on Tools; an invoice. */}
-      {openedQuote && <PageSidePanel title={openedQuote.number} onClose={()=>setQuoteOpen(null)}>
+      {openedQuote && <PageSidePanel width={PANEL_DOC} title={openedQuote.number} onClose={()=>setQuoteOpen(null)}>
         <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument quote={openedQuote}/></div>
       </PageSidePanel>}
-      {openedDoc && <PageSidePanel title={openedDoc.number} onClose={()=>setDocOpen(null)}>
+      {openedDoc && <PageSidePanel width={PANEL_DOC} title={openedDoc.number} onClose={()=>setDocOpen(null)}>
         <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView doc={openedDoc}/></div>
       </PageSidePanel>}
       {openedInvoice && <InvoicePanel invoice={openedInvoice} onClose={()=>setInvoiceOpen(null)}/>}

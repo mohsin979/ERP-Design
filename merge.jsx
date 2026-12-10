@@ -294,7 +294,7 @@ function MergeReviewPanel({object, mergeCase, onClose}){
   const cols = `180px repeat(${recs.length}, minmax(160px, 1fr)) minmax(160px, 1fr)`;   // three records still fit the large panel at 1280px
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   return (
-    <CreatePanelFrame title="Review Merge" onClose={onClose} placement="fixed" width={PANEL_LARGE} zIndex={95}
+    <CreatePanelFrame title="Review Merge" onClose={onClose} placement="fixed" width={panelWidth(180 + (recs.length + 1) * 250 + 40)} zIndex={95}
       actions={<>
         <span style={{marginRight:'auto'}}><StSecondary label="Keep Separate" onClick={keepSeparate}/></span>
         <StSecondary label="Cancel" onClick={onClose}/>
@@ -372,7 +372,7 @@ function MergeRulesPanel({data, object, rules, onSave, onClose}){
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title="Merge Record" onClose={onClose} placement="fixed" zIndex={140}
+    <CreatePanelFrame width={PANEL_DETAIL} title="Merge Record" onClose={onClose} placement="fixed" zIndex={140}
       actions={<><StSecondary label="Cancel" onClick={onClose}/><StCta label="Save" onClick={save}/></>}>
       <div style={{display:'grid', gridTemplateColumns:cols, border:`1px solid ${T.border}`, borderRadius:10, overflow:'hidden'}}>
         <div style={head}>Property</div>
@@ -457,7 +457,7 @@ function SplitRecordPanel({object, entry, onClose}){
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center'};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title={`Split ${noun}`} onClose={onClose} placement="fixed" width={PANEL_LARGE} zIndex={95}
+    <CreatePanelFrame title={`Split ${noun}`} onClose={onClose} placement="fixed" width={panelWidth(720)} zIndex={95}
       actions={<><StSecondary label="Cancel" onClick={onClose}/><StCta label={`Split ${plural}`} onClick={split}/></>}>
       <div style={{display:'flex', flexDirection:'column', gap:16}}>
         <div style={{display:'flex', flexDirection:'column', border:`1px solid ${T.border}`, borderRadius:10}}>

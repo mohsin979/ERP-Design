@@ -229,7 +229,7 @@ function InvoicePanel({invoice, onClose, onDelete}){
   const note = invoice.status === 'archived' ? `Archived ${fmtQuoteDate(invoice.archivedAt)} · ${invoice.archivedReason === 'partial'
     ? `part payment of ${fmtMoney(invoice.received || 0, invoice.currency)} recorded; the balance has its own invoice` : `superseded by revision ${(invoice.archivedRevision || 1) + 1} of the plan`}` : '';
   return (
-    <PageSidePanel title={invoice.number} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
+    <PageSidePanel width={PANEL_DOC} title={invoice.number} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
       <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px', display:'flex', flexDirection:'column', gap:12}}>
         {note && <div style={{fontSize:12.5, color:T.attioMuted, padding:'8px 12px', borderRadius:8, background:T.headerBg}}>{note}</div>}
         <InvoiceDocument invoice={invoice}/>

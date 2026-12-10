@@ -216,7 +216,7 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 | Records / Properties / Pipelines | toggle, then Create · View · Edit · Delete. Properties and Pipelines are per record type. Edit or Delete ticks View. |
 | Import & Export | View All History (everyone sees their own) |
 | General | Edit General Settings; Edit Exchange Rates |
-| Users | Add User; Edit / Deactivate / Reactivate / Delete User (Their Team Users or All Users); Edit Permissions (Their Team or All); **Act As User** |
+| Users | Add User; Deactivate / Reactivate / Delete User (Their Team Users or All Users); **Edit User** (Their Team Users or All Users, with its property values — see 4.14); **Edit Own Profile** (with its property values — see 4.14); Edit Permissions (Their Team or All); **Act As User** |
 | Seats | View Seats; Assign Seats (Their Team or All) |
 | Teams | Create · View · Edit · Delete |
 | Permission Presets | Create · Edit · Delete |
@@ -280,6 +280,22 @@ Who may publish a list's views and a page's layout, and for whom. Edit Permissio
 - **Presets:** Super Admin, Compliance, Head SP, Head CM and Team Lead SP both; Sales Professional and Case Manager Personal; Visitor none — every place alike.
 
 ---
+
+### 4.14 User profile (Users → Edit User, Edit Own Profile)
+
+A user's properties: **Full Name**, **Country**, **Language**, **Designation**, and any user property added in Settings → Properties. Each one is edited only by someone who holds its tick.
+
+- **Edit User** (Edit Permissions → Settings & Administration → Users, a card of its own): someone else's properties. Type: Their Team Users or All Users. Once ticked, **Edit property values**: All properties, or Specific properties (each user property ticked). Picking Specific starts with every property ticked.
+- **Edit Own Profile** (a card of its own, below Edit User): one's own properties. One tick, then the same **Edit property values**: All properties or Specific properties.
+- **Where they apply:**
+  - The profile menu's **⋯ → Edit Profile**: one's own properties, by Edit Own Profile. Without Edit Own Profile, Edit Profile isn't in the menu.
+  - Users & Teams → a user's ⋯ → **Edit User**, and the user's profile panel (a user's name in the Users table): their properties, by Edit User. Edit User is offered when the person may edit at least one of that user's properties; for one's own row, by Edit Own Profile.
+  - A property the person may not edit is **shown read-only** (its value, greyed); it can't be changed there.
+- **Full Name** is required and can't be removed. It is one name across the Organization: changing it renames the person in every branch and in People, and everywhere their name was written as a person in the past (owner, who did an activity, organizer, host, assignee, point of contact, created by, …). A record's own name is never changed, nor are sentences already written (notification texts). A name another user of the branch already has isn't allowed. Each rename is kept in Settings History (Users · <name> · Full Name, before → after).
+- **Designation** is a Single Selection. Its options start as the branch's Permission Presets' names (editable in Settings → Properties). Each user starts with their preset's name, set once: a later preset change doesn't change it.
+- **The profile menu** shows Organization and **Designation** (it showed Role, the Permission Preset), the Time Zone, then Training, Settings and Sign Out. Its ⋯: **Edit Profile**, then **Go to Profile (HRMS)**.
+- **View Seat:** neither tick.
+- **The eight presets:** Edit User — Super Admin only, All Users, All properties. Edit Own Profile — Sales Professional and Case Manager: Country and Language (not their Full Name); Team Lead SP, Head SP, Head CM and Compliance: Full Name, Country and Language; Super Admin: all properties (Designation too); Visitor: none.
 
 ## 5. The eight presets (Migration branch)
 

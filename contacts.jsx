@@ -1825,7 +1825,7 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
   useEscapeClose(onClose);
   // A side panel like the others: beneath the app header, the title at the left and × at the right.
   return (
-    <ContentSidePanel width={PANEL_SMALL} zIndex={90} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_XS} zIndex={90} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
         <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{flex:1, fontSize:15, fontWeight:600, color:T.attioText}}>Layout Settings</span>

@@ -437,7 +437,7 @@ function ProfileFormFillPanel({contact, form, current, found = {}, onBack, onCan
   };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   return (
-    <CreatePanelFrame title={title || `${form.name} · ${contact.name}`} onClose={onCancel} more={false} actions={<>
+    <CreatePanelFrame width={PANEL_DETAIL} title={title || `${form.name} · ${contact.name}`} onClose={onCancel} more={false} actions={<>
       {onBack && <StSecondary label="Back" onClick={onBack}/>}
       <StSecondary label="Cancel" onClick={onCancel}/>
       <StCta label={primary} onClick={save}/>
@@ -998,7 +998,7 @@ function ProfileFormEditor({form, taken = [], onCancel, onSave}){
     );
   };
   return (
-    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
+    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_BUILDER} flush
       actions={<>
         {!ok && <span style={{flex:1, fontSize:12, color:T.attioMuted}}>{problems[0]}</span>}
         <StSecondary label="Cancel" onClick={onCancel}/>

@@ -496,7 +496,7 @@ function UserAccessPanel({userId, onClose, onSaved, crmUsers}){
     onSaved(crm.includes(ACTIVE_CRM.id) ? crmUsersToAdd(crmUsers) : []);
   };
   return (
-    <CreatePanelFrame title={isNew ? 'Add User' : 'Edit Access'} onClose={onClose} placement="fixed" actions={<>
+    <CreatePanelFrame width={PANEL_XS} title={isNew ? 'Add User' : 'Edit Access'} onClose={onClose} placement="fixed" actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
       <StCta label={isNew ? 'Add User' : 'Save Changes'} disabled={!ok} onClick={save}/>
     </>}>
@@ -596,7 +596,7 @@ function BranchPanel({label, module, branch, others, onClose, onSave}){
   const taken = others.some(x => (!branch || x.id !== branch.id) && x.name.trim().toLowerCase() === name.trim().toLowerCase());
   const ok = !!name.trim() && !taken && (!branch || name.trim() !== branch.name);
   return (
-    <CreatePanelFrame title={branch ? `Rename ${label} Branch` : `Add ${label} Branch`} onClose={onClose} placement="fixed" actions={<>
+    <CreatePanelFrame width={PANEL_XS} title={branch ? `Rename ${label} Branch` : `Add ${label} Branch`} onClose={onClose} placement="fixed" actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
       <StCta label={branch ? 'Save Changes' : 'Add Branch'} disabled={!ok} onClick={()=>onSave(name.trim(), branch)}/>
     </>}>

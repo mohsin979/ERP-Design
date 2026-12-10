@@ -960,7 +960,7 @@ function DashTaskPanel({hub, actId, onClose}){
   const entry = hubActivities(hub, 'task').find(e => e.act.id === actId) || null;
   const team = (hub.data.users || []).filter(u => u.status === 'Activated').map(u => u.name);
   return (
-    <PageSidePanel title={(entry && entry.act.title) || 'Task'}
+    <PageSidePanel width={PANEL_DETAIL} title={(entry && entry.act.title) || 'Task'}
       onClose={onClose} menuItems={entry ? [{label:`Open ${HUB_NOUN[entry.object]}`, onClick:()=>hub.openRecord(entry.object, entry.recordId, 'panel')}] : undefined}>
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
         {entry ? <RecordAccessCtx.Provider value={{object:entry.object, record:entry.record}}>

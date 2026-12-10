@@ -4696,7 +4696,7 @@ function OwnerAssignmentsPanel({violations, object, onClose}){
   const cell = {padding:'10px 12px', borderBottom:`1px solid ${T.border}`, minWidth:0, display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText};
   const head = {...cell, background:T.headerBg, fontSize:12, fontWeight:600, color:T.attioMuted};
   return (
-    <CreatePanelFrame title="Owner Assignments" onClose={onClose} placement="fixed" zIndex={95}
+    <CreatePanelFrame width={PANEL_DETAIL} title="Owner Assignments" onClose={onClose} placement="fixed" zIndex={95}
       actions={<StCta label="Approve" disabled={!rows.length} onClick={approve}/>}>
       <div style={{display:'flex', flexDirection:'column', gap:12}}>
         <div style={{width:240}}><FormSelect value={user || 'all'} options={[{value:'all', label:'All Users'}, ...users]} ariaLabel="Filter by owner" onChange={(v)=>setUser(!v || v === 'all' ? '' : v)}/></div>

@@ -454,7 +454,7 @@ function BookingPagePreview({link, onClose}){
     })();
     return () => { gone = true; }; }, []);
   return (
-    <PageSidePanel title="Booking Page" onClose={onClose}>
+    <PageSidePanel width={PANEL_DOC} title="Booking Page" onClose={onClose}>
       {doc == null ? <div style={{padding:24}}><SkeletonLines lines={6}/></div>
         : doc ? <iframe className="hof-fade-in-slow" title="Booking page" srcDoc={doc} sandbox="allow-scripts allow-forms" style={{flex:1, width:'100%', border:'none'}}/>
         : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>The booking page couldn’t be opened.</div>}

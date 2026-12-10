@@ -456,7 +456,7 @@ async function sendQuoteVia(hub, q){
 }
 
 /* ── The builder (new, or editing a draft) ── the creation side panel (CreatePanelFrame), the
-   large one (PANEL_LARGE) for its six steps, which run down their own column on the left; the step's content on the
+   builder width (PANEL_BUILDER, 1160) for its six steps, which run down their own column on the left; the step's content on the
    right — on Basics, under Record Type and the record when it isn't known (Tools → Quotes). */
 const QUOTE_STEPS = ['Basics', 'Services', 'Payment Plan', 'Terms & Conditions', 'E-Signature', 'Preview'];
 const priceOk = (v) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) >= 0;
@@ -623,7 +623,7 @@ function QuotePaymentFields({q, set, checks, referral, plans}){
     </div>
   </>);
 }
-const QUOTE_STEPPER_W = 200, QUOTE_PANEL_W = PANEL_LARGE;   // the large side panel (2026-11-27); the steps column and the step share it
+const QUOTE_STEPPER_W = 200, QUOTE_PANEL_W = PANEL_BUILDER;   // 1160 (2026-12-10, as before 2026-11-27); the steps column and the step share it
 /* A quote template as the quotation a customer would get (QuoteDocument), with sample details
    where a quote has its own: who it's for, its record, number and dates. */
 const sampleQuoteOf = (t) => ({...t, number:`Q-${new Date().getFullYear()}-0000`, title:t.title || t.name, object:'deals', recordId:null,
@@ -1215,7 +1215,7 @@ function QuotesPage(){
         adaptSaved={withoutStatusViews(['qv-draft', 'qv-sent', 'qv-signed'], {id:'qv-all', name:'All Quotes'})}
         overlay={newService ? <ServiceFormPanel onCancel={()=>setNewService(false)} onSave={(vals)=>publishSvc(null, (where) => { hub.setServices(ss => [...ss, {...newServiceRecord(vals), ...where}]); setNewService(false); hub.toast('Service published'); })}/>
           : builder ? <QuoteBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); showSaved(saved); } }}/>
-          : open && <PageSidePanel title={open.number}
+          : open && <PageSidePanel width={PANEL_DOC} title={open.number}
           onClose={()=>setOpenId(null)} menuItems={quoteActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSign:setSigning})}>
           <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument quote={open}/></div>
         </PageSidePanel>}/>

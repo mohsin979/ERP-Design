@@ -1174,16 +1174,24 @@ function TaskTimeLeft({a, style}){
 const CreatePanelCtx = React.createContext(null);   // {record: the Record Type section, ready: a record is chosen}
 // Where Reply / Forward open the composer: the area the email is shown in (else the CRM's right edge).
 const ComposeHostCtx = React.createContext(null);   // {compose(opts)}
-/* Side panel sizes (2026-11-27, Mohsin): every side panel is one of two widths, of the whole
-   screen — SMALL (2/3: every create / edit form and every viewer) or LARGE (3/4: the builders and
-   editors with several columns — quote, document, email, templates and a sequence's email, forms,
-   playbooks, permissions, merge, import, the payment plan). A panel's inner columns
-   share its width; nothing makes it wider. Spring's panels, the record's own side panel and the
-   Violation panel keep their own widths. The permission editors (Edit Permissions, a preset's) are a
-   bit wider, 85 % (2026-12-08, Mohsin: "expand a permission side panel a bit"). */
-const PANEL_SMALL = 'calc(100vw * 2 / 3)';
-const PANEL_LARGE = '75vw';
-const PANEL_PERMISSIONS = '85vw';
+/* Side panel sizes (2026-12-10, Mohsin: "comfortable side panel sizes"; it replaces the two
+   fractions of the screen of 2026-11-27 — two-thirds and three-quarters —, which stretched a short
+   form's fields across a wide screen and left a payment plan empty on its right): every side panel
+   is as wide as what it holds, in pixels, never wider than the screen allows (`panelWidth`). The
+   sizes, narrowest first: XS 480 (a few fields — Edit Access, Rename, the views drawer, an owner's
+   profile), FORM 560 (every create / edit form, Edit Profile / Edit User, the plain viewers), DETAIL
+   640 (an activity — its form and its detail —, a notification, a handover, the panels of rules and
+   matches), DOC 920 (what shows a page — a quote, document or invoice, a quote template's View, a quote
+   or document opened from a record's activity —, the record type, the booking page), BUILDER 1160 (several columns — the quote builder, the form and
+   playbook editors, Sequence Control's instance); the payment plan and Import 760 (the deposit's two
+   fields; the columns matched to properties), the email composer and template editors 1080, the document editor 1360, Review Merge
+   by its records. The permission editors: 85 % of the screen,
+   at most 1320 (2026-12-08: "expand a permission side panel a bit"). Spring's panels, the record's
+   own side panel and the Violation panel keep their own widths. A panel's inner columns share its
+   width; nothing makes it wider. Inside a floating tab the screen is the window. */
+const panelWidth = (px) => `min(${px}px, calc(100vw - 72px))`;
+const PANEL_XS = panelWidth(480), PANEL_FORM = panelWidth(560), PANEL_DETAIL = panelWidth(640), PANEL_DOC = panelWidth(920), PANEL_BUILDER = panelWidth(1160);
+const PANEL_PERMISSIONS = 'min(1320px, 85vw)';
 /* Where every side panel in the content area opens — creation forms and detail views alike:
    directly beneath the app header (the one with the Spring clock), down to the bottom of the
    window, at the right edge, over the page's own toolbar (search, filters, views). Rendered into
@@ -1195,19 +1203,69 @@ const APP_HEADER_H = 45;
 const PageVisibleCtx = React.createContext(true);
 /* Motion (2026-12-04, motion.jsx): every side panel slides in from the right (240 ms) and slides
    away (180 ms) — a still copy of it, as it closes. */
-function ContentSidePanel({width, zIndex = 80, style, children}){
-  const visible = React.useContext(PageVisibleCtx);
-  const root = React.useRef(null);
-  useExitGhost(root, [{transform:'translateX(0)'}, {transform:'translateX(100%)'}], 180);
-  return ReactDOM.createPortal(
-    <div ref={root} className="hof-panel-in" onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:APP_HEADER_H, right:0, bottom:0, width, maxWidth:'100%', zIndex, ...style, ...(visible ? {} : {display:'none'})}}>{children}</div>,
-    document.body);
+/* A floating record tab (2026-12-10, Mohsin; contactDetail.jsx FloatingTabWindow): what its tab
+   opens — an activity's side panel, a creation panel, the composer — opens inside the window, not at
+   the screen's edge (he reads an email in one window and writes a note in another). The window's
+   host element; the side panel widths (two-thirds, three-quarters …) are taken of the window. */
+const PanelHostCtx = React.createContext(null);
+/* While a record's tab floats, the floating windows and the side panels at the screen's edge take
+   turns in front (Mohsin, 2026-12-10): the one clicked last is in front — a window clicked comes over
+   the email being written, the email clicked goes back over the window — and one just opened is in
+   front. They share the z-indexes 71–79 in that order (the record page is 70, the Spring field 80;
+   menus and modals stay above them), and Escape closes the one in front. With no floating window,
+   side panels keep their own z-index and Escape order. */
+const FRONT_ORDER = (() => {
+  let seq = 0; const items = new Map(), subs = new Set();
+  const live = () => [...items.values()].some(v => v.window);
+  const ranked = () => [...items.entries()].sort((a, b) => a[1].at - b[1].at).map(([id]) => id);
+  // Escape: the slots the participants' entries hold in the stack, refilled back to front.
+  const escapeOrder = () => { if(!live()) return;
+    const mine = ranked().flatMap(id => items.get(id).escape).filter(e => ESCAPE_STACK.includes(e));
+    const slots = []; ESCAPE_STACK.forEach((e, i) => { if(mine.includes(e)) slots.push(i); });
+    slots.forEach((i, k) => { ESCAPE_STACK[i] = mine[k]; }); };
+  const changed = () => { escapeOrder(); subs.forEach(f => f()); };
+  return {
+    add(id, isWindow, escape){ items.set(id, {window:isWindow, at:++seq, escape:escape ? [escape] : []}); changed(); },
+    // A side panel's Escape entry is its owner's (useEscapeClose): the entries pushed since it mounted that no one else holds.
+    claim(id, before){ const it = items.get(id); if(!it) return; const taken = new Set([...items.values()].flatMap(v => v.escape));
+      it.escape = [...it.escape, ...ESCAPE_STACK.filter(e => !before.includes(e) && !taken.has(e))]; changed(); },
+    remove(id){ if(items.delete(id)) changed(); },
+    raise(id){ const it = items.get(id); if(!it || ranked().slice(-1)[0] === id) return; it.at = ++seq; changed(); },
+    z(id){ return live() && items.has(id) ? 71 + Math.min(ranked().indexOf(id), 8) : null; },
+    subscribe(f){ subs.add(f); return () => { subs.delete(f); }; },
+  };
+})();
+let frontSeq = 0;
+// `root`: its element — a click inside a frame of it (an email's preview) never reaches the page, so its taking focus counts as the click.
+function useFrontOrder(on, isWindow, escapeEntry, root){
+  const id = React.useMemo(() => ++frontSeq, []);
+  const [, tick] = React.useReducer(n => n + 1, 0);
+  React.useEffect(() => { if(!on) return;
+    const unsub = FRONT_ORDER.subscribe(tick), before = ESCAPE_STACK.slice();
+    FRONT_ORDER.add(id, isWindow, escapeEntry);
+    let gone = false; if(!isWindow) Promise.resolve().then(() => { if(!gone) FRONT_ORDER.claim(id, before); });   // once the owner's effects have run
+    const blur = () => setTimeout(() => { const a = document.activeElement; if(!gone && a && a.tagName === 'IFRAME' && root && root.current && root.current.contains(a)) FRONT_ORDER.raise(id); }, 0);
+    window.addEventListener('blur', blur);
+    return () => { gone = true; unsub(); FRONT_ORDER.remove(id); window.removeEventListener('blur', blur); }; }, [on]);
+  return {z:on ? FRONT_ORDER.z(id) : null, raise:() => FRONT_ORDER.raise(id)};
 }
-/* `width`: PANEL_SMALL, or PANEL_LARGE for a builder with several columns; `flush`: the body lays itself out (its own columns and scrolling). */
+function ContentSidePanel({width, zIndex = 80, style, children}){
+  const visible = React.useContext(PageVisibleCtx), host = React.useContext(PanelHostCtx);
+  const root = React.useRef(null);
+  const front = useFrontOrder(!host, false, null, root);
+  useExitGhost(root, host ? [{opacity:1}, {opacity:0}] : [{transform:'translateX(0)'}, {transform:'translateX(100%)'}], host ? 140 : 180);
+  const w = host && typeof width === 'string' ? width.replace(/vw/g, '%') : width;
+  return ReactDOM.createPortal(
+    <div ref={root} className="hof-panel-in" onMouseDown={e=>e.stopPropagation()} onPointerDownCapture={host ? undefined : front.raise}
+      style={{position: host ? 'absolute' : 'fixed', top: host ? 0 : APP_HEADER_H, right:0, bottom:0, width:w, maxWidth:'100%', zIndex: front.z != null ? front.z : zIndex, ...style,
+      ...(host ? {pointerEvents:'auto'} : {}), ...(visible ? {} : {display:'none'})}}>{children}</div>,
+    host || document.body);
+}
+/* `width`: PANEL_FORM to start with, else the size of what it holds (PANEL_DETAIL, PANEL_DOC …); `flush`: the body lays itself out (its own columns and scrolling). */
 /* Every creation panel opens in the same place (ContentSidePanel); `placement` and `more` are
    kept for their callers but no longer change it (the footer's ⋯ stub is gone). Escape closes it.
    `headerActions`: controls beside the close button (a Payment Plan's Freeze Plan). */
-function CreatePanelFrame({title, onClose, top, children, actions, placement, width = PANEL_SMALL, flush = false, more, zIndex, headerActions}){
+function CreatePanelFrame({title, onClose, top, children, actions, placement, width = PANEL_FORM, flush = false, more, zIndex, headerActions}){
   useEscapeClose(onClose);
   return (
     <ContentSidePanel width={width} zIndex={zIndex} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
@@ -1236,7 +1294,7 @@ function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Sa
   const ctx = React.useContext(CreatePanelCtx) || {};
   const ok = canSave && ctx.ready !== false;
   return (
-    <CreatePanelFrame title={title} onClose={onCancel} top={ctx.record} actions={<>
+    <CreatePanelFrame width={PANEL_DETAIL} title={title} onClose={onCancel} top={ctx.record} actions={<>
       <StSecondary label="Cancel" onClick={onCancel}/>
       <StCta label={primary} disabled={!ok} busy={busy} onClick={()=>ok && !busy && onSave()}/>
     </>}>
@@ -1631,8 +1689,10 @@ function remindColleague(hub, wfCtx, task, where){
    and opens on that record (its details, edits and comments go to it). */
 /* `acts`: what the tab lists (its filters and search applied); `allActs`: the record's whole activity —
    what an opened item reads (a call's notes, an email's thread), so a filter can't hide them. */
-// A record's activity opens in a side panel the size of every viewer (PANEL_SMALL, 2026-11-27).
-const ACTIVITY_SIDE_W = PANEL_SMALL;
+// A record's activity opens in a side panel a little wider than a form (640 — Mohsin 2026-11-19; again 2026-12-10).
+const ACTIVITY_SIDE_W = PANEL_DETAIL;
+// A quote or a document shows its page in the panel: the viewers' width, 920 (2026-12-10).
+const activitySideW = (a) => a && (a.type === 'quote' || a.type === 'document') ? PANEL_DOC : ACTIVITY_SIDE_W;
 function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, adding, setAdding, prefill, onUpdate, onAdd, onStub, onReassign, emptyText, recordOf}){
   const hub = useRecordHub();
   const type = ACTIVITY_TAB_TYPES[tabId];
@@ -1770,7 +1830,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
         const title = (ACTIVITY_TYPES[selected.type] || {}).label || 'Activity';
         const view = on && {...on.record, owner:userLabel(on.record.owner) || on.record.owner};
         return (
-          <PageSidePanel width={ACTIVITY_SIDE_W} title={title} onClose={()=>{ setSelectedId(null); setIntent(null); }}>
+          <PageSidePanel width={activitySideW(selected)} title={title} onClose={()=>{ setSelectedId(null); setIntent(null); }}>
             <DetailFooterCtx.Provider value={true}><DetailIntentCtx.Provider value={intent}><DetailPrimaryCtx.Provider value={primaryOf(selected)}>
               <div key={`${selected.id}:${intent || ''}`} style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
                 {!on ? <ActivityDetail key={selected.id} a={selected} contact={contact} team={team} acts={allActs || acts}
@@ -1811,4 +1871,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, APP_HEADER_H, PANEL_SMALL, PANEL_LARGE, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

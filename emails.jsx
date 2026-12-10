@@ -429,8 +429,8 @@ function EmailPreview({content, subject, unsubscribe}){
 /* An email's creation panel body: the fields on the left, the preview on the right (Brand's
    Email Signature split). `fileView` (useFileView, above): a file opened from its attachments
    shows in the Preview pane in the email's place — its name, Download, Close, then the file.
-   The panel is the large side panel (PANEL_LARGE); the two columns share it. */
-const EMAIL_PANEL_W = PANEL_LARGE;
+   The panel is 1080 wide (2026-12-10, as before 2026-11-27); the two columns share it. */
+const EMAIL_PANEL_W = panelWidth(1080);
 function EmailSplit({form, preview, fileView}){
   const file = fileView && fileView.file;
   const iconBtn = (icon, title, onClick) => <button type="button" title={title} aria-label={title} onClick={onClick}

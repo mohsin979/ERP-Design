@@ -103,7 +103,7 @@ function MetaMatchPanel({form, data, onClose, onSave}){
   const ready = Object.values(mapping).includes('name');
   const dirty = object !== (form.object || 'contacts') || JSON.stringify(mapping) !== JSON.stringify(form.mapping || {});
   return (
-    <PageSidePanel title={form.name} onClose={onClose}>
+    <PageSidePanel width={PANEL_DETAIL} title={form.name} onClose={onClose}>
       <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'8px 20px 20px'}}>
         {/* Creates: the record type, as a Marketing form's (forms.jsx). */}
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'6px 0 14px'}}>

@@ -306,7 +306,7 @@ function FormEditorPanel({form, onCancel, onSave}){
   const label = {fontSize:12.5, color:T.attioMuted};
   const section = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
   return (
-    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_LARGE} flush
+    <CreatePanelFrame title={form ? 'Edit Form' : 'Add Form'} onClose={onCancel} placement="fixed" width={PANEL_BUILDER} flush
       actions={<>
         <StSecondary label="Cancel" onClick={onCancel}/>
         <StCta label="Save and Connect" disabled={!ok} onClick={save}/>
@@ -504,7 +504,7 @@ function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPre
   const [sharing, setSharing] = React.useState(false);
   const share = () => { copyFormLink(formLink(form)); setSharing(true); };
   return (
-    <ContentSidePanel width={PANEL_SMALL} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+    <ContentSidePanel width={PANEL_FORM} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{form.name}</span>
         {/* Published: the workflow builder's Active toggle — the public link takes responses while on. */}
