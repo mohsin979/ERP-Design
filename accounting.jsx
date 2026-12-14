@@ -41,7 +41,8 @@
    quote's Payment Plan step and a document's plan offer theirs always.
    Valid dates only (2026-12-14, ERP-864): a due date is never before its invoice issue date — the
    calendars grey out the days before it, a Day under the issue Day can't be set (DayOrDateField
-   `min`), a value already before it shows red; a payment's date is today or earlier, a part
+   `min`), a value already before it shows red; a payment is dated today or later (Mohsin: no back-dated
+   payments; one dated ahead is recorded now, its invoice and paid invoice dated that day), a part
    payment's balance expected today or later (shared.jsx DateField `min` / `max`).
      Recurring Payment   — a subscription: the same amount every month (30 days) or year, its first
        invoice issued when the quote is signed or on a fixed date, each due by its terms; for a
@@ -868,8 +869,9 @@ function PaymentModal({schedule, inst, oneTime, onCancel, onSave, onReverse}){
   const amt = Number(amount);
   const amountOk = !partial || (amount !== '' && amt > 0 && amt < due);
   const linkOk = !link.trim() || /^https?:\/\/\S+$/i.test(link.trim()), proofOk = !!file || !!link.trim();
-  // Paid today or earlier; the rest of a part payment is expected today or later.
-  const today = ymdOf(new Date()), paidOnOk = !!paidOn && paidOn <= today, expectedOk = !partial || (!!expected && expected >= today);
+  /* Paid today or later (Mohsin 2026-12-14: no back-dated payments, future dates allowed); the rest
+     of a part payment is expected today or later. */
+  const today = ymdOf(new Date()), paidOnOk = !!paidOn && paidOn >= today, expectedOk = !partial || (!!expected && expected >= today);
   // A payment needs something owed: an installment of 0 (terms whose total isn't set yet) takes none.
   const ok = wasPaid ? unpaid : unpaid || (due > 0 && paidOnOk && amountOk && linkOk && proofOk && expectedOk);
   const radio = (k, label) => (
@@ -904,8 +906,8 @@ function PaymentModal({schedule, inst, oneTime, onCancel, onSave, onReverse}){
               {expected && !expectedOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose today or a later date.</div>}</div>
           </>}
           {!unpaid && !wasPaid && <>
-          <div><label style={fieldLabel}>Payment Date<Req/></label><DateField required value={paidOn} onChange={setPaidOn} max={today}/>
-            {paidOn && !paidOnOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>A payment can't be dated in the future.</div>}</div>
+          <div><label style={fieldLabel}>Payment Date<Req/></label><DateField required value={paidOn} onChange={setPaidOn} min={today}/>
+            {paidOn && !paidOnOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose today or a later date.</div>}</div>
           <div>
             <label style={fieldLabel}>Payment Evidence<Req/> <span style={{color:T.attioMuted, fontWeight:400}}>· a screenshot or a link</span></label>
             <div style={{display:'flex', flexDirection:'column', gap:8}}>
