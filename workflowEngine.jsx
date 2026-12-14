@@ -2244,7 +2244,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
        a notification → withdrawn; a merge → split.
      A revert starts no workflow and no Block Stage Entry holds it; the record's owner and stage
      history name the person. What couldn't be undone is kept on the run (`reverted.kept`). */
-  const effectUndoable = (e) => ['property', 'record', 'notification', 'activityRemoved', 'merge'].includes(e.kind) || (e.kind === 'activity' && !(e.type === 'email' && e.status !== 'scheduled'));
+  const effectUndoable = (e) => effectRevertible(e, actsRef.current);
   function revertRun(runId){
     const run = getRun(runId);
     if(!run || run.reverted) return null;
@@ -3833,7 +3833,19 @@ function ViolationNotice(){
 const automationSteps = (r) => (r.steps || []).filter(st => st.status === 'done' && !st.promptIds && (st.effects || []).length);
 const recordAutomations = (ctx, recordId) => !ctx || recordId == null ? [] : ctx.state.runs.filter(r => String(r.dealId) === String(recordId) && !r.reverted && !r.noticeHidden && automationSteps(r).length)
   .sort((a, b) => (b.startedAt || b.createdAt || 0) - (a.startedAt || a.createdAt || 0));
-const automationRevertible = (r) => automationSteps(r).some(st => st.effects.some(e => ['property', 'record', 'notification', 'activityRemoved', 'merge'].includes(e.kind) || (e.kind === 'activity' && !(e.type === 'email' && e.status !== 'scheduled'))));
+/* Whether a run still has something Revert can undo (2026-12-14, ERP-862 — a workflow's sent email
+   showed Revert). `acts` (the engine's activities by record): an activity the workflow added counts
+   only while it's there as it was added — an email still scheduled (one sent since, even one the
+   workflow scheduled, can't be taken back), a task not completed (revertRun keeps both); without
+   `acts`, as it was recorded. A run whose only doing is a sent email has no Revert. */
+const effectRevertible = (e, acts) => {
+  if(['property', 'record', 'notification', 'activityRemoved', 'merge'].includes(e.kind)) return true;
+  if(e.kind !== 'activity') return false;
+  if(!acts) return !(e.type === 'email' && e.status !== 'scheduled');
+  const a = (acts[e.recordId] || []).find(x => x.id === e.activityId);
+  return !!a && (a.type === 'email' ? a.status === 'scheduled' : !(a.type === 'task' && a.status === 'completed'));
+};
+const automationRevertible = (r, acts) => automationSteps(r).some(st => st.effects.some(e => effectRevertible(e, acts)));
 const automationLine = (data, r) => { const raw = (data.workflows || []).find(x => x.id === r.workflowId), w = raw && normalizeWorkflow(raw);
   return `${(w && (w.name || workflowTitle(data, w))) || 'Workflow'}${r.ifBranch ? ` · ${r.ifBranch}` : ''} · ${automationSteps(r).map(st => st.result).filter(Boolean).join(' · ')}`; };
 function AutomationNotice({recordId}){
@@ -3844,7 +3856,7 @@ function AutomationNotice({recordId}){
   // Revert, by the workflow's section (Edit Permissions → Workflows, 2026-11-26).
   const may = (r) => workflowCan('revert', workflowById(r.workflowId));
   const revert = (r) => { ctx.api.revertRun(r.id); if(hub) hub.toast('Workflow reverted'); };
-  const revertBtn = (r) => may(r) && automationRevertible(r) && (
+  const revertBtn = (r) => may(r) && automationRevertible(r, ctx.activities) && (
     <button type="button" onClick={(e)=>{ e.stopPropagation(); revert(r); }} className={LINK_CLASS} style={{flexShrink:0, border:'none', background:'transparent', padding:0, fontSize:12.5, fontWeight:600, color:T.attioText, cursor:'pointer',
       fontFamily:'inherit'}}>Revert</button>
   );
@@ -4292,14 +4304,16 @@ function AssociatedRecordForm({deal, object, link, onClose}){
   React.useEffect(() => { if(denied){ if(hub) hub.toast("You don't have permission to do this"); onClose(); } }, [denied]);
   if(!ctx || denied) return null;
   const data = ctx.data, noun = objectName(data, object).replace(/s$/, '');
+  /* These forms (and the prompt's Create <Object> form below) sit at 110: over the workflow windows (100)
+     and under the floating layers (125 and up — shared.jsx useFloatZ), so their dropdowns open in front. */
   if(!link) return ReactDOM.createPortal(
     <ContactFormModal mode="add" initial={{name:deal.name || '', owner:deal.owner || ''}} properties={objectFormProperties(data, object)} owners={ownerUserOptions(data.users)}
       stages={CONTACT_TYPE_STAGES.map(s => s.value)} optionsFor={RECORD_OBJECTS.includes(object) ? pipelineFormOptions(data, object) : undefined}
       adjust={RECORD_OBJECTS.includes(object) ? pipelineFormAdjust(data, object) : undefined}
-      noun={noun.toLowerCase()} zIndex={210} onCancel={onClose} onSave={(vals)=>{ ctx.api.createAssociated(deal.id, object, vals); onClose(); }}/>, document.body);
+      noun={noun.toLowerCase()} zIndex={110} onCancel={onClose} onSave={(vals)=>{ ctx.api.createAssociated(deal.id, object, vals); onClose(); }}/>, document.body);
   const options = linkableRecords(deal, object, ctx.deals).filter(r => recordSeen(object, r.id)).map(r => recordOption(r, {value:String(r.id), label:r.name || String(r.id)}));   // only records they may see
   return ReactDOM.createPortal(
-    <div style={{position:'relative', zIndex:210}}>
+    <div style={{position:'relative', zIndex:110}}>
       <StModal title={`Associate ${noun.toLowerCase()}`} primary="Associate" canSubmit={!!pick} onCancel={onClose} onSubmit={()=>{ ctx.api.associateExisting(deal.id, pick); onClose(); }}>
         {promptDealName(deal.name)}
         <div><label style={fieldLabel}>{noun}<Req/></label>
@@ -4798,7 +4812,7 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
       <ContactFormModal mode="add" initial={initial} properties={objectFormProperties(data, objectId)} owners={owners} stages={CONTACT_TYPE_STAGES.map(s => s.value)}
         optionsFor={RECORD_OBJECTS.includes(objectId) ? pipelineFormOptions(data, objectId) : undefined}
         adjust={RECORD_OBJECTS.includes(objectId) ? pipelineFormAdjust(data, objectId) : undefined}
-        noun={objectName(data, objectId).replace(/s$/, '').toLowerCase()} zIndex={210} onCancel={direct ? onClose : ()=>setCreating(false)} onSave={(vals)=>done({values:vals})}/>, document.body);
+        noun={objectName(data, objectId).replace(/s$/, '').toLowerCase()} zIndex={110} onCancel={direct ? onClose : ()=>setCreating(false)} onSave={(vals)=>done({values:vals})}/>, document.body);
   };
   if(p.kind === 'createRecord' && direct) return recordForm();
   const paid = p.kind === 'deleteRecord' && recordHasPayments(recordObjectOf(deal.id), deal.id);

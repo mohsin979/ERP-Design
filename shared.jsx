@@ -853,7 +853,10 @@ const parseDate = (text) => {
   if(m && mon(m[2]) >= 0) return make(year(m[3]), mon(m[2]), Number(m[1]));
   return null;
 };
-function DateField({value, onChange, placeholder = 'Select date', inputStyle, required, autoFocus, ariaLabel, compact}){
+/* `min` / `max` (2026-12-14, ERP-864): "YYYY-MM-DD" bounds — the days outside are greyed and can't be
+   picked, a date typed outside isn't taken, and a value already outside shows red (a due date before
+   its invoice issue date, a payment dated in the future). */
+function DateField({value, onChange, placeholder = 'Select date', inputStyle, required, autoFocus, ariaLabel, compact, min, max}){
   const [text, setText] = React.useState(() => dateLabel(value));
   const [pos, setPos] = React.useState(null);
   const z = useFloatZ(!!pos);
@@ -861,10 +864,12 @@ function DateField({value, onChange, placeholder = 'Select date', inputStyle, re
   const inputRef = React.useRef(null), panelRef = React.useRef(null);
   const PANEL_H = 296, PANEL_W = 264;
   React.useEffect(() => { if(document.activeElement !== inputRef.current) setText(dateLabel(value)); }, [value]);
-  const typed = text.trim() ? parseDate(text) : null;
-  const invalid = !!text.trim() && !typed;
+  const outside = (v) => !!v && ((!!min && v < min) || (!!max && v > max));
+  const parsed = text.trim() ? parseDate(text) : null, typed = parsed && !outside(parsed) ? parsed : null;
+  const invalid = (!!text.trim() && !typed) || outside(value);
   const shown = typed || value;
-  const monthOf = (v) => { const d = fromYmd(v) || new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); };
+  // With nothing to show, the calendar opens on the nearest month it allows.
+  const monthOf = (v) => { const t0 = ymd(new Date()), d = fromYmd(v || (min && min > t0 ? min : max && max < t0 ? max : '')) || new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); };
   // The calendar follows what's typed while it reads as a date.
   React.useEffect(() => { if(pos && typed) setMonth(monthOf(typed)); }, [typed]);
   const open = () => {
@@ -934,22 +939,23 @@ function DateField({value, onChange, placeholder = 'Select date', inputStyle, re
             {DATE_WEEKDAYS.map(d => <span key={d}>{d}</span>)}
           </div>
           <div style={{display:'grid', gridTemplateColumns:'repeat(7, 1fr)', gap:2, paddingTop:2}}>
-            {cells.map((v, i) => v ? <DateOption key={v} label={Number(v.slice(8))} on={v === shown} today={v === todayV} onPick={()=>pick(v)}/> : <span key={`b${i}`}/>)}
+            {cells.map((v, i) => v ? <DateOption key={v} label={Number(v.slice(8))} on={v === shown} today={v === todayV} disabled={outside(v)} onPick={()=>pick(v)}/> : <span key={`b${i}`}/>)}
           </div>
           <div style={{display:'flex', justifyContent:'space-between', borderTop:`1px solid ${T.border}`, paddingTop:4, marginTop:'auto'}}>
-            {textBtn('Today', ()=>pick(todayV))}
+            {outside(todayV) ? <span/> : textBtn('Today', ()=>pick(todayV))}
             {!required && textBtn('Clear', ()=>{ onChange(''); setText(''); close(); })}
           </div>
         </div>, document.body)}
     </div>
   );
 }
-/* One day — the time picker's option: the shared hover (motion.jsx); selected blueLight with blue text; today bold. */
-function DateOption({label, on, today, onPick}){
+/* One day — the time picker's option: the shared hover (motion.jsx); selected blueLight with blue text; today bold.
+   `disabled`: outside the field's bounds — greyed, no pointer, not picked. */
+function DateOption({label, on, today, onPick, disabled}){
   return (
-    <div onClick={onPick} style={{height:30, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center',
-      fontSize:13, cursor:'pointer', fontVariantNumeric:'tabular-nums', fontWeight: on || today ? 600 : 400,
-      color: on ? T.blue : T.attioText, background: on ? T.blueLight : 'transparent',
+    <div onClick={disabled ? undefined : onPick} aria-disabled={disabled || undefined} style={{height:30, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center',
+      fontSize:13, cursor: disabled ? 'default' : 'pointer', fontVariantNumeric:'tabular-nums', fontWeight: on || today ? 600 : 400,
+      color: disabled ? T.gray400 : on ? T.blue : T.attioText, background: on && !disabled ? T.blueLight : 'transparent', opacity: disabled ? .55 : 1,
       boxShadow: today && !on ? `inset 0 0 0 1px ${T.borderStrong}` : 'none'}}>{label}</div>
   );
 }

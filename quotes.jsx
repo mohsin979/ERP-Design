@@ -68,8 +68,9 @@
 
    Payment plans and sent quotes (2026-11-24): the Payment Plan step's Existing Plan starts the
    quote from one of its record's running plans — its terms, discount and VAT — and links them
-   (`linkedPlanId`); Add Payment Plan can pull a quote in the other way (accounting.jsx). Signing a
-   linked quote updates that plan (plansOnQuoteSigned). A signed quote can't be edited.
+   (`linkedPlanId`); Add Payment Plan can pull a quote in the other way (accounting.jsx). Sending a
+   linked quote updates that plan (plansOnQuoteSent; 2026-12-14, ERP-863 — it was on signing, and a
+   draft changes nothing on the record); signing then dates it. A signed quote can't be edited.
 
    Edit & Clone Quote (Mohsin 2026-11-27; it replaced editing a sent quote as its next version): a
    sent quote is never changed. Edit & Clone Quote opens the builder on a copy of it; saving makes a
@@ -442,6 +443,8 @@ async function sendQuoteVia(hub, q){
   const t = quoteTotals(q), cur = quoteCurrency(q);
   const brandId = keepQuoteBrand();
   hub.setQuotes(qs => qs.map(x => x.id === q.id ? {...x, status:'sent', sentAt, brandId} : x));
+  // Its linked payment plan takes the quote's terms now (accounting.jsx plansOnQuoteSent, ERP-863).
+  plansOnQuoteSent(hub, {...q, status:'sent', sentAt});
   hub.add(q.object, q.recordId, {type:'quote', status:'sent', title:`${q.number} · ${q.title}`, quoteId:q.id, total:t.total, source:'you', by:null});
   hub.add(q.object, q.recordId, {type:'email', direction:'sent', status:'sent', to:[q.recipient.email].filter(Boolean), source:'you', by:null, quoteId:q.id, ...(pdf ? {attachments:[pdf]} : {}),
     title:`Quotation ${q.number}: ${q.title}`,
@@ -582,7 +585,7 @@ function QuoteServicesFields({q, set, checks, template}){
    referral link — the Referral Discount is offered under the Discount, with the same control. */
 /* `plans` (2026-11-24): the record's payment plans the quote can start from — Existing Payment Plan,
    first: picking one puts its terms, discount and VAT on the quote and links them (`linkedPlanId`;
-   signing the quote then updates that plan — plansOnQuoteSigned); None unlinks, keeping what's set. */
+   sending the quote then updates that plan — plansOnQuoteSent); None unlinks, keeping what's set. */
 function QuotePaymentFields({q, set, checks, referral, plans}){
   const {totals, discountOk, referralOk} = checks, cur = quoteCurrency(q);
   // Another currency restates every price (and an amount discount) in it.

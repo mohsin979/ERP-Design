@@ -1722,7 +1722,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   const canTrail = (a, what) => { const on = recordOf && recordOf(a), o = on ? on.object : ra && ra.object, r = on ? on.record : ra && ra.record;
     if(what === 'viewDetails' || what === 'remind') return true;
     // Revert: the run is still kept, not reverted, has something to undo, and the person may revert.
-    if(what === 'revert'){ const run = runOf(a); return !!run && !run.reverted && automationRevertible(run) && workflowCan('revert', workflowById(run.workflowId)); }   // by the workflow's section (2026-11-26)
+    if(what === 'revert'){ const run = runOf(a); return !!run && !run.reverted && automationRevertible(run, wfCtx.activities) && workflowCan('revert', workflowById(run.workflowId)); }   // by the workflow's section (2026-11-26)
     if(!o) return true;
     // Mark as Complete: its assignee always may (decision 9); Edit (a scheduled email): Tools → Emails → Edit.
     return what === 'completeTask' ? taskStatusCan(o, r, a) : what === 'edit' ? activityCan(o, r, a, 'edit') : canAdd(o, r, TRAIL_ACTION_TOOL[what]); };

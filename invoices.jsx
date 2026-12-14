@@ -10,7 +10,13 @@
    frozen (what fell due meanwhile is issued once it's unfrozen). Recording a payment issues the
    payment's invoice first if it has none yet. Each invoice gets the next number (INV-<year>-<nnnn>,
    a counter per CRM branch that only goes up) and is sent to the record's person: an email with
-   the invoice on the record's activity (nothing is really emailed).
+   the invoice on the record's activity (nothing is really emailed). Once it's Paid (2026-12-14,
+   ERP-866) the paid invoice — the same number and issue date, with the PAID stamp — is emailed too,
+   after it (logPaidInvoiceEmail). Paid before its invoice date — invoiced for Dec 20, paid on Dec 16
+   — the invoice is issued on the day paid and the plan's invoice date moves to it: the invoice email
+   first, then the paid invoice, both dated Dec 16 (accounting.jsx savePayment). Each of those emails
+   carries the invoice as a PDF (invoicePdfAttachment, ERP-866), and the issue date reads "Invoice
+   issue date" on the invoice, its emails and its list (ERP-867).
 
    An issued invoice is never changed. It keeps what it was issued with — amount, currency, dates,
    the person, the brand, the plan's payments as they were (`structure`) — and only moves:
@@ -28,19 +34,23 @@
 
    Tools → Invoices: the Quotes table (views, search, filters, columns) and its head (2026-11-27,
    quotes.jsx ToolStatusHead): the record types as main tabs (All Invoices, Lead Invoices …; no New
-   — invoices are issued, not made), then the statuses as filled tabs — Sent (to start with),
-   Outstanding, Paid, Archived; no All — each with its mark on its tab and its Status tag
-   (INVOICE_STATUS `mark`): Paid a green check, Outstanding an orange dot, Archived a grey dot, Sent
-   none. The four status views of before became one, All Invoices (withoutStatusViews: the first
+   — invoices are issued, not made), then the statuses as filled tabs — Scheduled, Sent (to start
+   with), Outstanding, Paid, Archived; no All — each with its mark on its tab and its Status tag
+   (INVOICE_STATUS `mark`): Paid a green check, Outstanding an orange dot, Archived and Scheduled a
+   grey dot, Sent none. Scheduled (2026-12-14, ERP-865): every payment whose invoice isn't issued
+   yet, the soonest first (scheduledInvoicesOf — read from the plans, never stored; not a frozen
+   plan's, nor one past a subscription's end); "Scheduled" in the Invoice column, its issue and due
+   dates (else Day N from signing, else Not set); opened, the invoice it will be — no number until
+   it's issued, a line saying when. A plan's rows on the record read "Scheduled" the same way. The four status views of before became one, All Invoices (withoutStatusViews: the first
    one's table settings). The invoice in a side panel (InvoiceDocument: the Digital
    Letterhead, the payment, the plan's payments with this one marked; no services). Each is also
    on its record's Accounting tab, under its plan. Permissions: the record type's Tools → Invoices
    (Users & Teams). */
 
-const INVOICE_STATUS = {sent:{label:'Sent', tone:'info'}, outstanding:{label:'Outstanding', tone:'warn', mark:'orange'}, paid:{label:'Paid', tone:'success', mark:'check'}, archived:{label:'Archived', tone:'neutral', mark:'grey'}};
+const INVOICE_STATUS = {scheduled:{label:'Scheduled', tone:'neutral', mark:'grey'}, sent:{label:'Sent', tone:'info'}, outstanding:{label:'Outstanding', tone:'warn', mark:'orange'}, paid:{label:'Paid', tone:'success', mark:'check'}, archived:{label:'Archived', tone:'neutral', mark:'grey'}};
 const invoiceToday = () => ymdOf(new Date());
 // Sent until its due date has passed unpaid (Outstanding); Paid once reconciled; Archived once superseded.
-const invoiceStatusOf = (inv, today = invoiceToday()) => inv.status === 'archived' ? 'archived' : inv.status === 'paid' ? 'paid' : inv.dueDate && inv.dueDate < today ? 'outstanding' : 'sent';
+const invoiceStatusOf = (inv, today = invoiceToday()) => inv.status === 'scheduled' ? 'scheduled' : inv.status === 'archived' ? 'archived' : inv.status === 'paid' ? 'paid' : inv.dueDate && inv.dueDate < today ? 'outstanding' : 'sent';
 const InvoiceStatusPill = ({invoice}) => <StatusTag status={invoiceStatusOf(invoice)} map={INVOICE_STATUS}/>;
 // The next number: from a counter that only goes up (store.jsx `ids.invoices`), never below one used.
 const invoiceNumber = (list, year) => {
@@ -73,13 +83,69 @@ function buildInvoice(hub, s, inst, {on, number, brandId}){
     issueDate:on, dueDate:dayOf(inst.dueDate) || on, plannedIssue:dayOf(inst.invoiceDate) || '', issuedAt:new Date().toISOString(),
     billTo:{name:person.name || '', email:person.email || ''}, brandId, structure:invoiceStructure(s), ongoing:planOngoing(s.plan), status:'issued'};
 }
-// The email an issued invoice goes out in (on the record's activity, as a sent quote's).
+/* Scheduled (2026-12-14, ERP-865): a payment whose invoice isn't issued yet — an amount, nothing paid
+   on it, no invoice, not split into a balance, its plan neither frozen nor past its cancellation — is
+   a scheduled invoice: on Tools → Invoices → Scheduled and on its plan's row ("Scheduled"), opened as
+   the invoice it will be. No number until it's issued, so the numbers stay in issue order with no gaps.
+   Its dates: the payment's, else its Day N from signing, else Not set. Never stored — read from the plans. */
+function scheduledInvoiceOf(hub, s, inst){
+  const v = buildInvoice(hub, s, inst, {on:'', number:'', brandId:null});
+  return {...v, id:`sched-${s.id}-${inst.id}`, scheduled:true, status:'scheduled', issueDate:dayOf(inst.invoiceDate) || '', dueDate:dayOf(inst.dueDate) || '',
+    issueTentative:inst.invoiceTentative || '', dueTentative:inst.tentative || '', issuedAt:undefined, plannedIssue:undefined};
+}
+const isScheduledPayment = (s, inst, invoices) => !s.frozen && Number(inst.amount) > 0 && !(inst.payments || []).length
+  && !(s.installments || []).some(x => x.parentId === inst.id) && !currentInvoiceOf(invoices, s.id, inst.id)
+  && !(s.cancelledOn && dayOf(inst.invoiceDate) && dayOf(inst.invoiceDate) > s.cancelledOn);
+// Every scheduled invoice of `plans` (the CRM's, to start with), the soonest first — the undated last.
+const scheduledInvoicesOf = (hub, plans = hub.accounting) => (plans || []).flatMap(s => (s.installments || []).filter(inst => isScheduledPayment(s, inst, hub.invoices))
+  .map(inst => scheduledInvoiceOf(hub, s, inst))).sort((a, b) => (a.issueDate || '9999').localeCompare(b.issueDate || '9999'));
+// An invoice's dates as shown: the date, else a scheduled one's Day N, else Not set.
+const invoiceIssueText = (v) => fmtQuoteDate(v.issueDate) || v.issueTentative || (v.scheduled ? 'Not set' : '');
+const invoiceDueText = (v) => fmtQuoteDate(v.dueDate) || v.dueTentative || (v.scheduled ? 'Not set' : '');
+/* The invoice as a PDF (2026-12-14, ERP-866 / 867): InvoiceDocument on A4, as a quotation's
+   (quotes.jsx quotePdfBlob), attached to its email — the invoice as issued, then the paid invoice
+   with the PAID stamp. → an attachment, or null when it can't be made (the email goes without it). */
+async function invoicePdfAttachment(hub, inv, name){
+  try {
+    await loadFileScript(HTML2PDF_JS);
+    const host = document.createElement('div');
+    host.style.cssText = `position:fixed;left:-${QUOTE_PDF_W + 200}px;top:0;width:${QUOTE_PDF_W}px;background:#fff;font-family:'DM Sans',sans-serif`;
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    try {
+      // Drawn apart from the page, so the hub is passed in.
+      root.render(<RecordHubCtx.Provider value={hub}><InvoiceDocument invoice={inv} flat/></RecordHubCtx.Provider>);
+      await new Promise(r => setTimeout(r, 250));
+      await Promise.all([...host.querySelectorAll('img')].map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })));
+      const blob = await window.html2pdf().set({margin:[20, 0, 20, 0], image:{type:'jpeg', quality:.9}, html2canvas:{scale:1.5, useCORS:true, backgroundColor:'#ffffff'},
+        jsPDF:{unit:'pt', format:'a4', orientation:'portrait'}}).from(host.firstChild).outputPdf('blob');
+      return {id:`att-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name, size:blob.size, mime:'application/pdf', dataUrl:await blobDataUrl(blob)};
+    } finally { root.unmount(); host.remove(); }
+  } catch(e){ return null; }
+}
+// The invoice emails go out one after another, in the order they're asked for (the invoice before its paid invoice).
+let invoiceMails = Promise.resolve();
+const queueInvoiceMail = (send) => (invoiceMails = invoiceMails.then(send, send));
+// The email an issued invoice goes out in (on the record's activity, as a sent quote's), the invoice attached.
 function logInvoiceEmail(hub, inv){
   if(!hub.add) return;
-  hub.add(inv.object, inv.recordId, {type:'email', direction:'sent', status:'sent', to:[inv.billTo.email].filter(Boolean), source:'you', by:null, invoiceId:inv.id,
+  queueInvoiceMail(async () => { const pdf = await invoicePdfAttachment(hub, inv, `${inv.number}.pdf`);
+  hub.add(inv.object, inv.recordId, {type:'email', direction:'sent', status:'sent', to:[inv.billTo.email].filter(Boolean), source:'you', by:null, invoiceId:inv.id, ...(pdf ? {attachments:[pdf]} : {}),
     title:`Invoice ${inv.number}: ${inv.description}`,
     body:`Hi ${emailFirstName(inv.billTo.name) || 'there'},\n\nPlease find your invoice ${inv.number} for ${inv.description} (${PAYMENT_TYPE_LABEL[inv.paymentType] || 'Payment'}${inv.planNumber ? `, ${inv.planNumber}` : ''}).\n\n`
-      + `Amount: ${fmtMoney(inv.amount, inv.currency)}\nIssued: ${fmtQuoteDate(inv.issueDate)}\nDue: ${fmtQuoteDate(inv.dueDate)}\n\nKind regards,\n${CURRENT_USER.name}`});
+      + `Amount: ${fmtMoney(inv.amount, inv.currency)}\nInvoice issue date: ${fmtQuoteDate(inv.issueDate)}\nDue date: ${fmtQuoteDate(inv.dueDate)}\n\nKind regards,\n${CURRENT_USER.name}`}); });
+}
+/* The paid invoice (2026-12-14, ERP-866): once a payment makes an invoice Paid, the same invoice — its
+   number and issue date, now with the PAID stamp — goes to the record's person as the receipt, an email
+   on the record's activity after the invoice's own, the paid invoice attached ("<number> (Paid).pdf"). */
+function logPaidInvoiceEmail(hub, inv, paidOn){
+  if(!hub.add) return;
+  const paid = {...inv, status:'paid', paidOn:inv.paidOn || dayOf(paidOn)};
+  queueInvoiceMail(async () => { const pdf = await invoicePdfAttachment(hub, paid, `${inv.number} (Paid).pdf`);
+  hub.add(inv.object, inv.recordId, {type:'email', direction:'sent', status:'sent', to:[inv.billTo.email].filter(Boolean), source:'you', by:null, invoiceId:inv.id, receipt:true, ...(pdf ? {attachments:[pdf]} : {}),
+    title:`Paid invoice ${inv.number}: ${inv.description}`,
+    body:`Hi ${emailFirstName(inv.billTo.name) || 'there'},\n\nThank you for your payment. Please find your paid invoice ${inv.number} for ${inv.description} (${PAYMENT_TYPE_LABEL[inv.paymentType] || 'Payment'}${inv.planNumber ? `, ${inv.planNumber}` : ''}).\n\n`
+      + `Amount paid: ${fmtMoney(inv.amount, inv.currency)}\nPaid on: ${fmtQuoteDate(paidOn)}\nInvoice issue date: ${fmtQuoteDate(inv.issueDate)}\n\nKind regards,\n${CURRENT_USER.name}`}); });
 }
 // Issue invoices for `items` [{s, inst, on}] — numbered in that order — sent unless `quiet`.
 function issueInvoices(hub, items, {quiet} = {}){
@@ -169,7 +235,7 @@ function PaidStamp({on}){
     </div>
   );
 }
-function InvoiceDocument({invoice}){
+function InvoiceDocument({invoice, flat}){
   const hub = useRecordHub();
   const brand = quoteBrand(invoice), record = hubRecord(hub, invoice.object, invoice.recordId);
   const status = invoiceStatusOf(invoice), cur = invoice.currency;
@@ -180,13 +246,13 @@ function InvoiceDocument({invoice}){
   const rows = invoice.structure || [];
   return (
     <div style={{position:'relative'}}>
-      <BrandedDocument brand={brand} label="Invoice" number={invoice.number}>
+      <BrandedDocument brand={brand} label="Invoice" number={invoice.number || 'Scheduled'} flat={flat}>
         <div style={{padding:'18px 24px', display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(150px, 1fr))', gap:16, borderBottom:`1px solid ${T.attioLine}`}}>
           <div><div style={muted}>Bill to</div><div style={{fontSize:13.5, fontWeight:500, color:T.attioText}}>{invoice.billTo.name || '—'}</div>
             <div style={{fontSize:12.5, color:T.attioMuted, overflowWrap:'anywhere'}}>{invoice.billTo.email}</div></div>
           {cell(HUB_NOUN[invoice.object], record ? record.name : '')}
-          {cell('Issue date', fmtQuoteDate(invoice.issueDate))}
-          {cell('Due date', fmtQuoteDate(invoice.dueDate))}
+          {cell('Invoice issue date', invoiceIssueText(invoice))}
+          {cell('Due date', invoiceDueText(invoice))}
         </div>
         <div style={{padding:'20px 24px', display:'flex', flexDirection:'column', gap:22}}>
           <div>
@@ -226,10 +292,11 @@ function InvoiceDocument({invoice}){
 }
 // An invoice in a side panel (Tools → Invoices, the record's Accounting tab): the document; an archived one can be deleted.
 function InvoicePanel({invoice, onClose, onDelete}){
-  const note = invoice.status === 'archived' ? `Archived ${fmtQuoteDate(invoice.archivedAt)} · ${invoice.archivedReason === 'partial'
+  const note = invoice.scheduled ? `Scheduled · ${invoice.issueDate ? `issued on ${fmtQuoteDate(invoice.issueDate)}` : invoice.issueTentative ? `issued on ${invoice.issueTentative} from signing` : 'issued once its date is set'}; it takes its number then`
+    : invoice.status === 'archived' ? `Archived ${fmtQuoteDate(invoice.archivedAt)} · ${invoice.archivedReason === 'partial'
     ? `part payment of ${fmtMoney(invoice.received || 0, invoice.currency)} recorded; the balance has its own invoice` : `superseded by revision ${(invoice.archivedRevision || 1) + 1} of the plan`}` : '';
   return (
-    <PageSidePanel width={PANEL_DOC} title={invoice.number} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
+    <PageSidePanel width={PANEL_DOC} title={invoice.number || 'Scheduled Invoice'} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
       <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px', display:'flex', flexDirection:'column', gap:12}}>
         {note && <div style={{fontSize:12.5, color:T.attioMuted, padding:'8px 12px', borderRadius:8, background:T.headerBg}}>{note}</div>}
         <InvoiceDocument invoice={invoice}/>
@@ -247,11 +314,11 @@ function DeleteInvoiceModal({invoice, onCancel, onDeleted}){
   );
 }
 
-/* ── Tools → Invoices ── the Quotes table: Sent, Outstanding, Paid, Archived. */
+/* ── Tools → Invoices ── the Quotes table: Scheduled, Sent, Outstanding, Paid, Archived (opening on Sent). */
 const INVOICE_COLUMNS = [
   {key:'number', label:'Invoice', width:140}, {key:'recordName', label:'Record', width:200}, {key:'objectLabel', label:'Record Type', width:130},
   {key:'planNumber', label:'Payment Plan', width:150}, {key:'description', label:'Payment', width:170}, {key:'amountText', label:'Amount', width:140, money:true},
-  {key:'currency', label:'Currency', width:110}, {key:'issueText', label:'Issue Date', width:130}, {key:'dueText', label:'Due Date', width:130}, {key:'statusLabel', label:'Status', width:130},
+  {key:'currency', label:'Currency', width:110}, {key:'issueText', label:'Invoice Issue Date', width:160}, {key:'dueText', label:'Due Date', width:130}, {key:'statusLabel', label:'Status', width:130},
 ];
 function InvoicesPage(){
   const hub = useRecordHub();
@@ -261,11 +328,14 @@ function InvoicesPage(){
   const can = (v, action) => { const r = hubRecord(hub, v.object, v.recordId); return !r || toolCan(v.object, r, 'invoices', action); };
   const visible = (hub.invoices || []).filter(v => can(v, 'view'));
   const [scope, setScope] = React.useState('all');      // the record type (main tabs)
-  const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Outstanding, Paid, Archived
-  const rows = visible.filter(v => (scope === 'all' || v.object === scope) && invoiceStatusOf(v, today) === status).map(v => { const r = hubRecord(hub, v.object, v.recordId); return {...v, recordName:r ? r.name : '—', objectLabel:HUB_NOUN[v.object],
-    amountValue:toDefaultCurrency(v.amount, v.currency), amountText:fmtMoney(v.amount, v.currency), issueText:fmtQuoteDate(v.issueDate), dueText:fmtQuoteDate(v.dueDate),
+  const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Scheduled, Sent, Outstanding, Paid, Archived
+  // Scheduled (ERP-865): read from the plans, on records whose invoices the person may view.
+  const scheduled = React.useMemo(() => scheduledInvoicesOf(hub).filter(v => can(v, 'view')), [hub.accounting, hub.invoices, hub.records]);
+  const listed = status === 'scheduled' ? scheduled : visible.filter(v => invoiceStatusOf(v, today) === status);
+  const rows = listed.filter(v => scope === 'all' || v.object === scope).map(v => { const r = hubRecord(hub, v.object, v.recordId); return {...v, recordName:r ? r.name : '—', objectLabel:HUB_NOUN[v.object],
+    amountValue:toDefaultCurrency(v.amount, v.currency), amountText:fmtMoney(v.amount, v.currency), issueText:invoiceIssueText(v), dueText:invoiceDueText(v),
     statusLabel:INVOICE_STATUS[invoiceStatusOf(v, today)].label}; });
-  const open = visible.find(v => v.id === openId) || null;
+  const open = visible.find(v => v.id === openId) || scheduled.find(v => v.id === openId) || null;
   const deletable = (v) => v.status === 'archived' && can(v, 'delete');
   // Bulk Actions: Delete — archived invoices only.
   const bulk = useTableBulkDelete({rows:visible, noun:'invoice', canDelete:deletable, skipNote:'not archived',
@@ -277,15 +347,15 @@ function InvoicesPage(){
     filterProps:[{key:'statusLabel', label:'Status', type:'select'}, {key:'objectLabel', label:'Record Type', type:'select'}, {key:'currency', label:'Currency', type:'select'},
       {key:'amountValue', label:'Amount', type:'number'}],
     selectValues:{statusLabel:Object.values(INVOICE_STATUS).map(s => s.label), objectLabel:['Lead', 'Deal', 'Customer'], currency:[...new Set(visible.map(v => v.currency))]},
-    renderCell:(key, r) => key === 'number' ? <ContactName name={r.number} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
+    renderCell:(key, r) => key === 'number' ? <ContactName name={r.number || 'Scheduled'} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
       : key === 'recordName' && r.recordName !== '—' ? <HubRecordLink object={r.object} id={r.recordId} name={r.recordName}/>
       : key === 'statusLabel' ? <StatusTag status={invoiceStatusOf(r, today)} map={INVOICE_STATUS}/> : undefined,
-    renderActions:(r) => <RowActionsMenu title="Invoice Actions" width={MENU_W} items={[{label:'View Invoice', onClick:()=>setOpenId(r.id)},
+    renderActions:(r) => <RowActionsMenu title="Invoice Actions" width={MENU_W} items={[{label: r.scheduled ? 'Preview Invoice' : 'View Invoice', onClick:()=>setOpenId(r.id)},
       ...(deletable(r) ? [{label:'Delete Invoice', danger:true, onClick:()=>setDeleting(visible.find(v => v.id === r.id))}] : [])]}/>,
   };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
-      <ToolStatusHead plural="Invoices" scope={scope} onScope={setScope} statuses={['sent', 'outstanding', 'paid', 'archived']} map={INVOICE_STATUS} status={status} onStatus={setStatus}/>
+      <ToolStatusHead plural="Invoices" scope={scope} onScope={setScope} statuses={['scheduled', 'sent', 'outstanding', 'paid', 'archived']} map={INVOICE_STATUS} status={status} onStatus={setStatus}/>
       <RecordViewsModule inset="page" place="invoicesViews" searchOnly schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
         defaultViews={[{id:'iv-all', name:'All Invoices', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['iv-sent', 'iv-outstanding', 'iv-paid', 'iv-archived'], {id:'iv-all', name:'All Invoices'})}
@@ -296,5 +366,5 @@ function InvoicesPage(){
   );
 }
 
-Object.assign(window, {INVOICE_STATUS, invoiceStatusOf, InvoiceStatusPill, currentInvoiceOf, planInvoices, invoiceIssueDay, buildInvoice, issueInvoices, invoicesDueOn,
+Object.assign(window, {INVOICE_STATUS, invoiceStatusOf, scheduledInvoiceOf, isScheduledPayment, scheduledInvoicesOf, invoiceIssueText, invoiceDueText, InvoiceStatusPill, currentInvoiceOf, planInvoices, invoiceIssueDay, buildInvoice, issueInvoices, invoicesDueOn, logPaidInvoiceEmail,
   archiveChangedInvoices, InvoiceIssuer, InvoiceDocument, InvoicePanel, DeleteInvoiceModal, InvoicesPage});
