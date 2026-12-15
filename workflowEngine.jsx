@@ -7,12 +7,13 @@
    move in one pipeline leaves the other's alone (onStageChange `stillThere`). A lead in none: Type of Lead.
 
    Workflow Violation card (2026-12-15, Mohsin — the dev build's card was missing these): the record's
-   name opens its side panel (EventRecordLink `panel`); Responsible — the record owner, whom the violation
-   follows; Violated By — what set it off, kept on every run (`by`) and violation (`causedBy`): the person
+   name opens its side panel (EventRecordLink `panel`); Owner — the record owner, whom the violation
+   follows (it was "Responsible"); Violated By — what set it off, kept on every run (`by`) and violation (`causedBy`): the person
    whose change started it (`actorName`, so Act As reads "Ali Noor (Compliance)"), a workflow's change its
    workflow, a form submission or a received email, a timer its time rule, "already true when the
    workflow was turned on" for a run started then (causeOfChain, timeCause, activityCause); View
-   Evaluation opens the run's journey. The sample CRM gets two sample workflows on Type of Lead (New
+   Evaluation opens the run's journey. A person's name (Owner, Violated By) opens their user side panel
+   (OwnerProfilePanel); a workflow's name, its builder. The sample CRM gets two sample workflows on Type of Lead (New
    Records only) and three violations of Mustafa's leads once (`sampleViolations`, flag `mockViolations`).
 
    Precedence (2026-12-01): Company-wide workflows outrank Team ones, Team ones Personal ones
@@ -4622,7 +4623,7 @@ function PendingMoveChip({dealId, pending}){
    violation in the design"): two Track Violations workflows on Leads (Type of Lead; New Records only,
    so they don't run over the leads already there) and three violations on Mustafa's leads — two set
    off by a person who moved the lead to Not Responded (Ali Noor, Waleed bin Zaman), one by time (in
-   Contacted for 3 days). Responsible: Mustafa, their owner. */
+   Contacted for 3 days). Owner: Mustafa. */
 function sampleViolations(hub){
   const users = hub.data.users || [], has = (id) => users.some(u => u.id === id && u.status === 'Activated');
   if(!has('mustafa') || !has('ali-noor') || !has('waleed-bin-zaman')) return null;
@@ -4641,7 +4642,7 @@ function sampleViolations(hub){
   const callAgain = {...base, id:'wf-sample-not-responded', name:'Not Responded: call again', context:{object:'contacts', pipeline:pipe.id, stage:nr.id},
     triggers:[{id:'tr-sample-not-responded', trigger:'stageEntryForward', triggerConfig:{}}], actions:[{id:'wa-sample-not-responded', type:'initiateCall', config:{behavior:'required'}}]};
   const logCall = {...base, id:'wf-sample-contacted', name:'Contacted: log a call within 3 days', context:{object:'contacts', pipeline:pipe.id, stage:contacted.id},
-    triggers:[{id:'tr-sample-contacted', trigger:'stayAtStage', triggerConfig:{amount:3, unit:'days'}}],
+    triggers:[{id:'tr-sample-contacted', trigger:'stayAtStage', triggerConfig:{amount:3, unit:'Days'}}],
     actions:[{id:'wa-sample-contacted', type:'addCallLog', config:{behavior:'required', outcome:'', callType:'Outbound', comment:''}}]};
   const reason = (w) => { const v = workflowTriggerViews(normalizeWorkflow(w))[0]; return v ? triggerSummary(hub.data, v) : ''; };
   /* Each violation with its run, as the engine keeps one — the evaluation as it happened (the trigger
@@ -4799,8 +4800,8 @@ function OwnerAssignmentsPanel({violations, object, onClose}){
   );
 }
 /* The Violation Card (Violations panel): the record — its name a link to its side panel — and the
-   workflow; the violation in one line; Responsible (the record owner, whose violation it is) and
-   Violated By (whoever set the workflow off — `causedBy`); a divider, Action Required; then View
+   workflow; the violation in one line; Owner (the record owner, whose violation it is) and
+   Violated By (whoever set the workflow off — `causedBy`), each person's name opening their side panel; a divider, Action Required; then View
    Evaluation, how the workflow evaluated the record (the journey, on the left). Clicking the card
    points its record out in the table or on the board (2026-12-15, Mohsin). */
 function ViolationCard({p, ev, on, onSelect, onResolve, editProp, onEdit, onEvaluate}){
@@ -4823,38 +4824,61 @@ function ViolationCard({p, ev, on, onSelect, onResolve, editProp, onEdit, onEval
     </div>
   );
 }
-/* Responsible and Violated By, on a Violation Card. Responsible: the person the violation waits on —
-   the record owner (it follows the record to a new owner). Violated By: the person whose change set
-   the workflow off; a workflow's change names the workflow; a timer names no one — its rule
-   instead (Stay at Stage, not updated within …); a form or an email from the client names them.
-   Violations raised before it was kept show Responsible only. */
+/* Owner and Violated By, on a Violation Card. Owner: the person the violation waits on — the record
+   owner (it follows the record to a new owner; it was "Responsible" until Mohsin named it Owner,
+   2026-12-15). Violated By: the person whose change set the workflow off; a workflow's change names
+   the workflow; a timer names no one — its rule instead (Stay at Stage, not updated within …); a
+   form or an email from the client names them. Violations raised before it was kept show Owner only.
+   A person's name — the owner, or whoever violated it — opens their profile, the user side panel
+   (contactDetail.jsx OwnerProfilePanel, as a name on the dashboard opens it); a workflow's name opens
+   that workflow in the builder (Workflows → its address, so Back returns here) for someone who may
+   view it. */
 function ViolationPeople({p}){
   const ctx = useWorkflowEngineCtx();
+  const [profile, setProfile] = React.useState(null);   // the user whose side panel is open
   if(!ctx) return null;
   const deal = ctx.deals.find(d => d.id === p.dealId), recName = (deal && deal.name) || p.dealName || '';
   const ownerId = p.userId || (deal && deal.owner), ownerName = ownerId ? userName(ctx.data, ownerId) || ownerId : '';
+  // A user of this CRM, by id or name — only they have a side panel.
+  const userOf = (id, name) => (ctx.data.users || []).find(u => (id && u.id === id) || (name && u.name === name)) || null;
   const row = (label, value) => (
     <div style={{display:'grid', gridTemplateColumns:'88px minmax(0, 1fr)', alignItems:'center', columnGap:8, minHeight:24}}>
       <span style={{fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>{label}</span>
       <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0, fontSize:13, color:T.attioText, lineHeight:1.4}}>{value}</span>
     </div>
   );
-  const person = (name) => (<><Avatar name={name} size={20}/><span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name}</span></>);
-  const mark = (icon, text) => (<>
+  const person = (name, u) => (<><Avatar name={name} size={20}/>{u
+    ? <button className={LINK_CLASS} onClick={(e)=>{ e.stopPropagation(); setProfile(u.id); }}
+        style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', border:'none', background:'transparent', padding:0, fontFamily:'inherit', fontSize:13, color:T.attioText, textAlign:'left', cursor:'pointer'}}>{name}</button>
+    : <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name}</span>}</>);
+  const mark = (icon, text, onOpen) => (<>
     <span aria-hidden="true" style={{width:20, height:20, borderRadius:9999, background:T.headerBg, display:'inline-flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><Icon name={icon} size={11} color={T.gray600}/></span>
-    <span style={{minWidth:0}}>{text}</span>
+    {onOpen
+      ? <button className={LINK_CLASS} onClick={(e)=>{ e.stopPropagation(); onOpen(); }}
+          style={{minWidth:0, border:'none', background:'transparent', padding:0, fontFamily:'inherit', fontSize:13, color:T.attioText, textAlign:'left', cursor:'pointer'}}>{text}</button>
+      : <span style={{minWidth:0}}>{text}</span>}
   </>);
+  // A workflow still there that the person may view: its builder, through the address (router.jsx).
+  const workflowOpener = (id) => {
+    const w = (ctx.data.workflows || []).find(x => x.id === id), r = routeNow();
+    if(!w || !workflowCan('view', w) || !r || r.area !== 'crm') return null;
+    return () => { window.location.hash = formatRoute({area:'crm', branch:r.branch, page:'workflows', sub:id}); };
+  };
   const c = p.causedBy;
   const cause = !c ? null : c.time ? mark('clock', c.text || 'Time')
-    : c.workflowId ? mark('workflows', c.name || 'A workflow')
+    : c.workflowId ? mark('workflows', c.name || 'A workflow', workflowOpener(c.workflowId))
     : c.via === 'form' ? mark('forms', `${recName || 'The client'} · ${c.formName || 'Form'} submitted`)
     : c.via === 'email' ? mark('envelope', `${c.name || recName || 'The client'} · Email received`)
     : c.existing ? mark('workflows', 'Already true when the workflow was turned on')
-    : c.name ? person(c.name) : null;
+    : c.name ? person(c.name, userOf(c.userId, c.name)) : null;
   return (
     <div style={{display:'flex', flexDirection:'column', gap:6}}>
-      {row('Responsible', ownerName ? person(ownerName) : <span style={{color:T.gray400}}>No owner</span>)}
+      {row('Owner', ownerName ? person(ownerName, userOf(ownerId, ownerName)) : <span style={{color:T.gray400}}>No owner</span>)}
       {cause && row('Violated By', cause)}
+      {/* Over the page (not inside the card, which moves and selects on click). */}
+      {profile && ReactDOM.createPortal(<div onClick={e=>e.stopPropagation()}>
+        <OwnerProfilePanel key={profile} name={profile} fixed onClose={()=>setProfile(null)}/>
+      </div>, document.body)}
     </div>
   );
 }

@@ -726,6 +726,13 @@ function NotificationHost(){
     }
     hub.setData(d => ({...d, mockViolations:1}));
   }, [ownsLeads, hub && hub.data.workflows]);
+  // The sample's Stay at Stage was first saved with the unit 'days'; the builder's unit is 'Days'.
+  const sampleUnit = !!hub && (hub.data.workflows || []).some(w => w.id === 'wf-sample-contacted' && (w.triggers || []).some(t => (t.triggerConfig || {}).unit === 'days'));
+  React.useEffect(() => {
+    if(!sampleUnit) return;
+    const fix = (t) => (t.triggerConfig || {}).unit === 'days' ? {...t, triggerConfig:{...t.triggerConfig, unit:'Days'}} : t;
+    hub.setData(d => ({...d, workflows:(d.workflows || []).map(w => w.id === 'wf-sample-contacted' ? {...w, triggers:(w.triggers || []).map(fix)} : w)}));
+  }, [sampleUnit]);
   /* What's on the records when the CRM opens is where it starts: nothing from before is notified,
      and neither is the sample data a CRM lays out in its first moments. */
   const seen = React.useRef(null), ready = React.useRef(false);
