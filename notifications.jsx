@@ -707,6 +707,25 @@ function NotificationHost(){
     if(list.length) ctx.api.addHandovers(list);
     hub.setData(d => ({...d, mockHandovers:1}));
   }, [ownsDeals]);
+  // The sample CRM's sample workflow violations on Mustafa's leads, once (workflowEngine.jsx sampleViolations).
+  const violated = React.useRef(false), ownsLeads = !!hub && (hub.records.contacts || []).some(c => userIdOf(c.owner, hub.data.users || []) === 'mustafa');
+  /* Their workflows first: a violation whose workflow the engine doesn't have yet ends at once (Not
+     applicable); the violations follow on the next pass, once the workflows are in. */
+  React.useEffect(() => {
+    if(!hub || !ctx || !SEED || violated.current || hub.data.mockViolations || !ownsLeads) return;
+    const sample = sampleViolations(hub), ws = hub.data.workflows || [];
+    if(sample && !sample.workflows.every(w => ws.some(x => x.id === w.id))){
+      hub.setData(d => ({...d, workflows:[...(d.workflows || []).filter(w => !sample.workflows.some(x => x.id === w.id)), ...sample.workflows]}));
+      return;
+    }
+    violated.current = true;
+    if(sample){
+      // When each lead entered its stage, as its violation says (the sample leads had none kept).
+      sample.leads.forEach(l => hub.updateRecord('contacts', l.id, {stageEnteredAt:l.enteredAt, typeEnteredAt:l.enteredAt}));
+      ctx.api.addPrompts(sample.prompts, sample.runs);
+    }
+    hub.setData(d => ({...d, mockViolations:1}));
+  }, [ownsLeads, hub && hub.data.workflows]);
   /* What's on the records when the CRM opens is where it starts: nothing from before is notified,
      and neither is the sample data a CRM lays out in its first moments. */
   const seen = React.useRef(null), ready = React.useRef(false);

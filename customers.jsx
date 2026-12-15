@@ -430,7 +430,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
   // While the side panel is open, another customer clicked in the list takes its place there.
   const openCustomer = (c) => setDetail(x => ({id:c.id, mode: x && x.mode === 'panel' ? 'panel' : 'full', returnTo: x && x.returnTo}));
   React.useEffect(() => {
-    if(openRequest && byId.has(openRequest.id)) setDetail({id:openRequest.id, mode:'full',
+    if(openRequest && byId.has(openRequest.id)) setDetail({id:openRequest.id, mode: openRequest.panel ? 'panel' : 'full',
       tab: openRequest.tab ? {...(typeof openRequest.tab === 'string' ? {id:openRequest.tab} : openRequest.tab), nonce:openRequest.nonce} : undefined,
       returnTo: openRequest.onReturn || null});
   }, [openRequest && openRequest.nonce]);

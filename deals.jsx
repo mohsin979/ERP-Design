@@ -379,7 +379,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   /* Opened from elsewhere (a contact's Associated Deals or Deals tab, a workflow event): on a tab
      if asked — a tab id, or {id, adding, prefill} with a form open. */
   React.useEffect(() => {
-    if(openRequest && byId.has(openRequest.id)) setDetail({id:openRequest.id, mode:'full',
+    if(openRequest && byId.has(openRequest.id)) setDetail({id:openRequest.id, mode: openRequest.panel ? 'panel' : 'full',
       tab: openRequest.tab ? {...(typeof openRequest.tab === 'string' ? {id:openRequest.tab} : openRequest.tab), nonce:openRequest.nonce} : undefined,
       returnTo: openRequest.onReturn || null});
   }, [openRequest && openRequest.nonce]);

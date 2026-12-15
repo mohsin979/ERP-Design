@@ -2267,10 +2267,12 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const [detail, setDetail] = React.useState(() => routeRecordAtLoad('contacts', routeFindIn(contacts)));   // {id, mode:'panel'|'full'}
   useRouteRecord('contacts', detail, setDetail, routeFindIn(contacts));
   const openContact = (c) => setDetail(d => ({id:c.id, mode: d && d.mode === 'panel' ? 'panel' : 'full'}));
-  // Opened from elsewhere (the contact on a deal).
+  /* Opened from elsewhere (the contact on a deal; a workflow's lead, whose id it keeps as text — matched
+     either way). `panel`: its side panel (a Workflow Violation card). */
   React.useEffect(() => {
-    if(openRequest && contacts.some(c => c.id === openRequest.id)) setDetail({id:openRequest.id, mode:'full',
-      tab: openRequest.tab ? {id:openRequest.tab, nonce:openRequest.nonce} : undefined});
+    const c = openRequest && contacts.find(x => String(x.id) === String(openRequest.id));
+    if(c) setDetail({id:c.id, mode: openRequest.panel ? 'panel' : 'full',
+      tab: openRequest.tab ? {...(typeof openRequest.tab === 'string' ? {id:openRequest.tab} : openRequest.tab), nonce:openRequest.nonce} : undefined});
   }, [openRequest && openRequest.nonce]);
   const [toast, setToast] = React.useState(null);   // {message, action?}
   const toastTimer = React.useRef(null);

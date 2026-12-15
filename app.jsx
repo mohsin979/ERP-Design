@@ -1307,12 +1307,13 @@ function App(){
      on a tab with a form open ({id, adding, prefill}), the full record. `keepEvent`: the event's modal waits —
      hidden, not closed — and comes back when the panel closes. A new event shows straight away. */
   const [eventAway, setEventAway] = React.useState(false);
-  const openWorkflowRecord = (dealId, tab, keepEvent) => {
+  // `panel` (a Workflow Violation card's name): its side panel; else its full page, as every record opens.
+  const openWorkflowRecord = (dealId, tab, keepEvent, panel) => {
     if(keepEvent) setEventAway(true);
     const object = recordObjectOf(dealId);   // a deal or a customer
     setCrmActive(object);
     // A tab with a form opens the full record (the side panel shows no tabs); the name alone, the side panel.
-    setRecordLink({object, id:dealId, mode: tab ? 'full' : 'panel', tab, nonce:Date.now(), onReturn: keepEvent ? () => setEventAway(false) : null});
+    setRecordLink({object, id:dealId, mode: tab ? 'full' : 'panel', panel: !tab && !!panel, tab, nonce:Date.now(), onReturn: keepEvent ? () => setEventAway(false) : null});
   };
   const dealsFor = (contactId) => visDealsRaw.filter(d => contactIdsOf(d).some(id => sameId(id, contactId))).map(d => dealListRow(settingsData, d));
   // Activity views: a contact's deals' activity, and edits to an activity made from the other record.
