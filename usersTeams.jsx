@@ -144,7 +144,7 @@ const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties
 /* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
    Spring anywhere for the person) and a toggle for each place Spring appears. */
 const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
-  {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}, {key:'everywhere', label:'Spring Everywhere'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
+  {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews', scoped:'Calls'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}, {key:'everywhere', label:'Spring Everywhere'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
 /* ── Dashboard ── which KPIs and widgets a person may have on their dashboard, at each level
    (2026-11-17): Personal (the records they own), Team (their team's) and Company (every record).
    Per level {default, items:{<KPI or widget id>: on}} — an id not listed follows `default`, so a
@@ -473,7 +473,7 @@ function extendedPermissions(level){
     // Reports: per report — View (`items`), Download & Export, Send, Share (`actions`), each {default, items}.
     reports: {items:{default:true, items:{}}, actions:{export:{default:true, items:{}}, send:{default:true, items:{}}, share:{default:true, items:{}}}},
     // Spring: the master switch (`access`) and each place — all on to start with.
-    spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, flag(true)]))},
+    spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, x.scoped ? {on:true, scope:'all'} : flag(true)]))},   // Call Reviews: All Calls (2026-12-18)
     /* Layouts & Views (2026-12-08, layouts.jsx): per place Company-wide and Personal (two since 2026-12-09) — both on
        to start with (what everyone could do before); a View Seat none (capBySeat). */
     layouts: layoutDefaults(true),
@@ -916,6 +916,22 @@ const reportActionCan = (key, id) => !ACCESS_ON() || reportOn(((ACCESS.perms.rep
 /* Spring: the master switch and the place (none: the master only). No acting user — allowed. */
 const springCan = (place) => { if(!ACCESS_ON()) return true; const sp = ACCESS.perms.spring || {};
   return !!(sp.access || {}).on && (!place || !!(sp[place] || {}).on); };
+/* Call Reviews (2026-12-18, Mohsin): Spring → Call Reviews has a Type — Their Calls, Their Team
+   Calls, All Calls, each wider one holding the narrower — read by who made the call (his answer: a
+   review is of the caller): the call's point of contact (an inbound call's too), else whoever logged
+   it. `callReviewScope()`: 'own' | 'team' | 'all', null without the permission; `callReviewCan(call)`:
+   may the signed-in person see that call's review. Saved permissions without a Type read as All Calls
+   (what they could see before). */
+const callReviewScope = () => !ACCESS_ON() ? 'all' : springCan('callReviews') ? (((ACCESS.perms.spring || {}).callReviews || {}).scope || 'all') : null;
+const callCallerId = (a) => { const name = (a && (a.pointOfContact || (a.source !== 'client' ? (a.by || (a.source === 'you' ? CURRENT_USER.name : null)) : null))) || null;
+  return name ? userIdOf(name, ACCESS.users) || null : null; };
+function callReviewCan(a){
+  const scope = callReviewScope(); if(!scope) return false; if(scope === 'all') return true;
+  const me = ACCESS.user, caller = callCallerId(a); if(!me || !caller) return false;
+  if(caller === me.id) return true;
+  const team = (id) => (ACCESS.users.find(x => x.id === id) || {}).teamId;
+  return scope === 'team' && !!me.teamId && team(caller) === me.teamId;
+}
 const reportsAny = () => !ACCESS_ON() || springCan('reports') || (typeof REPORTS !== 'undefined' && REPORTS.some(r => reportCan(r.id)))
   || (typeof sharedWithMe === 'function' && sharedWithMe(ACCESS.data || {}).length > 0);
 // Settings & Administration.
@@ -1039,6 +1055,18 @@ const PROFILE_PRESET_TICKS = {'pp-super-admin':'all', 'pp-sales-pro':['country',
 const withProfileTicks = (perms, ticks) => { const a = (perms && perms.admin) || {}, u = a.users || {};
   return {...perms, admin:{...a, users:{...u, edit:{...(u.edit || {}), editProps:(u.edit || {}).editProps || 'all'},
     editOwn: ticks == null ? {on:false, editProps:'all'} : {on:true, editProps:ticks === 'all' ? 'all' : [...ticks]}}}}; };
+/* Call Reviews' Type by role (2026-12-18; my reading of the presets' own reach, not confirmed):
+   Sales Professional and Case Manager their own calls, Team Lead SP their team's, the heads,
+   Compliance and Super Admin every call; Visitor has no Spring. Once (app.jsx `callReviewScopes`),
+   the presets and everyone on them, in the sample CRM. */
+const CALL_REVIEW_PRESET_SCOPES = {'pp-sales-pro':'own', 'pp-case-manager':'own', 'pp-team-lead':'team', 'pp-head-sp':'all', 'pp-head-cm':'all', 'pp-compliance':'all', 'pp-super-admin':'all'};
+const withCallReviewScope = (perms, scope) => { const sp = (perms && perms.spring) || {};
+  return sp.callReviews && sp.callReviews.on === false ? perms : {...perms, spring:{...sp, callReviews:{...(sp.callReviews || {}), on:true, scope}}}; };
+function withCallReviewPresetScopes(people){
+  const byName = {};
+  const presets = (people.presets || []).map(p => { if(!(p.id in CALL_REVIEW_PRESET_SCOPES)) return p; byName[p.name] = CALL_REVIEW_PRESET_SCOPES[p.id]; return {...p, permissions:withCallReviewScope(p.permissions, byName[p.name])}; });
+  return {...people, presets, users:(people.users || []).map(u => u.preset in byName ? {...u, permissions:withCallReviewScope(u.permissions, byName[u.preset])} : u)};
+}
 function withProfilePresetTicks(people){
   const byName = {};
   const presets = (people.presets || []).map(p => { if(!(p.id in PROFILE_PRESET_TICKS)) return p; byName[p.name] = PROFILE_PRESET_TICKS[p.id]; return {...p, permissions:withProfileTicks(p.permissions, byName[p.name])}; });
@@ -2803,7 +2831,8 @@ const applyPermission = (cur, key, patch) => {
    permission is, and shown ticked but fixed with All <records>, which covers them.
    A row may be `{heading}` — a line naming the rows under it — and a row with `indent` sits under one
    (Records → Pipelines: Move Between Pipeline Stages, then each pipeline). */
-function PermissionTable({title, obj, rows, value, set, idKey, flat, children, unassigned}){
+/* `typeOnly` (2026-12-18, Spring — Call Reviews): Permission | Type, no Permission Life; a row's `typeObj` names its Type ("Their Calls"). */
+function PermissionTable({title, obj, rows, value, set, idKey, flat, typeOnly, children, unassigned}){
   const cell = {padding:'10px 12px', minWidth:0};
   const header = {...cell, padding:'8px 12px', fontSize:12.5, fontWeight:500, color:T.gray600};
   const empty = <span style={{fontSize:13, color:T.gray400}}>—</span>;
@@ -2814,7 +2843,7 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat, children, u
       {label}
     </label>
   );
-  const cols = flat ? '1fr' : PERMISSION_TABLE_COLS;
+  const cols = flat ? '1fr' : typeOnly ? '240px 1fr' : PERMISSION_TABLE_COLS;
   return (
     <div style={{display:'flex', flexDirection:'column', gap:8}}>
       {title && <span style={{fontSize:13, fontWeight:500, color:T.gray600}}>{title}</span>}
@@ -2822,7 +2851,7 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat, children, u
         <div role="row" style={{display:'grid', gridTemplateColumns:cols, background:T.headerBg, borderBottom:`1px solid ${T.attioLine}`}}>
           <div role="columnheader" style={header}>Permission</div>
           {!flat && <div role="columnheader" style={{...header, borderLeft:`1px solid ${T.attioLine}`}}>Type</div>}
-          {!flat && <div role="columnheader" style={{...header, borderLeft:`1px solid ${T.attioLine}`}}>Permission Life</div>}
+          {!flat && !typeOnly && <div role="columnheader" style={{...header, borderLeft:`1px solid ${T.attioLine}`}}>Permission Life</div>}
         </div>
         {rows.map((a, i) => {
           if(a.heading) return <div key={`heading-${a.heading}`} role="row" style={{padding:'10px 12px', borderTop: i ? `1px solid ${T.attioLine}` : 'none', fontSize:13.5, fontWeight:500, color:T.black}}>{a.heading}</div>;
@@ -2837,7 +2866,7 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat, children, u
                 </label>
               </div>
               {!flat && <div role="cell" style={{...cell, borderLeft:`1px solid ${T.attioLine}`, display:'flex', flexDirection:'column', gap:6}}>
-                {scoped ? scopes.map(sc => radio(on && p.scope === sc, typeOff, scopeLabel(obj, sc), ()=>set(a.key, {scope:sc}), `${name}-type`)) : empty}
+                {scoped ? scopes.map(sc => radio(on && p.scope === sc, typeOff, scopeLabel(a.typeObj || obj, sc), ()=>set(a.key, {scope:sc}), `${name}-type`)) : empty}
                 {/* The plus has a row of its own (2026-12-01, Mohsin — it was the checkbox's first character): the Type above, plus, then Unassigned <records>. */}
                 {scoped && unassigned && (() => { const fixed = typeOff || p.scope === 'all', ticked = on && (p.scope === 'all' || !!p.unassigned), flip = () => !fixed && set(a.key, {unassigned:!p.unassigned});
                   return <>
@@ -2852,7 +2881,7 @@ function PermissionTable({title, obj, rows, value, set, idKey, flat, children, u
                         <span style={{display:'flex', opacity: fixed ? .5 : 1}}><RowCheckbox checked={on2} onChange={flip2}/></span>{a.extraTick.label}</label>; })()}
                   </>; })()}
               </div>}
-              {!flat && <div role="cell" style={{...cell, borderLeft:`1px solid ${T.attioLine}`, display:'flex', flexDirection:'column', gap:6}}>
+              {!flat && !typeOnly && <div role="cell" style={{...cell, borderLeft:`1px solid ${T.attioLine}`, display:'flex', flexDirection:'column', gap:6}}>
                 {/* All <records> needs no Permission Life: shown disabled, nothing picked. */}
                 {scoped && !a.noLife ? PERMISSION_LIVES.map(l => radio(on && p.scope !== 'all' && p.life === l, lifeOff, lifeLabel(obj, l), ()=>set(a.key, {life:l}), `${name}-life`)) : empty}
               </div>}
@@ -3042,7 +3071,9 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
           <SpringMark w={28}/><span style={{flex:1, fontSize:14, fontWeight:500, color:T.black}}>Spring</span>
           <UtToggle on={master} disabled={viewOnly} onChange={(on)=>setPerms(p => ({...p, spring:{...(p.spring || {}), access:{on}}}))}/>
         </div>
-        <PermissionTable flat obj={{key:'spring', plural:'Spring'}} idKey="spring" rows={SPRING_PLACES.map(x => ({key:x.key, label:() => x.label, unscoped:true, allowed:master && !viewOnly}))}
+        {/* Call Reviews has a Type (2026-12-18): Their Calls, Their Team Calls, All Calls; the other places are on / off. */}
+        <PermissionTable typeOnly obj={{key:'spring', plural:'Spring'}} idKey="spring" rows={SPRING_PLACES.map(x => ({key:x.key, label:() => x.label, allowed:master && !viewOnly,
+          ...(x.scoped ? {typeObj:{plural:x.scoped}, noLife:true} : {unscoped:true})}))}
           value={sp} set={(key, patch)=>setAt(['spring'], key, patch)}/>
       </div>; }
     // Forms: Create, View, Edit, Delete — every form alike (2026-11-26).
@@ -3377,4 +3408,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});

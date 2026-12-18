@@ -797,7 +797,9 @@ function App(){
     // Layouts & Views by role (2026-12-08; layouts.jsx LAYOUT_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
     const staff2 = SEED && loaded.layoutTicks !== 1 ? withLayoutPresetTicks(staff1) : staff1;
     // The user profile's ticks by role (2026-12-10; usersTeams.jsx PROFILE_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
-    const staff = SEED && loaded.profileTicks !== 1 ? withProfilePresetTicks(staff2) : staff2;
+    const staff3 = SEED && loaded.profileTicks !== 1 ? withProfilePresetTicks(staff2) : staff2;
+    // Call Reviews' Type by role (2026-12-18; usersTeams.jsx CALL_REVIEW_PRESET_SCOPES), once, in the sample CRM — the presets and everyone on them.
+    const staff = SEED && loaded.callReviewScopes !== 1 ? withCallReviewPresetScopes(staff3) : staff3;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -809,7 +811,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});

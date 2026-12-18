@@ -916,7 +916,9 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
         {/* Read-only: Title, Where, Transcript, Time Stamp, Link — the organiser is in the
             header; Notes follow. Edit: organiser, platform, title (logs only) and link. */}
         {!editing && <Field label="Title"><ReadValue>{a.title}</ReadValue></Field>}
-        {!editing && (a.attendees || []).length > 0 && <Field label="Attendees"><ReadValue>{attendeesText(a.attendees)}</ReadValue></Field>}
+        {/* A scheduled meeting (2026-12-18): everyone it invites — the record's person and the Organizer, then the ones added; a log: the ones added. */}
+        {!editing && (!a.logged ? <Field label="Attendees"><ReadValue>{meetingAttendeesText(a, contact, ra ? typeSingular(ra.object, 'Record') : 'Record')}</ReadValue></Field>
+          : (a.attendees || []).length > 0 && <Field label="Attendees"><ReadValue>{attendeesText(a.attendees)}</ReadValue></Field>)}
         {editing && a.logged && <Field label="Organizer" required><Select value={d.organiser} options={teamOptions} onChange={v=>v && set({organiser:v})}/></Field>}
         {editing ? (a.logged && <Field label="Where" required><Select value={d.platform} options={[...MEETING_PLATFORMS, 'In-Person']} placeholder="Select where" onChange={v=>set({platform:v})}/></Field>)
                  : <Field label="Where"><ReadValue>{a.platform === 'Office' ? 'In-Person' : a.platform}</ReadValue></Field>}
@@ -947,14 +949,26 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
    waits for its Office Host (below). Meetings requested the old way keep working. */
 const OFFICE_DURATIONS = [{value:'30', label:'30 min'}, {value:'60', label:'1 hour'}, {value:'90', label:'1 hour 30 min'}, {value:'120', label:'2 hours'}];
 const officeWhen = (a) => `${fmtActStamp(new Date(a.scheduledFor || a.at))} (${a.durationMin || 30} min)`;
-/* ── The Office Host's request (2026-11-30, Mohsin) ── an in-person meeting (Schedule Meeting →
-   Where: In-Person) waits for its Office Host — a user — who is asked in their bell and by email
-   and answers on the meeting or from the bell: Accept (the meeting is scheduled; every attendee is
-   invited with the office's address; the host becomes a collaborator on the record; the "client is
-   coming" email goes to the people Office Meetings names; the requester is told), Reject (the
-   meeting is cancelled; the requester is told) or Pass to Someone Else (another user becomes the
-   host and is asked the same way; kept in `passes`). One place does it — officeHostAnswer — for
-   the meeting's block and the bell's row. */
+/* ── Office Hosts (2026-12-18, Mohsin; one Office Host since 2026-11-30) ── an in-person meeting
+   (Schedule Meeting → Where: In-Person) asks one or more Office Hosts — users — each in their bell
+   and by email (its Review Request opens the request in the ERP: OfficeRequestPanel,
+   notifications.jsx). Each host answers for themself — from that panel, the bell's row or the
+   meeting's own block:
+   · Accept — they're an approved host of the meeting and a collaborator on the record. The FIRST
+     acceptance confirms the meeting (his answer): it's scheduled, every attendee is emailed the
+     invite with the office's address (the record's person, the Organizer, the users and addresses
+     added — attendees are mostly outside the CRM, so email), and the "client is coming" email goes
+     to the people Settings → General → Office Location names. A host accepting later joins as an
+     approved host; nothing is sent again.
+   · Reject — with, if they like, Suggest Someone Else: that user is added as a host and asked the
+     same way (it replaced Pass to Someone Else). When every host has rejected and no one is left to
+     answer before anyone accepted, the meeting is cancelled.
+   The requester hears every answer in their bell. Kept on the meeting: `officeRequest` {hosts:[{id,
+   name, status: pending | accepted | rejected, askedAt, answeredAt, suggestedBy (who suggested
+   them), suggested (whom they suggested)}], status: pending (no host accepted yet) | approved
+   (confirmed) | declined (cancelled), requestedBy, requestedAt, decidedAt}, and `invitedAt` when
+   the attendees were emailed. A request from before (one `approverId`, `passes`) reads as one host.
+   One place does it — officeHostAnswer — for the panel, the bell's row and the meeting's block. */
 const officeEsc = (t) => String(t).replace(/[&<>]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;'})[c]);
 const plainEmail = (body) => ({body, html:body.split('\n\n').map(p => `<p>${officeEsc(p).replace(/\n/g, '<br>')}</p>`).join('')});
 // Everyone a meeting invites, as email addresses: the record's person, the Organizer, the attendees added.
@@ -963,83 +977,131 @@ function meetingInviteEmails(data, record, a){
   return [...new Set([String((record || {}).email || '').trim(), mail(a.organizer || a.by),
     ...(a.attendees || []).map(x => x.kind === 'external' ? x.email : mail(x.name))].filter(Boolean))];
 }
-// Asking a user to host: their bell (it opens the meeting) and an email.
-function askOfficeHost(hub, ctx, object, record, a, hostId, note){
+// A scheduled meeting's attendees as shown: the record's person and the Organizer (always invited), then the ones added.
+function meetingAttendeesText(a, contact, noun){
+  const extra = (a.attendees || []).filter(x => !(x.kind === 'user' && x.name === (a.organizer || a.by)));
+  return [...(contact && contact.name ? [`${contact.name} (${noun || 'Record'})`] : []), ...((a.organizer || a.by) ? [`${a.organizer || a.by} (Organizer)`] : []),
+    ...extra.map(x => x.kind === 'external' ? `${x.email} (External)` : x.name)].join(', ');
+}
+const officeHostsOf = (r) => !r ? [] : Array.isArray(r.hosts) ? r.hosts
+  : r.approverId ? [{id:r.approverId, name:r.approverName, status: r.status === 'approved' ? 'accepted' : r.status === 'declined' ? 'rejected' : 'pending', askedAt:r.requestedAt, answeredAt:r.decidedAt}] : [];
+const officeMe = (data) => ((data && data.users) || []).find(u => u.name === CURRENT_USER.name) || null;
+// The signed-in person's own place among a meeting's hosts (null: not one of them).
+const officeMyHost = (data, a) => { const me = officeMe(data); return me && a && a.officeRequest ? officeHostsOf(a.officeRequest).find(h => h.id === me.id) || null : null; };
+// Waiting on me: I'm one of its hosts, I haven't answered, and the meeting still stands.
+const officeRequestMine = (data, a) => { const h = officeMyHost(data, a); return !!h && h.status === 'pending' && a.officeRequest.status !== 'declined' && a.status !== 'cancelled'; };
+const OFFICE_HOST_STATUS = {pending:'Awaiting', accepted:'Accepted', rejected:'Rejected'};
+const officeRequestLabel = (a) => { const r = a.officeRequest || {};
+  return r.status === 'approved' ? 'Confirmed' : r.status === 'declined' || a.status === 'cancelled' ? 'Cancelled' : 'Awaiting a host'; };
+/* Asking a user to host: their bell (it opens the request) and an email (its Review Request opens
+   it in the ERP). `suggestedBy`: the host who rejected and suggested them. */
+function askOfficeHost(hub, ctx, object, record, a, hostId, suggestedBy){
   const host = (hub.data.users || []).find(u => u.id === hostId); if(!host) return;
-  const when = officeWhen(a), line = `${CURRENT_USER.name} asks you to host ${record.name} at the office on ${when}.`;
-  if(ctx && ctx.api.notifyUsers) ctx.api.notifyUsers([hostId], record.name, `${line}${note ? `\n${note}` : ''}`, record.id, 'meetings', 'officeRequest', {meetingId:a.id});
-  if(host.email) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Office host request: ${record.name} · ${when}`,
-    ...plainEmail(`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}${note ? `\n\nNote: ${note}` : ''}\n\nOpen the meeting in Pulse to accept, reject or pass it to someone else.`),
-    to:[host.email], source:'team', by:'System', officeMeetingId:a.id});
+  const r = a.officeRequest || {}, requester = r.requestedBy || CURRENT_USER.name, when = officeWhen(a);
+  const line = suggestedBy ? `${suggestedBy} suggested you as an Office Host for ${record.name} at the office on ${when}, requested by ${requester}.`
+    : `${requester} asks you to host ${record.name} at the office on ${when}.`;
+  if(ctx && ctx.api.notifyUsers) ctx.api.notifyUsers([hostId], record.name, line, record.id, 'meetings', 'officeRequest', {meetingId:a.id});
+  if(host.email){
+    const p = (t) => `<p>${officeEsc(t)}</p>`;
+    const html = emailHtmlOf({format:'html', includeSignature:false, body:[`Hi ${emailFirstName(host.name) || host.name},`, line, `Address: ${a.location}`,
+      ...(a.description ? [a.description] : [])].map(p).join('') + '<p><a data-cta="primary" href="#">Review Request</a></p>'}, orgBrand());
+    hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Office host request: ${record.name} · ${when}`,
+      body:`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}\n\nReview Request: accept or reject it in Pulse.`, html,
+      to:[host.email], source:'team', by:'System', officeMeetingId:a.id});
+  }
 }
-function officeHostAnswer(hub, ctx, object, record, a, answer, toUserId){
-  const r = a.officeRequest; if(!r || r.status !== 'pending') return;
-  const users = hub.data.users || [], now = new Date().toISOString(), when = officeWhen(a);
-  const update = (patch) => hub.update(object, record.id, a.id, patch);
-  const notify = (ids, text) => ctx && ctx.api.notifyUsers && ctx.api.notifyUsers(ids.filter(Boolean), record.name, text, record.id, 'meetings', 'officeAnswer', {meetingId:a.id});
+/* The signed-in host answers: 'accept', or 'reject' (with `suggestId`, a user to ask in their place). */
+function officeHostAnswer(hub, ctx, object, record, a, answer, suggestId){
+  const r = a && a.officeRequest, users = hub.data.users || [], me = officeMe(hub.data);
+  if(!r || !me || !officeRequestMine(hub.data, a)) return;
+  const now = new Date().toISOString(), when = officeWhen(a), hosts = officeHostsOf(r);
+  const notify = (ids, text) => ctx && ctx.api.notifyUsers && ctx.api.notifyUsers(ids.filter(id => id && id !== me.id), record.name, text, record.id, 'meetings', 'officeAnswer', {meetingId:a.id});
   const requesterId = (users.find(u => u.name === r.requestedBy) || {}).id;
-  if(answer === 'pass'){
-    const to = users.find(u => u.id === toUserId); if(!to) return;
-    const next = {...a, officeRequest:{...r, approverId:to.id, approverName:to.name, passes:[...(r.passes || []), {from:r.approverName, to:to.name, at:now}]}};
-    update({officeRequest:next.officeRequest});
-    askOfficeHost(hub, ctx, object, record, next, to.id, `Passed on by ${r.approverName}.`);
-    notify([requesterId], `${r.approverName} passed the office meeting with ${record.name} on ${when} to ${to.name}.`);
-    return hub.toast(`Passed to ${to.name}`);
-  }
+  const sug = answer === 'reject' && suggestId ? users.find(u => u.id === suggestId && !hosts.some(h => h.id === u.id)) : null;
+  let next = hosts.map(h => h.id === me.id ? {...h, status: answer === 'accept' ? 'accepted' : 'rejected', answeredAt:now, ...(sug ? {suggested:sug.name} : {})} : h);
+  if(sug) next = [...next, {id:sug.id, name:sug.name, status:'pending', askedAt:now, suggestedBy:me.name}];
+  const confirmed = r.status === 'approved', first = answer === 'accept' && !confirmed;
+  const cancelled = answer === 'reject' && !confirmed && next.every(h => h.status === 'rejected');
+  const req = {...r, hosts:next, status: first ? 'approved' : cancelled ? 'declined' : (r.status || 'pending'), ...(first || cancelled ? {decidedAt:now} : {})};
+  const patch = {officeRequest:req, ...(first ? {status:'scheduled', invitedAt:now} : cancelled ? {status:'cancelled'} : {})};
+  hub.update(object, record.id, a.id, patch);
+  const now_a = {...a, ...patch};
   if(answer === 'reject'){
-    update({status:'cancelled', officeRequest:{...r, status:'declined', decidedAt:now}});
-    notify([requesterId], `${r.approverName} rejected the office meeting with ${record.name} on ${when}.`);
-    return hub.toast('Office meeting rejected');
+    if(sug) askOfficeHost(hub, ctx, object, record, now_a, sug.id, me.name);
+    notify([requesterId], `${me.name} rejected the office meeting with ${record.name} on ${when}.${sug ? ` They suggested ${sug.name}, who has been asked.` : ''}${cancelled ? ' Every host rejected it: the meeting is cancelled.' : ''}`);
+    return hub.toast(sug ? `Rejected · ${sug.name} has been asked` : cancelled ? 'Rejected · the meeting is cancelled' : 'Rejected');
   }
-  const office = officeMeetingsOf(hub.data);
-  update({status:'scheduled', officeRequest:{...r, status:'approved', decidedAt:now}});
-  // The host works the record from now on: a collaborator (view and edit).
-  hub.updateRecord(object, record.id, {collaborators:[...new Set([...(record.collaborators || []), r.approverId])]});
-  // The invite, to every attendee: the office's address, no online link.
-  const to = meetingInviteEmails(hub.data, record, a);
-  if(to.length) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Meeting at our office: ${a.title || record.name}`,
-    ...plainEmail(`We look forward to meeting at our office on ${when}.\n\nAddress: ${a.location}\n\n${r.approverName} will host the meeting.${a.description ? `\n\n${a.description}` : ''}`),
-    to, source:'team', by:r.requestedBy, officeMeetingId:a.id});
-  // "The client is coming": the people Office Meetings names, by email (and the users in their bell).
-  const tell = [...(office.notifyUserIds || []).map(id => (users.find(u => u.id === id) || {}).email).filter(Boolean),
-    ...String(office.notifyEmails || '').split(',').map(x => x.trim()).filter(Boolean)];
-  if(tell.length){
-    hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Client visit: ${record.name} · ${when}`,
-      ...plainEmail(`${record.name} is coming to the office on ${when}, hosted by ${r.approverName}, requested by ${r.requestedBy}.\n\nAddress: ${a.location}${r.note ? `\n\nNote: ${r.note}` : ''}`),
-      to:tell, source:'team', by:'System', officeMeetingId:a.id});
-    notify(office.notifyUserIds || [], `${record.name} is coming to the office on ${when}, hosted by ${r.approverName}.`);
+  // An approved host works the record from now on: a collaborator (view and edit).
+  hub.updateRecord(object, record.id, {collaborators:[...new Set([...(record.collaborators || []), me.id])]});
+  if(first){
+    // The invite, to every attendee: the office's address, no online link.
+    const to = meetingInviteEmails(hub.data, record, a);
+    if(to.length) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Meeting at our office: ${a.title || record.name}`,
+      ...plainEmail(`We look forward to meeting at our office on ${when}.\n\nAddress: ${a.location}\n\n${me.name} will host the meeting.${a.description ? `\n\n${a.description}` : ''}`),
+      to, source:'team', by:r.requestedBy, officeMeetingId:a.id, meetingId:a.id});
+    // "The client is coming": the people Office Location names, by email (and the users in their bell).
+    const office = officeMeetingsOf(hub.data);
+    const tell = [...(office.notifyUserIds || []).map(id => (users.find(u => u.id === id) || {}).email).filter(Boolean),
+      ...String(office.notifyEmails || '').split(',').map(x => x.trim()).filter(Boolean)];
+    if(tell.length){
+      hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Client visit: ${record.name} · ${when}`,
+        ...plainEmail(`${record.name} is coming to the office on ${when}, hosted by ${me.name}, requested by ${r.requestedBy}.\n\nAddress: ${a.location}${r.note ? `\n\nNote: ${r.note}` : ''}`),
+        to:tell, source:'team', by:'System', officeMeetingId:a.id});
+      notify(office.notifyUserIds || [], `${record.name} is coming to the office on ${when}, hosted by ${me.name}.`);
+    }
   }
-  notify([requesterId], `${r.approverName} accepted the office meeting with ${record.name} on ${when}.`);
-  hub.toast('Office meeting accepted');
+  notify([requesterId], first ? `${me.name} accepted the office meeting with ${record.name} on ${when}. It's confirmed and the attendees are invited.`
+    : `${me.name} also accepted the office meeting with ${record.name} on ${when}.`);
+  hub.toast(first ? 'Accepted · the meeting is confirmed' : "Accepted · you're an approved host");
 }
-// Who a host may pass the request to: an activated user, not themself.
-const officeHostChoices = (data, exceptId) => assignableUsers((data && data.users) || [], data).filter(u => u.id !== exceptId)   // a seat holder (decision 20)
-  .map(u => ({value:u.id, label:u.name, sub:u.email, search:u.email}));
+// Who may be asked to host: an activated user with a seat, not `exceptIds` (the requester; a request's hosts already).
+const officeHostChoices = (data, exceptIds) => { const not = [].concat(exceptIds || []);
+  return assignableUsers((data && data.users) || [], data).filter(u => !not.includes(u.id))   // a seat holder (decision 20)
+    .map(u => ({value:u.id, label:u.name, sub:u.email, search:u.email})); };
+/* Reject, from the request panel or the meeting: with, if they like, someone else to ask. */
+function OfficeRejectModal({a, onCancel, onReject}){
+  const hub = useRecordHub(), [to, setTo] = React.useState('');
+  const requester = ((hub.data.users || []).find(u => u.name === (a.officeRequest || {}).requestedBy) || {}).id;
+  const choices = officeHostChoices(hub.data, [...officeHostsOf(a.officeRequest).map(h => h.id), requester].filter(Boolean));
+  return ReactDOM.createPortal(
+    <StModal title="Reject Request" primary="Reject" danger zIndex={122} onCancel={onCancel} onSubmit={()=>onReject(to || null)}>
+      <div>
+        <label style={fieldLabel}>Suggest Someone Else</label>
+        <SearchableSelect value={to} options={choices} placeholder="Select a user (optional)" searchPlaceholder="Search users" onChange={setTo}/>
+      </div>
+    </StModal>, document.body);
+}
+// The hosts, one a line: name, then where they stand (who suggested them, whom they suggested).
+function OfficeHostsList({a}){
+  return <div style={{display:'flex', flexDirection:'column', gap:6}}>
+    {officeHostsOf(a.officeRequest).map(h => { const tone = h.status === 'accepted' ? T.good : h.status === 'rejected' ? T.red : T.attioMuted;
+      return <div key={h.id} style={{display:'flex', alignItems:'baseline', gap:10, flexWrap:'wrap'}}>
+        <span style={{fontSize:13, color:T.attioText}}>{h.name}</span>
+        <span style={{fontSize:12.5, fontWeight:500, color:tone}}>{OFFICE_HOST_STATUS[h.status] || 'Awaiting'}</span>
+        {(h.suggestedBy || h.suggested) && <span style={{fontSize:12, color:T.attioMuted}}>{[h.suggestedBy && `Suggested by ${h.suggestedBy}`, h.suggested && `Suggested ${h.suggested}`].filter(Boolean).join(' · ')}</span>}
+      </div>; })}
+  </div>;
+}
+// On the meeting: where the request stands, each host, and the signed-in host's Reject / Accept.
 function OfficeRequestBlock({a}){
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess();
-  const r = a.officeRequest, me = (hub.data.users || []).find(u => u.name === CURRENT_USER.name);
-  const mine = !!ra && !!me && me.id === r.approverId && r.status === 'pending';
-  const [passing, setPassing] = React.useState(false), [to, setTo] = React.useState('');
+  const r = a.officeRequest, mine = !!ra && officeRequestMine(hub.data, a);
+  const [rejecting, setRejecting] = React.useState(false);
   const answer = (what, id) => officeHostAnswer(hub, engineCtx, ra.object, ra.record, a, what, id);
-  const label = r.status === 'pending' ? `Awaiting ${r.approverName}` : r.status === 'approved' ? `Accepted by ${r.approverName}` : `Rejected by ${r.approverName}`;
-  const tone = r.status === 'pending' ? T.attioText : r.status === 'approved' ? T.good : T.red;
+  const label = officeRequestLabel(a), tone = label === 'Confirmed' ? T.good : label === 'Cancelled' ? T.red : T.attioText;
   const last = (r.passes || [])[(r.passes || []).length - 1];
   return (
     <div style={{display:'flex', flexDirection:'column', gap:10, padding:'10px 12px', marginBottom:14, border:`1px solid ${T.border}`, borderRadius:10, background:T.headerBg}}>
       <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
         <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:2}}>
-          <span style={{fontSize:13, fontWeight:500, color:tone}}>Office Host · {label}</span>
-          <span style={{fontSize:12, color:T.attioMuted}}>Requested by {r.requestedBy}{last ? ` · passed on by ${last.from}` : ''}{r.note ? ` · ${r.note}` : ''}</span>
+          <span style={{fontSize:13, fontWeight:500, color:tone}}>Office Hosts · {label}</span>
+          <span style={{fontSize:12, color:T.attioMuted}}>Requested by {r.requestedBy}{last ? ` · passed on by ${last.from}` : ''}{a.invitedAt ? ` · attendees invited ${fmtActStamp(new Date(a.invitedAt))}` : ''}{r.note ? ` · ${r.note}` : ''}</span>
         </div>
-        {mine && !passing && <><button onClick={()=>answer('reject')} style={btnSecondarySm}>Reject</button>
-          <button onClick={()=>setPassing(true)} style={btnSecondarySm}>Pass to Someone Else</button>
+        {mine && <><button onClick={()=>setRejecting(true)} style={btnSecondarySm}>Reject</button>
           <button onClick={()=>answer('accept')} style={btnPrimarySm(true)}>Accept</button></>}
       </div>
-      {mine && passing && <div style={{display:'flex', alignItems:'center', gap:8}}>
-        <div style={{flex:1, minWidth:0}}><SearchableSelect value={to} options={officeHostChoices(hub.data, me.id)} placeholder="Select a user" searchPlaceholder="Search users" onChange={setTo}/></div>
-        <button onClick={()=>{ setPassing(false); setTo(''); }} style={btnSecondarySm}>Cancel</button>
-        <button onClick={()=>{ if(to){ answer('pass', to); setPassing(false); setTo(''); } }} disabled={!to} style={{...btnPrimarySm(true), opacity: to ? 1 : .5, cursor: to ? 'pointer' : 'default'}}>Pass</button>
-      </div>}
+      <OfficeHostsList a={a}/>
+      {rejecting && <OfficeRejectModal a={a} onCancel={()=>setRejecting(false)} onReject={(id)=>{ setRejecting(false); answer('reject', id); }}/>}
     </div>
   );
 }
@@ -1405,9 +1467,9 @@ function NewLogMeeting({contact, team, onAdd, onDone}){
    Other or In-Person —, date, time, duration, Organizer, Attendees, Description. Attendees always
    hold the record's person and the Organizer (locked); users and email addresses can be added;
    everyone is sent the invite. An online meeting is scheduled on Save, its invite sent. In-Person:
-   Location starts as the office's address (Company Defaults → Office Meetings) and an Office Host
-   — a user — is asked; the meeting waits (`status:'requested'`) until they accept, and the invite
-   goes out then (officeHostAnswer).
+   Location starts as the office's address (Settings → General → Office Location) and Office Hosts
+   — one or more users (2026-12-18; it was one) — are asked; the meeting waits (`status:'requested'`)
+   until the first of them accepts, and the invite goes out then (officeHostAnswer).
    Google Meet, for real (2026-11-30, booking.jsx googleMeetingCreate): when the Organizer has a
    connected Google Calendar the meeting is a real event there — its Meet link on the meeting, the
    attendees invited by Google, so no "Meeting invite" email of the CRM's own; without one (or
@@ -1417,13 +1479,13 @@ const IN_PERSON = 'In-Person';
 function NewScheduleMeeting({contact, team, onAdd, onDone}){
   const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess();
   const data = (hub && hub.data) || {}, office = officeMeetingsOf(data);
-  const [m, setM] = React.useState({title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[], location:'', host:''});
+  const [m, setM] = React.useState({title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[], location:'', hosts:[]});
   const [organiser, setOrganiser] = useOwnerDefault(contact, team);
   const set = (p) => setM(x => ({...x, ...p}));
   const inPerson = m.platform === IN_PERSON;
   // A scheduled meeting is in the future (one that has happened is a Log Meeting).
   const when = m.date && m.time ? taskDueValue(m.date, m.time).due : null, future = !!when && new Date(when).getTime() > Date.now();
-  const ok = !!m.title.trim() && !!m.platform && !!m.date && !!m.time && !!organiser && future && (!inPerson || (!!m.location.trim() && !!m.host));
+  const ok = !!m.title.trim() && !!m.platform && !!m.date && !!m.time && !!organiser && future && (!inPerson || (!!m.location.trim() && m.hosts.length > 0));
   // The Organizer is an attendee already: not twice.
   const extra = m.attendees.filter(x => !(x.kind === 'user' && x.name === organiser));
   const me = (data.users || []).find(u => u.name === CURRENT_USER.name);
@@ -1433,12 +1495,13 @@ function NewScheduleMeeting({contact, team, onAdd, onDone}){
     const base = {id, type:'meeting', logged:false, at, scheduledFor:at, title:m.title.trim(), platform:m.platform,
       durationMin:(SCHEDULE_DURATIONS.find(d => d[0] === m.duration) || [0, 30])[1], description:m.description.trim(), organizer:organiser, source:'team', by:organiser, attendees:extra};
     if(inPerson){
-      const host = (data.users || []).find(u => u.id === m.host);
+      // Every host is asked at once (2026-12-18); the first to accept confirms the meeting.
+      const now = new Date().toISOString(), hosts = m.hosts.map(id => (data.users || []).find(u => u.id === id)).filter(Boolean);
       const a = {...base, status:'requested', location:m.location.trim(),
-        officeRequest:{approverId:m.host, approverName:host ? host.name : '', requestedBy:CURRENT_USER.name, requestedAt:new Date().toISOString(), note:'', status:'pending'}};
+        officeRequest:{hosts:hosts.map(u => ({id:u.id, name:u.name, status:'pending', askedAt:now})), requestedBy:CURRENT_USER.name, requestedAt:now, note:'', status:'pending'}};
       onAdd(a);
-      if(hub && ra) askOfficeHost(hub, engineCtx, ra.object, ra.record, a, m.host, '');
-      if(hub) hub.toast(`Request sent to ${host ? host.name : 'the Office Host'}`);
+      if(hub && ra) hosts.forEach(u => askOfficeHost(hub, engineCtx, ra.object, ra.record, a, u.id));
+      if(hub) hub.toast(hosts.length === 1 ? `Request sent to ${hosts[0].name}` : `Request sent to ${hosts.length} Office Hosts`);
     } else {
       let a = {...base, status:'scheduled'};
       // Google Meet with the Organizer's Google Calendar connected: a real event, Google's own invitations.
@@ -1458,8 +1521,8 @@ function NewScheduleMeeting({contact, team, onAdd, onDone}){
       <Field label="Title" required><input autoFocus value={m.title} onChange={e=>set({title:e.target.value})} placeholder="Meeting title" style={fieldText}/></Field>
       <Field label="Where" required><Select value={m.platform} options={[...MEETING_PLATFORMS, IN_PERSON]} placeholder="Select where" onChange={v=>set({platform:v, ...(v === IN_PERSON && !m.location.trim() ? {location:office.address.trim()} : {})})}/></Field>
       {inPerson && <Field label="Location" required><textarea value={m.location} onChange={e=>set({location:e.target.value})} rows={2} placeholder="Office address" aria-label="Location" style={{...fieldText, resize:'vertical', lineHeight:1.5}}/></Field>}
-      {inPerson && <Field label="Office Host" required>
-        <SearchableSelect value={m.host} options={officeHostChoices(data, me && me.id)} placeholder="Select a user" searchPlaceholder="Search users" onChange={v=>set({host:v})}/></Field>}
+      {inPerson && <Field label="Office Hosts" required>
+        <MultiSelectMenu value={m.hosts} options={officeHostChoices(data, me && me.id)} placeholder="Select users" onChange={v=>set({hosts:v})}/></Field>}
       <Field label="Date" required><DateField required value={m.date} onChange={v=>set({date:v})} ariaLabel="Meeting date"/></Field>
       <Field label="Time" required><TimeField required value={m.time} onChange={v=>set({time:v})} ariaLabel="Meeting time"/>
         {when && !future && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose a time in the future.</div>}</Field>
@@ -1871,4 +1934,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, officeHostChoices, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

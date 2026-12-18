@@ -130,7 +130,7 @@ const NOTIF_DIRECT = [
   {key:'mention',       label:'Tagged in a note or reply', tool:'notes', tab:'notes'},
   {key:'taskAssigned',  label:'Task assigned to you',      tool:'tasks', tab:'tasks'},
   {key:'officeRequest', label:'Office host request',       tab:'meetings'},
-  {key:'officeAnswer',  label:'Office host accepted, rejected or passed on', tab:'meetings'},
+  {key:'officeAnswer',  label:'Office host accepted or rejected', tab:'meetings'},
   {key:'reportShared',  label:'Report shared with you'},
   {key:'largeExport',   label:'Large export'},
 ];
@@ -686,6 +686,23 @@ function sampleHandovers(hub){
     .map(([object, note, hoursAgo], i) => { const r = busiest(object); return r && {id:`ho-sample-${i + 1}`, recordId:object === 'contacts' ? String(r.id) : r.id, object, recordName:r.name || '',
       from:'ali-noor', to:'mustafa', by:userLabel('ali-noor'), byId:'ali-noor', note, at:now - hoursAgo * H, status:'pending'}; }).filter(Boolean);
 }
+/* A sample in-person meeting, once, in the sample CRM (`mockOfficeRequest`, 2026-12-18): on one of
+   Mustafa's leads, two days ahead, requested by Mustafa and waiting on two Office Hosts — Ali Noor
+   and Waleed — each asked in their bell and by email, so the request can be shown end to end from
+   the Persona Switcher. */
+function sampleOfficeRequest(hub){
+  const users = hub.data.users || [], user = (id) => users.find(u => u.id === id && u.status === 'Activated');
+  const mustafa = user('mustafa'), hosts = ['ali-noor', 'waleed-bin-zaman'].map(user).filter(Boolean);
+  if(!mustafa || !hosts.length) return null;
+  const record = (hub.records.contacts || []).find(c => userIdOf(c.owner, users) === 'mustafa' && c.email);
+  if(!record) return null;
+  const at = taskDueValue(ymdOf(new Date(Date.now() + 2 * 86400000)), '11:00').due, now = new Date().toISOString();
+  const meeting = {id:'meeting-sample-office', type:'meeting', logged:false, at, scheduledFor:at, title:'Document review at the office', platform:IN_PERSON,
+    durationMin:60, description:'Bring the passport, the IELTS result and the bank statements.', organizer:mustafa.name, source:'team', by:mustafa.name, attendees:[],
+    status:'requested', location:officeMeetingsOf(hub.data).address.trim() || 'Head office',
+    officeRequest:{hosts:hosts.map(u => ({id:u.id, name:u.name, status:'pending', askedAt:now})), requestedBy:mustafa.name, requestedAt:now, note:'', status:'pending'}};
+  return {record, meeting, hostIds:hosts.map(u => u.id)};
+}
 function NotificationHost(){
   const hub = useRecordHub(), ctx = useWorkflowEngineCtx();
   React.useEffect(() => { if(hub && hub.setData && !Array.isArray(hub.data.notificationPresets)) hub.setData(withNotificationPresets); }, []);
@@ -726,6 +743,15 @@ function NotificationHost(){
     }
     hub.setData(d => ({...d, mockViolations:1}));
   }, [ownsLeads, hub && hub.data.workflows]);
+  // The sample CRM's sample in-person meeting waiting on two Office Hosts, once (sampleOfficeRequest).
+  const officed = React.useRef(false);
+  React.useEffect(() => {
+    if(!hub || !ctx || !SEED || officed.current || hub.data.mockOfficeRequest || !ownsLeads) return;
+    officed.current = true;
+    const s = sampleOfficeRequest(hub);
+    if(s){ hub.add('contacts', s.record.id, s.meeting); s.hostIds.forEach(id => askOfficeHost(hub, ctx, 'contacts', s.record, s.meeting, id)); }
+    hub.setData(d => ({...d, mockOfficeRequest:1}));
+  }, [ownsLeads]);
   // The sample's Stay at Stage was first saved with the unit 'days'; the builder's unit is 'Days'.
   const sampleUnit = !!hub && (hub.data.workflows || []).some(w => w.id === 'wf-sample-contacted' && (w.triggers || []).some(t => (t.triggerConfig || {}).unit === 'days'));
   React.useEffect(() => {
@@ -825,17 +851,16 @@ function NotificationRow({n, close, onDetail}){
   const handover = n.kind === 'handover' ? ((ctx.state.handovers) || []).find(h => h.id === n.handoverId) : null;
   const link = (label, fn) => <button key={label} className={LINK_CLASS} onClick={stop(fn)} style={notifLinkStyle}>{label}</button>;
   const quiet = (label) => <span key={label} style={{fontSize:12.5, color:T.gray400}}>{label}</span>;
-  /* An Office Host's request (2026-11-30): while it's theirs and still open, Accept and Reject here,
-     and Review Request — the meeting itself, where they can also pass it on (activityCards.jsx
-     officeHostAnswer); answered, it says how. */
+  /* An Office Host's request (2026-11-30; several hosts 2026-12-18): while it waits on them, Accept,
+     Reject (the request panel, its Reject window open — someone else may be suggested there) and
+     Review Request (the request panel — OfficeRequestPanel); answered, how they answered. */
   const meeting = n.kind === 'officeRequest' && n.meetingId && target
     ? (((hub.activities || {})[target.object] || {})[target.record.id] || []).find(a => a.id === n.meetingId) : null;
-  const req = meeting && meeting.officeRequest, me = req && (hub.data.users || []).find(u => u.name === CURRENT_USER.name);
-  const reqMine = !!req && req.status === 'pending' && !!me && me.id === req.approverId;
+  const req = meeting && meeting.officeRequest, myHost = req && officeMyHost(hub.data, meeting), reqMine = !!req && officeRequestMine(hub.data, meeting);
   const openMeeting = () => { open(); setTimeout(() => window.dispatchEvent(new CustomEvent('hof-open-activity', {detail:{id:n.meetingId}})), 500); };
-  const answerReq = (what) => () => officeHostAnswer(hub, ctx, target.object, target.record, meeting, what);
-  const actions = !n.kind ? [] : req ? (reqMine ? [link('Accept', answerReq('accept')), link('Reject', answerReq('reject')), link('Review Request', openMeeting)]
-      : [quiet(req.status === 'approved' ? `Accepted by ${req.approverName}` : req.status === 'declined' ? `Rejected by ${req.approverName}` : `Passed to ${req.approverName}`), open && link('Open Meeting', openMeeting)].filter(Boolean))
+  const review = (reject) => () => { OFFICE_REJECT_NOW = reject ? n.id : null; onDetail && onDetail(); };
+  const actions = !n.kind ? [] : req ? (reqMine ? [link('Accept', () => officeHostAnswer(hub, ctx, target.object, target.record, meeting, 'accept')), link('Reject', review(true)), link('Review Request', review(false))]
+      : [quiet(myHost && myHost.status !== 'pending' ? OFFICE_HOST_STATUS[myHost.status] : officeRequestLabel(meeting)), open && link('Open Meeting', openMeeting)].filter(Boolean))
     : [
     handover ? (handover.status === 'pending' ? link('Review Handover', onDetail) : quiet({accepted:'Accepted', declined:'Declined', cancelled:'No longer open'}[handover.status])) : open && link(`Open ${notifNoun(target.object)}`, open),
     undo.state === 'available' && link('Undo', doUndo), undo.state === 'changed' && quiet('Changed since'), undo.state === 'done' && quiet('Undone'),
@@ -871,7 +896,55 @@ function NotificationPanel({id, onClose}){
   const n = ((ctx && ctx.state.notifications) || []).find(x => x.id === id);
   useEscapeClose(onClose);
   if(!n) return null;
-  return n.kind === 'handover' && n.handoverId ? <HandoverPanel n={n} onClose={onClose}/> : <NotificationPanelBody n={n} onClose={onClose}/>;
+  return n.kind === 'handover' && n.handoverId ? <HandoverPanel n={n} onClose={onClose}/>
+    : n.kind === 'officeRequest' && n.meetingId ? <OfficeRequestPanel n={n} onClose={onClose}/> : <NotificationPanelBody n={n} onClose={onClose}/>;
+}
+/* ── An Office Host's request (2026-12-18, Mohsin) ── the host's screen in the ERP: the bell's
+   request (its row, Review Request, Reject) and the request email's Review Request open it. The
+   meeting — the record, title, when, location, organizer, who asked, every attendee, the
+   description — then each Office Host and where they stand; while it waits on the signed-in host,
+   Reject (Suggest Someone Else, if they like — OfficeRejectModal) and Accept at the bottom right
+   (activityCards.jsx officeHostAnswer). Answered, it stays open showing the answer, with Open
+   Meeting. */
+let OFFICE_REJECT_NOW = null;   // the bell's Reject: the panel opens with its Reject window open
+function OfficeRequestPanel({n, onClose}){
+  const {hub, ctx, target, open} = useNotificationActions(n, onClose);
+  const meeting = target ? (((hub.activities || {})[target.object] || {})[target.record.id] || []).find(a => a.id === n.meetingId) || null : null;
+  const [rejecting, setRejecting] = React.useState(() => { const now = OFFICE_REJECT_NOW === n.id; OFFICE_REJECT_NOW = null; return now; });
+  const frame = (body, footer) => (
+    <ContentSidePanel width={PANEL_DETAIL} zIndex={120} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
+      <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
+        <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText}}>Office Meeting Request</span>
+        <button onClick={onClose} title="Close" aria-label="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}><Icon name="close" size={14} color={T.gray600}/></button>
+      </div>
+      <div style={{flex:1, minHeight:0, overflowY:'auto'}}>{body}</div>
+      {footer && <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:8, padding:'12px 20px', borderTop:`1px solid ${T.border}`, flexShrink:0}}>{footer}</div>}
+    </ContentSidePanel>);
+  if(!meeting || !meeting.officeRequest) return frame(<EmptyState compact title="This meeting is gone"/>);
+  const r = meeting.officeRequest, mine = officeRequestMine(hub.data, meeting), noun = notifNoun(target.object);
+  const answer = (what, id) => officeHostAnswer(hub, ctx, target.object, target.record, meeting, what, id);
+  const status = officeRequestLabel(meeting), tone = status === 'Confirmed' ? T.good : status === 'Cancelled' ? T.red : T.attioText;
+  const openMeeting = () => { open(); setTimeout(() => window.dispatchEvent(new CustomEvent('hof-open-activity', {detail:{id:meeting.id}})), 500); };
+  const line = (label, value) => <div style={{display:'flex', alignItems:'baseline', gap:12, padding:'8px 0', borderBottom:`1px solid ${T.attioLine}`}}>
+    <span style={{width:110, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>{label}</span><span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere', whiteSpace:'pre-wrap'}}>{value}</span></div>;
+  return <>
+    {frame(<div style={{padding:'16px 20px 20px'}}>
+        {line('Status', <span style={{fontWeight:500, color:tone}}>{status}{meeting.invitedAt ? <span style={{fontWeight:400, color:T.attioMuted}}> · attendees invited {fmtActStamp(new Date(meeting.invitedAt))}</span> : null}</span>)}
+        {line(noun, target.record.name)}
+        {line('Title', meeting.title || '—')}
+        {line('When', officeWhen(meeting))}
+        {line('Location', meeting.location || '—')}
+        {line('Organizer', meeting.organizer || meeting.by || '—')}
+        {line('Requested By', r.requestedBy || '—')}
+        {line('Attendees', meetingAttendeesText(meeting, target.record, noun))}
+        {meeting.description && line('Description', meeting.description)}
+        <div style={{padding:'18px 0 8px', fontSize:14, fontWeight:600, color:T.attioText}}>Office Hosts</div>
+        <OfficeHostsList a={meeting}/>
+      </div>,
+      mine ? <><StSecondary label="Reject" onClick={()=>setRejecting(true)}/><StCta label="Accept" onClick={()=>answer('accept')}/></>
+        : open ? <StCta label="Open Meeting" onClick={openMeeting}/> : null)}
+    {rejecting && mine && <OfficeRejectModal a={meeting} onCancel={()=>setRejecting(false)} onReject={(id)=>{ setRejecting(false); answer('reject', id); }}/>}
+  </>;
 }
 /* ── Owner handover (2026-11-23) ── a record that has an owner is given to someone else only once
    they accept (workflowEngine.jsx — the change is held, `handovers`). The new owner finds it in

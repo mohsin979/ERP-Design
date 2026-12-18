@@ -209,6 +209,16 @@ Per report: **View · Download & Export · Send · Share**, grouped as Leads, De
 
 A master toggle, then one tick per place: Dashboard (the Ask Spring box and full-screen chat), Notes, Reports, Workflows, My Day Brief & Draft Email, Smart Summary, Call Copilot, Call Reviews, Team Call Performance, Ask Spring in Searches, Spring Everywhere (the person's Available Everywhere switch and the floating Spring field on every page; Clear Memory with it). Off hides Spring entirely, including My Day's Spring ordering, reasons and signals, and the answer extraction in Run Customer Profile. Dictation stays.
 
+**Call Reviews has a Type** (2026-12-18), a single choice under its tick, with no Permission Life:
+- **Their Calls**: reviews of the calls the person made.
+- **Their Team Calls**: reviews of calls made by anyone in their team, their own included.
+- **All Calls**: every call's review.
+- A call's maker is its Point of Contact, else whoever logged or made it; a call the client made with no Point of Contact belongs to no one, so only All Calls covers it.
+- Nothing saved reads as All Calls (what everyone had before).
+- Giving it follows the usual rule: no one gives a wider Type than they hold.
+- Presets: Sales Professional and Case Manager Their Calls; Team Lead SP Their Team Calls; Head SP, Head CM, Compliance and Super Admin All Calls; Visitor none (a View Seat has no Spring).
+- In code: `callReviewScope()` gives the person's Type (null without the tick), and `callReviewCan(call)` says whether they may see that call's review. The Call Reviews tab itself is still Spring's placeholder.
+
 ### 4.11 Settings & Administration (one tab per Settings page)
 
 | Tab | Ticks |
