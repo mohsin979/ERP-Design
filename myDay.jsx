@@ -656,37 +656,75 @@ function MyDayNoResponse({hub, me}){
 }
 
 /* ── Call Next Lead (2026-11-20) ── on the greeting's right: one press calls the next lead of To
-   Contact — the first, in Spring's order, with a phone number. The button is its own, and quiet
-   (third pass: the glass and the glossy orb read as dated): a flat near-black pill with a hairline
-   edge that one small light travels around, the call in a plain white disc, the lead's name under
-   the words, an arrow that moves a little on hover. No glow, no gloss. */
-const MYDAY_CSS = `@keyframes hofCallRing{to{transform:rotate(360deg)}}
-.hof-callnext{transition:transform 180ms cubic-bezier(.2,.8,.2,1), box-shadow 180ms ease}.hof-callnext:hover{transform:translateY(-1px);box-shadow:0 14px 30px rgba(16,24,40,.22), 0 2px 4px rgba(16,24,40,.16)}.hof-callnext:active{transform:scale(.985)}
-.hof-callnext .hof-ring{animation:hofCallRing 5s linear infinite}.hof-callnext .hof-go{transition:transform 180ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease;opacity:.5}.hof-callnext:hover .hof-go{transform:translateX(3px);opacity:1}
-@media (prefers-reduced-motion: reduce){.hof-callnext .hof-ring{animation:none;opacity:0}.hof-callnext,.hof-callnext:hover,.hof-callnext .hof-go{transition:none;transform:none}}`;
+   Contact — the first, in Spring's order, with a phone number.
+   Its look (2026-12-18, Mohsin's two references): a split button — a block with the words and the
+   lead's name whose right edge is cut on a slant, then, a few pixels apart and cut on the same
+   slant, a tile holding a dotted handset (`MyDayDottedCall`: Phosphor's phone — the icon set the
+   product uses — traced in round dots, and Phosphor's two call waves beside it, dotted too). Flat:
+   no light, no gloss, no shadow; the block near-black, the tile blue, the dots white. On hover the
+   handset tips and its waves light up, inner first (once, ≈ 0.2 s); pressed, it shrinks (hof-press).
+   The cut ends are drawn (`myDayRoundPoly`). */
+const MYDAY_CSS = `.hof-callnext .hof-cn-set{transform-box:fill-box;transform-origin:center;transition:transform 200ms cubic-bezier(.2,.8,.2,1)}.hof-callnext:hover .hof-cn-set{transform:rotate(-10deg)}
+.hof-callnext .hof-cn-wave{opacity:.3;transition:opacity 140ms cubic-bezier(.2,.8,.2,1)}.hof-callnext:hover .hof-cn-wave{opacity:1}
+.hof-callnext:hover .hof-cn-wave:last-of-type{transition-delay:70ms}`;
 if(typeof document !== 'undefined'){ let st = document.getElementById('hof-myday-css'); if(!st){ st = document.createElement('style'); st.id = 'hof-myday-css'; document.head.appendChild(st); } st.textContent = MYDAY_CSS; }
+/* The dotted handset: Phosphor's phone (ICON_PATHS.call — its outer edge) traced in 26 evenly spaced
+   round dots (a zero-length dash with a round cap, `pathLength`), and Phosphor's two call waves in its
+   empty top right, dotted the same way — the inner four dots, the outer six. */
+const MYDAY_CALL_EDGE = (() => { const d = (typeof ICON_PATHS !== 'undefined' && ICON_PATHS.call) || ''; const z = d.search(/[Zz]/); return z > 0 ? d.slice(0, z + 1) : d; })();
+const MYDAY_CALL_WAVES = [['M152,72A32,32,0,0,1,184,104', 3], ['M152,32A72,72,0,0,1,224,104', 5]];
+function MyDayDottedCall({size = 24, color}){
+  const dotted = {fill:'none', stroke:color, strokeWidth:18, strokeLinecap:'round', strokeDasharray:'0 1'};
+  return (
+    <svg width={size} height={size} viewBox="-12 -12 280 280" aria-hidden="true" style={{display:'block', overflow:'visible'}}>
+      <path className="hof-cn-set" d={MYDAY_CALL_EDGE} pathLength={26} {...dotted}/>
+      {MYDAY_CALL_WAVES.map(([d, n]) => <path key={d} className="hof-cn-wave" d={d} pathLength={n} {...dotted}/>)}
+    </svg>
+  );
+}
+// A polygon with rounded corners (`radii`, one a vertex; 0 a sharp one), as an SVG path.
+function myDayRoundPoly(pts, radii){
+  const n = pts.length, unit = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; }, f = (v) => +v.toFixed(2);
+  return pts.map((p, i) => {
+    const r = radii[i] || 0, ua = unit(p, pts[(i - 1 + n) % n]), ub = unit(p, pts[(i + 1) % n]);
+    return `${i ? 'L' : 'M'}${f(p[0] + ua[0] * r)},${f(p[1] + ua[1] * r)}Q${f(p[0])},${f(p[1])} ${f(p[0] + ub[0] * r)},${f(p[1] + ub[1] * r)}`;
+  }).join('') + 'Z';
+}
+const MYDAY_CN_H = 54, MYDAY_CN_SLANT = 9.5, MYDAY_CN_CAP = 34, MYDAY_CN_TILE = 58;
 function MyDayCallNext({hub}){
   const me = accessUser() || (hub.data.users || []).find(u => u.name === CURRENT_USER.name) || null;
   const next = React.useMemo(() => { if(!me) return null; const hasPhone = (x) => { const p = hubRecordPerson(hub, x.object, x.record.id); return !!(p && String(p.phone || '').trim()); };
     return myDayLists(hub, me).toContact.find(hasPhone) || null; }, [hub.records, hub.activities, hub.quotes, hub.data, me && me.id]);
   if(!me) return null;
+  const R = 11, H = MYDAY_CN_H, S = MYDAY_CN_SLANT, CAP = MYDAY_CN_CAP, W = MYDAY_CN_TILE;
+  const look = !next ? {block:T.attioLine, tile:T.attioLine, text:T.gray400, sub:T.gray400, dots:T.attioFaint}
+    : {block:T.attioText, tile:T.blue, text:'#FFFFFF', sub:'rgba(255,255,255,.62)', dots:'#FFFFFF'};
   return (
-    <span className={next ? 'hof-callnext' : undefined} style={{position:'relative', display:'inline-flex', padding:1, borderRadius:16, overflow:'hidden', flexShrink:0,
-      boxShadow: next ? '0 8px 22px rgba(16,24,40,.16), 0 1px 2px rgba(16,24,40,.18)' : 'none', background: next ? '#2A2A33' : T.borderStrong}}>
-      {/* The edge: a hairline, and one small light going round it. */}
-      {next && <span aria-hidden="true" className="hof-ring" style={{position:'absolute', inset:'-150%', background:'conic-gradient(from 0deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0) 300deg, #8FA3FF 338deg, #FFFFFF 352deg, rgba(255,255,255,0) 360deg)'}}/>}
-      <button type="button" disabled={!next} onClick={()=>next && hub.startCall({object:next.object, id:next.record.id})} aria-label={next ? `Call next lead: ${next.record.name}` : 'No leads to call'}
-        style={{position:'relative', display:'inline-flex', alignItems:'center', gap:12, height:54, padding:'0 16px 0 9px', borderRadius:15, border:'none', cursor: next ? 'pointer' : 'default', fontFamily:'inherit', textAlign:'left',
-          background: next ? 'linear-gradient(180deg, #1B1B22 0%, #101014 100%)' : '#fff', boxShadow: next ? 'inset 0 1px 0 rgba(255,255,255,.07)' : 'none'}}>
-        <span aria-hidden="true" style={{width:36, height:36, borderRadius:11, flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center', background: next ? '#fff' : T.headerBg}}>
-          <Icon name="call" size={16} color={next ? '#101014' : T.gray400}/></span>
-        <span style={{display:'flex', flexDirection:'column', gap:1, minWidth:0}}>
-          <span style={{fontSize:14, fontWeight:600, letterSpacing:-.15, color: next ? '#fff' : T.gray400, whiteSpace:'nowrap'}}>{next ? 'Call Next Lead' : 'No Leads to Call'}</span>
-          {next && <span style={{fontSize:12, color:'rgba(255,255,255,.56)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:180}}>{next.record.name}</span>}
+    <button type="button" disabled={!next} data-hof-hover="" className={next ? 'hof-callnext hof-press' : undefined}
+      onClick={()=>next && hub.startCall({object:next.object, id:next.record.id})} aria-label={next ? `Call next lead: ${next.record.name}` : 'No leads to call'}
+      style={{display:'inline-flex', alignItems:'stretch', height:H, padding:0, border:'none', background:'transparent', borderRadius:11, flexShrink:0,
+        cursor: next ? 'pointer' : 'default', fontFamily:'inherit', textAlign:'left'}}>
+      {/* The block: a rounded start and a drawn end cut on the slant. */}
+      <span style={{position:'relative', display:'inline-flex', alignItems:'center', padding:'0 32px 0 20px'}}>
+        <span aria-hidden="true" style={{position:'absolute', inset:0, display:'flex'}}>
+          <span style={{flex:1, background:look.block, borderRadius:'11px 0 0 11px'}}/>
+          <svg width={CAP} height={H} viewBox={`0 0 ${CAP} ${H}`} style={{display:'block', flexShrink:0, marginLeft:-1}}>
+            <path d={myDayRoundPoly([[0, 0], [CAP, 0], [CAP - S, H], [0, H]], [0, R, R, 0])} fill={look.block}/>
+          </svg>
         </span>
-        {next && <span aria-hidden="true" className="hof-go" style={{display:'inline-flex', marginLeft:6}}><Icon name="arrowRight" size={14} color="#fff"/></span>}
-      </button>
-    </span>
+        <span style={{position:'relative', display:'flex', flexDirection:'column', gap:1, minWidth:0}}>
+          <span style={{fontSize:14, fontWeight:600, letterSpacing:-.15, color:look.text, whiteSpace:'nowrap'}}>{next ? 'Call Next Lead' : 'No Leads to Call'}</span>
+          {next && <span style={{fontSize:12, color:look.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:180}}>{next.record.name}</span>}
+        </span>
+      </span>
+      {/* The tile, cut on the same slant, 8px from the block. */}
+      <span style={{position:'relative', width:W, flexShrink:0, marginLeft:8 - S, display:'inline-flex', alignItems:'center', justifyContent:'center', paddingLeft:S / 2}}>
+        <svg aria-hidden="true" width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{position:'absolute', inset:0, display:'block'}}>
+          <path d={myDayRoundPoly([[S, 0], [W, 0], [W, H], [0, H]], [R, R, R, R])} fill={look.tile}/>
+        </svg>
+        <span style={{position:'relative'}}><MyDayDottedCall color={look.dots}/></span>
+      </span>
+    </button>
   );
 }
 
