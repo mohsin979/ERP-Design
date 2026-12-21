@@ -319,7 +319,8 @@ function MenuShell({open, onClose, anchorRight, up, width=200, children}){
    and press are the shared ones — motion.jsx).
    The label is always one line: a menu is sized for its copy, and a value too long for it (a
    name, an address) ends in an ellipsis with the full text on hover. */
-function MenuItem({icon, label, onClick, danger, disabled}){
+function MenuItem({icon, label, sub, onClick, danger, disabled}){
+  const text = <span title={typeof label === 'string' ? label : undefined} style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{label}</span>;
   return (
     <div onClick={disabled ? undefined : onClick} aria-disabled={disabled || undefined}
       style={{
@@ -327,9 +328,19 @@ function MenuItem({icon, label, onClick, danger, disabled}){
         fontSize:13, color: disabled ? T.gray400 : danger ? T.red : '#1A1A1A',
         cursor: disabled ? 'default' : 'pointer',
       }}>
-      {icon}<span title={typeof label === 'string' ? label : undefined} style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{label}</span>
+      {icon}{sub ? <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>{text}<span style={PERSON_SUB_STYLE}>{sub}</span></span> : text}
     </div>
   );
+}
+/* A person in a hand-built list of people to pick: the name, and under it "<Designation> · <email>"
+   (2026-12-21 — store.jsx userSubLine; the dropdowns add it themselves). `user`, else found by `name`. */
+const PERSON_SUB_STYLE = {fontSize:12, color:T.attioMuted, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'};
+function PersonNameLines({name, user, style}){
+  const u = user || USER_DIRECTORY.find(x => x.name === name), sub = userSubLine(u);
+  return <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', ...style}}>
+    <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name || (u && u.name)}</span>
+    {sub && <span style={PERSON_SUB_STYLE} title={sub}>{sub}</span>}
+  </span>;
 }
 
 /* The one ⋯ actions menu (table rows, board cards, record panels): a 28px trigger and a panel
@@ -648,11 +659,12 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
   const all = [];
   if(placeholder && !required) all.push({value:'', label:placeholder, muted:true});
   let lastSection = null;
+  // An option that is a person shows "<Designation> · <email>" under the name and is found by them (store.jsx withPersonLine, 2026-12-21).
   (options || []).forEach(o => {
-    if(typeof o === 'string') all.push({value:o, label:o});
+    if(typeof o === 'string') all.push(withPersonLine({value:o, label:o}));
     else if(o.divider){ all.push({header:true, divider:true}); lastSection = null; }   // a hairline before what follows (an action after the choices)
-    else if(o.group){ all.push({header:o.group}); (o.options || []).forEach(x => all.push(typeof x === 'string' ? {value:x, label:x, disabled:!!o.disabled} : {...x, disabled:!!(o.disabled || x.disabled)})); }
-    else { if(o.section && o.section !== lastSection) all.push({header:o.section}); lastSection = o.section || null; all.push(o); }
+    else if(o.group){ all.push({header:o.group}); (o.options || []).forEach(x => all.push(withPersonLine(typeof x === 'string' ? {value:x, label:x, disabled:!!o.disabled} : {...x, disabled:!!(o.disabled || x.disabled)}))); }
+    else { if(o.section && o.section !== lastSection) all.push({header:o.section}); lastSection = o.section || null; all.push(withPersonLine(o)); }
   });
   const optionCount = all.filter(r => !r.header && !r.muted).length;
   const withSearch = !!searchable || optionCount > DROPDOWN_SEARCH_FROM;
@@ -669,7 +681,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
   const PANEL_MAX = withSearch ? 320 : 264;
   const open = () => {
     if(disabled || !btnRef.current) return;
-    const r = btnRef.current.getBoundingClientRect(), h = Math.min(PANEL_MAX, all.length * 32 + 12 + (withSearch ? 44 : 0));
+    const r = btnRef.current.getBoundingClientRect(), h = Math.min(PANEL_MAX, all.reduce((t, x) => t + (x.sub ? 48 : 32), 0) + 12 + (withSearch ? 44 : 0));   // a row with a second line is taller
     const width = Math.max(r.width, minPanelWidth);   // kept inside the window: a control near the right edge (the page dropdown) opens leftwards
     const above = window.innerHeight - r.bottom < h + 8 && r.top > h + 8;
     setQuery('');
@@ -734,7 +746,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
                     color: r.disabled || r.muted ? T.gray400 : T.attioText, background: i === active && !r.disabled ? HOVER_TINT.light : 'transparent'}}>
                   <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
                     <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={String(r.label)}>{r.label}</span>
-                    {r.sub && <span style={{fontSize:12, color:T.attioMuted, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{r.sub}</span>}
+                    {r.sub && <span style={{fontSize:12, color:T.attioMuted, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={String(r.sub)}>{r.sub}</span>}
                   </span>
                   {!r.muted && same(r.value) && <Icon name="check" size={11} color={T.blue}/>}
                 </div>)}
@@ -1018,7 +1030,7 @@ function SpringButton({label = 'Ask Spring', onClick, disabled}){
 // HubSpot's mark (the sprocket, in its orange): notes that came from HubSpot (2026-11-23).
 const HubSpotMark = ({size = 13}) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{display:'block', flexShrink:0}}>
   <path fill="#FF7A59" d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"/></svg>;
-Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, StubPanel});
+Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, PersonNameLines, PERSON_SUB_STYLE, StubPanel});
 /* Status marks (2026-11-27 — Tools → Quotes, Invoices, Documents): one small mark before a status's
    name, the same on its filled tab and on its Status tag. A status map's entry may carry `mark`:
    'check' (green, as Signed / Paid — Signed, Paid), 'grey' (a grey dot — Draft, Archived), 'red'

@@ -64,7 +64,9 @@
    First Owner Status (2026-11-27): an Owner Property — the account status of the owner of the
    record's oldest duplicate (its own owner's without one); changes as that user's status or that
    record's owner changes (emitScoped), and, as a state, holds with Record Is Duplicated under All.
-   Assign Record Owner's round-robin rotates through teams' members and people (assignRotation).
+   Assign Record Owner (2026-12-21: three methods — workflows.jsx assignConfigOf) goes in turn through
+   teams' members (the unticked left out) and people (assignRotation), by its Assignment Volume:
+   one at a time, or batches of 25 / 100 / 200 per user (nextInTurn).
 
    IF / ELSE IF (2026-11-27; workflows.jsx workflowIfBranches): each branch is evaluated as a one-IF
    workflow (its view carries `ifBranchId` / `ifBranchIndex`). An event's branches are matched,
@@ -351,14 +353,29 @@ const USER_METRIC_FIELDS = [
   {key:'contactToCustomer', label:'Lead to Customer (days)', needs:'contacts'}, {key:'qualifiedToWon', get label(){ return `Qualified Client to ${wfDeal()} Won (days)`; }},
   {key:'responseTime', label:'Client Response Time (hours)'}, {key:'invoiceToCash', label:'Invoice to Cash (hours)'},
 ];
+/* Total Leads / Deals / Customers Assigned (2026-12-21, Mohsin: "if the total lead assigned to that
+   user is less than 50"): how many records of the type they own now — handed over or reassigned
+   away, a record stops counting. */
+USER_METRIC_FIELDS.push(
+  {key:'leadsAssigned', get label(){ return `Total ${typePlural('contacts', 'Leads')} Assigned`; }, needs:'contacts'},
+  {key:'dealsAssigned', get label(){ return `Total ${wfDeals()} Assigned`; }, needs:'deals'},
+  {key:'customersAssigned', get label(){ return `Total ${typePlural('customers', 'Customers')} Assigned`; }, needs:'customers'});
 USER_METRIC_FIELDS.forEach(f => { f.kind = 'number'; });
+let OWNED_COUNTS_CACHE = null;
+const ownedCountsOf = (u) => { const recs = WF_LIVE.records || [];
+  if(!OWNED_COUNTS_CACHE || OWNED_COUNTS_CACHE.recs !== recs){ const by = {};
+    recs.forEach(r => { if(!r.owner) return; const o = recordObjectOf(r.id), k = String(r.owner); by[k] = by[k] || {contacts:0, deals:0, customers:0}; if(o in by[k]) by[k][o]++; });
+    OWNED_COUNTS_CACHE = {recs, by}; }
+  const by = OWNED_COUNTS_CACHE.by, a = by[u.id] || {}, b = (u.name && u.name !== u.id && by[u.name]) || {};   // older records may hold the name
+  const n = (o) => (a[o] || 0) + (b[o] || 0);
+  return {leadsAssigned:n('contacts'), dealsAssigned:n('deals'), customersAssigned:n('customers')}; };
 const USER_PROPERTY_FIELDS = USER_METRIC_FIELDS;   // the metrics (properties: userPropertyFields)
 /* A user's User Properties (by id or name): what's set on the user (`profile`, else the value fixed
    per user), and their statistics — empty where there's nothing to average. */
 const userPropertiesOf = (data, who) => { const u = (data.users || []).find(x => x.id === who || x.name === who);
   if(!u) return null;
   const stats = Object.fromEntries(Object.entries(userStatsAllTime(u.id)).map(([k, v]) => [k, v == null ? '' : Math.round(v * 100) / 100]));
-  return {...(u.profile || {}), ...ownerProfileMock(u.name, u).raw, ...stats}; };
+  return {...(u.profile || {}), ...ownerProfileMock(u.name, u).raw, ...stats, ...ownedCountsOf(u)}; };
 // The person whose Customer Profile a record has: a contact itself; a deal's or customer's contact (board.jsx profileHolderId).
 const profileContactId = (rec) => !rec ? null : recordObjectOf(rec.id) === 'contacts' ? Number(rec.id) : profileHolderId(recordObjectOf(rec.id), rec);
 const PROFILE_TRIGGER_FIELDS = () => [
@@ -1926,12 +1943,18 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   /* `owner`: the record's owner now — when the turn falls on them, they keep the record and their
      turn isn't used up (the next record is theirs). A last pick who has left the pool: the turn goes
      on from where they stood in it (`order`, the pool as it was), not back to the first. */
-  function nextInTurn(key, pool, owner){
-    const rot = esRef.current.rotation || {}, last = rot[key], prevOrder = rot[`${key}:order`] || [];
+  /* `volume` (Assignment Volume, 2026-12-21): batches — the last one keeps the turn until they've
+     been given that many in a row (`<key>:n`), then it's the next person's; 1: one at a time. */
+  function nextInTurn(key, pool, owner, volume = 1){
+    const rot = esRef.current.rotation || {}, last = rot[key], prevOrder = rot[`${key}:order`] || [], given = rot[`${key}:n`] || 0;
+    if(volume > 1 && last != null && pool.includes(last) && given < volume){
+      if(last !== owner) commit(s => ({...s, rotation:{...(s.rotation || {}), [`${key}:n`]:given + 1, [`${key}:order`]:pool}}));
+      return last;
+    }
     let i = pool.indexOf(last);
     if(i < 0 && last != null){ const at = prevOrder.indexOf(last); i = at < 0 ? -1 : pool.filter(id => prevOrder.indexOf(id) > -1 && prevOrder.indexOf(id) < at).length - 1; }
     const pick = pool[(i + 1) % pool.length];
-    if(pick !== owner) commit(s => ({...s, rotation:{...(s.rotation || {}), [key]:pick, [`${key}:order`]:pool}}));
+    if(pick !== owner) commit(s => ({...s, rotation:{...(s.rotation || {}), [key]:pick, [`${key}:order`]:pool, [`${key}:n`]:1}}));
     return pick;
   }
   const ownerRuleHolds = (data, userId, r) => {
@@ -2202,8 +2225,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         applyPatch(deal, {[p.key]:v}, run);
         return {status:'done', result:`AI (mock) · ${p.label} → ${v}`};
       }
-      /* Assign Record Owner: a person; in turn within a team; round-robin over a list; or a user
-         matching the owner conditions (several: in turn; none: the owner stays — noted). */
+      /* Assign Record Owner (2026-12-21, three methods — workflows.jsx assignConfigOf): a person; in
+         turn within teams (the unticked left out) and people; or users meeting every User Property
+         condition — among those teams and people, or everyone when none are picked (none match:
+         the owner stays — noted). In turn by the Assignment Volume: one at a time, or batches. */
       /* Merge Record (with Record Is Duplicated): the record's merge case — every record it matches,
          oldest first — merged by the action's rules (merge.jsx mergeByRules): each property takes
          the chosen record's value (First — the oldest — or Latest — the newest), else the nearest one's that has one;
@@ -2222,24 +2247,22 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       }
       case 'assignOwner': {
         const active = (data.users || []).filter(u => u.status === 'Activated').map(u => u.id), key = `${w.id}:${action.id}`;
+        const a = assignConfigOf(c), per = a.volume > 1 ? ` · ${a.volume} per user` : '';
+        const teams = a.teams.map(id => (data.teams || []).find(t => t.id === id)).filter(Boolean);
+        const within = [teams.map(t => t.name).join(', '), a.users.length && peopleCount(a.users.length)].filter(Boolean).join(' + ');
         let to = null, how = '';
-        if(c.method === 'person') to = active.includes(c.user) ? c.user : null;
-        else if(c.method === 'team'){
-          // The picked teams' activated members, in turn (a single team saved before is one).
-          const teams = assignTeamsOf(c).map(id => (data.teams || []).find(t => t.id === id)).filter(Boolean), pool = assignRotation(data, {teams:teams.map(t => t.id)}).filter(id => active.includes(id));
-          if(!teams.length || !pool.length) return {status:'skipped', result:`No active members in the ${teams.length > 1 ? 'teams' : 'team'}`};
-          to = nextInTurn(key, pool, deal.owner); how = ` · in turn within ${teams.map(t => t.name).join(', ')}`;
-        } else if(c.method === 'roundRobin'){
-          // The picked teams' members, then the picked people — each once, activated only (workflows.jsx assignRotation).
-          const pool = assignRotation(data, c).filter(id => active.includes(id));
-          if(!pool.length) return {status:'skipped', result:'No active users in the rotation'};
-          to = nextInTurn(key, pool, deal.owner); how = ' · round-robin';
-        } else if(c.method === 'properties'){
-          // Among: everyone, teams' members, or a round-robin — those meeting every condition, in turn.
-          const among = c.pool === 'team' ? assignRotation(data, {teams:assignTeamsOf(c)}) : c.pool === 'roundRobin' ? assignRotation(data, c) : active;
-          const pool = among.filter(id => active.includes(id) && (c.rules || []).every(r => ownerRuleHolds(data, id, r)));
+        if(a.method === 'person') to = active.includes(a.user) ? a.user : null;
+        else if(a.method === 'team'){
+          // The picked teams' members (the unticked left out), then the picked people — each once, activated only.
+          const pool = assignRotation(data, a).filter(id => active.includes(id));
+          if(!pool.length) return {status:'skipped', result:'No active users in the teams or people picked'};
+          to = nextInTurn(key, pool, deal.owner, a.volume); how = ` · in turn within ${within}${per}`;
+        } else if(a.method === 'properties'){
+          // Those meeting every condition — among the teams and people picked, else everyone — in turn.
+          const among = a.teams.length || a.users.length ? assignRotation(data, a) : active;
+          const pool = among.filter(id => active.includes(id) && a.rules.every(r => ownerRuleHolds(data, id, r)));
           if(!pool.length) return {status:'done', result:`No user matches the owner conditions · ${owner || 'the owner'} stays the owner`};
-          to = nextInTurn(key, pool, deal.owner); how = pool.length > 1 ? ` · in turn among ${pool.length} matching users` : ' · the matching user';
+          to = nextInTurn(key, pool, deal.owner, a.volume); how = (pool.length > 1 ? ` · in turn among ${pool.length} matching users` : ' · the matching user') + per;
         }
         if(!to) return {status:'skipped', result:'No owner chosen'};
         if(to === deal.owner) return {status:'done', result:`${userName(data, to)} is already the owner${how}`};

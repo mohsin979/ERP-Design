@@ -120,7 +120,7 @@ function springReply(text){
     const dup = ['merge', 'Record Is Duplicated', 'Merge Status is any of “Form Refill”, “Duplicate”'];
     return {text:"Here's the workflow. It's off until you turn it on.", block:{kind:'workflow', context:'Leads', branches:[
       {triggers:[dup, ['user', 'Owner Property', 'First Owner Status is “Activated”']], triggerMode:'all', actions:[['merge', 'Merge Record', 'Lead Owner = First']]},
-      {triggers:[dup, ['user', 'Owner Property', 'First Owner Status is any of “Deactivated”, “Pending”']], triggerMode:'all', actions:[['userSwitch', 'Assign Record Owner', 'Round-Robin']]}]}};
+      {triggers:[dup, ['user', 'Owner Property', 'First Owner Status is any of “Deactivated”, “Pending”']], triggerMode:'all', actions:[['userSwitch', 'Assign Record Owner', 'Within a Team']]}]}};   // Round-Robin is Within a Team since 2026-12-21
   }
   if(/^(please )?(turn|switch) it on\b|^enable it\b/.test(q.trim())) return {text:'Done. It’s on.'};
   if(/\b(why|reason)\b.*\blos(e|ing|t)\b|\blosing\b/.test(q)) return {text:'Most lost deals were dropped early:', block:{kind:'lostPattern'}};
@@ -362,7 +362,7 @@ const sampleSpringChats = (hub, me) => {
   return [
     ['Auto-assign new Meta leads', 2, [['user', 'Create a workflow that gives new Meta leads to the sales team, round robin.'],
       ['spring', "Here's the workflow. It's off until you turn it on.", {kind:'workflow', context:'Leads', trigger:['forms', 'Form Submitted', 'Meta Lead Ad'],
-        actions:[['userSwitch', 'Assign Record Owner', 'Round-Robin · Sales Team'], ['tasks', 'Create Task', 'Call · due in 1 hour']]}],
+        actions:[['userSwitch', 'Assign Record Owner', 'Within a Team · Sales Team'], ['tasks', 'Create Task', 'Call · due in 1 hour']]}],
       ['user', 'Turn it on.'], ['spring', 'Done.']]],
     ['Win rate', 5, [['user', "What's our deal win rate?"], ['spring', 'Across all deals:', {kind:'winLoss'}]]],
     ['Leads by source report', 26, [['user', 'Generate a report of leads by source.'], ['spring', 'Leads by Source', {kind:'leadsBySource'}]]],

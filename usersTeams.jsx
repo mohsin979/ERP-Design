@@ -1796,13 +1796,14 @@ const heldCounts = (held) => [
    reassigned). Meetings: the organiser, and who set it up where that's them (an office meeting
    still awaiting approval: its requester, who hears the answer). Scheduled emails: the sender,
    and with it the signature the email ends with. Nothing else of the activity changes. */
-/* Who takes it over (2026-11-23) — `plan`: {method, user, team, users}, the workflow's own ways of
-   assigning an owner (workflows.jsx ASSIGN_METHODS): Assign to a Person — one user takes
+/* Who takes it over (2026-11-23) — `plan`: {method, user, team, users}, the ways the workflow's
+   Assign Record Owner had then (its own list became three on 2026-12-21; the hand-over keeps
+   these): Assign to a Person — one user takes
    everything; Within a Team — the team's activated members, in turn; Round-Robin — the users
    picked, in turn. The records are dealt out in turn; each open task, upcoming meeting and
    scheduled email goes with the record it's on — to whoever receives that record, or, on a record
    the leaver didn't own, to that record's owner. A user ID alone is one person, as before. */
-const HAND_OVER_METHODS = ['person', 'team', 'roundRobin'];
+const HAND_OVER_METHODS = [{key:'person', label:'Assign to a Person'}, {key:'team', label:'Within a Team'}, {key:'roundRobin', label:'Round-Robin'}];
 const NEW_HAND_OVER = () => ({method:'person', user:'', team:'', users:[]});
 function handOverPool(plan, data, leaving){
   const gone = new Set((leaving || []).map(u => u.id)), ok = (id) => (data.users || []).some(u => u.id === id && u.status === 'Activated' && !gone.has(u.id));
@@ -1845,7 +1846,7 @@ function HandOverFields({held, people, plan, setPlan}){
   return <>
     <div style={{fontSize:13, fontWeight:500, color:T.attioText, lineHeight:1.5}}>{heldCounts(held).join(' · ')}</div>
     <StField label="Hand Over" width="auto" required>
-      <StSelect value={plan.method} onChange={(method)=>set({method})} options={ASSIGN_METHODS.filter(m => HAND_OVER_METHODS.includes(m.key)).map(m => ({value:m.key, label:m.label}))}/>
+      <StSelect value={plan.method} onChange={(method)=>set({method})} options={HAND_OVER_METHODS.map(m => ({value:m.key, label:m.label}))}/>
     </StField>
     {plan.method === 'person' && <StField label="Hand Over To" width="auto" required><PersonSelect value={plan.user} people={people} labelOf={(u)=>u.name} onChange={(user)=>set({user})} placeholder="Select user"/></StField>}
     {plan.method === 'team' && <StField label="Team" width="auto" required><PersonSelect value={plan.team} people={teams} labelOf={(t)=>t.name} onChange={(team)=>set({team})} placeholder="Select team"/></StField>}
@@ -2304,7 +2305,7 @@ function ChangeSeatsModal({data, onClose, onSave}){
               {holders.map(({seat, user}) => { const on = picked.has(seat.id), full = !on && mine >= n;
                 return <label key={seat.id} style={{display:'flex', alignItems:'center', gap:10, padding:'6px 8px', borderRadius:6, fontSize:13, color: full ? T.gray400 : T.attioText, cursor: full ? 'default' : 'pointer'}}>
                   <input type="checkbox" checked={on} disabled={full} onChange={()=>toggle(seat.id)}/>
-                  <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{user.name}</span>
+                  <PersonNameLines user={user}/>
                   <span style={{color:T.attioMuted, fontSize:12}}>{seat.id}</span>
                 </label>; })}
             </div>
@@ -2473,7 +2474,7 @@ function AddTeamModal({data, onClose, onAdd}){
             {listed.map((u, i) => (
               <label key={u.id} onClick={()=>toggle(u.id)} style={{display:'flex', alignItems:'center', gap:10, padding:'10px 0', borderTop: i ? `1px solid ${T.border}` : 'none', cursor:'pointer', fontSize:13, color:T.attioText}}>
                 <RowCheckbox checked={members.includes(u.id)} onChange={()=>toggle(u.id)}/>
-                <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{u.name}</span>
+                <PersonNameLines user={u}/>
                 <span style={{fontSize:12, color:T.gray400, whiteSpace:'nowrap'}}>{teamName(data.teams, u.teamId) || 'No team'}</span>
               </label>
             ))}
@@ -3407,7 +3408,7 @@ function AssignPeopleFields({value, onChange, data}){
               <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'6px 12px'}}>
               {members.map(u => { const toggle = () => setTeam(t.id, {off: off.includes(u.id) ? off.filter(x => x !== u.id) : [...off, u.id]}); return (
                 <label key={u.id} onClick={e=>{ e.preventDefault(); toggle(); }} style={{...person, cursor:'pointer'}}>
-                  <RowCheckbox checked={!off.includes(u.id)} onChange={toggle}/><Avatar name={u.name} size={20}/><span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{u.name}</span>
+                  <RowCheckbox checked={!off.includes(u.id)} onChange={toggle}/><Avatar name={u.name} size={20}/><PersonNameLines user={u}/>
                 </label>); })}
               </div>
             </div>); })}

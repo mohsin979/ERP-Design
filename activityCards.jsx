@@ -166,7 +166,7 @@ function AttendeesField({value = [], team, contact, onChange, locked = []}){
         <MenuShell open={open} onClose={()=>setOpen(false)} width="100%">
           <div style={{maxHeight:240, overflowY:'auto'}}>
             {users.length > 0 && <div style={{padding:'4px 10px 2px', fontSize:11.5, color:T.gray400}}>Users</div>}
-            {users.map(n => <MenuItem key={n} label={contact && n === ownerName(contact) ? `${n} (Owner)` : n} onClick={()=>add({kind:'user', name:n})}/>)}
+            {users.map(n => <MenuItem key={n} label={contact && n === ownerName(contact) ? `${n} (Owner)` : n} sub={userSubLine(USER_DIRECTORY.find(u => u.name === n))} onClick={()=>add({kind:'user', name:n})}/>)}
             {email && <>
               <div style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>External</div>
               <MenuItem label={`Add ${email}`} onClick={()=>add({kind:'external', email})}/>
@@ -1057,7 +1057,7 @@ function officeHostAnswer(hub, ctx, object, record, a, answer, suggestId){
 // Who may be asked to host: an activated user with a seat, not `exceptIds` (the requester; a request's hosts already).
 const officeHostChoices = (data, exceptIds) => { const not = [].concat(exceptIds || []);
   return assignableUsers((data && data.users) || [], data).filter(u => !not.includes(u.id))   // a seat holder (decision 20)
-    .map(u => ({value:u.id, label:u.name, sub:u.email, search:u.email})); };
+    .map(u => ({value:u.id, label:u.name})); };   // the pickers add "<Designation> · <email>" (store.jsx withPersonLine)
 /* Reject, from the request panel or the meeting: with, if they like, someone else to ask. */
 function OfficeRejectModal({a, onCancel, onReject}){
   const hub = useRecordHub(), [to, setTo] = React.useState('');

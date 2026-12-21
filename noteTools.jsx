@@ -127,16 +127,16 @@ function MentionsHost(){
     return () => { document.removeEventListener('input', check, true); document.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDown, true); };
   }, []);
   if(!st || !matches.length) return null;
-  const H = Math.min(matches.length, 8) * 36 + 8, below = st.bottom + 4 + H < window.innerHeight;
+  const H = Math.min(matches.length, 8) * 44 + 8, below = st.bottom + 4 + H < window.innerHeight;
   return ReactDOM.createPortal(
     <div data-mention-menu="1" role="listbox" aria-label="People to tag" style={{position:'fixed', left:Math.max(8, Math.min(st.x, window.innerWidth - 248)),
       ...(below ? {top:st.bottom + 4} : {bottom:window.innerHeight - st.top + 4}), width:240, zIndex:2500, background:'#fff',
       border:`1px solid ${T.borderStrong}`, borderRadius:10, boxShadow:'0 12px 28px rgba(16,24,40,.16)', padding:4}}>
       {matches.map((u, i) => (
         <div key={u.id} role="option" data-hof-hover="" aria-selected={i === hi} onMouseDown={e=>{ e.preventDefault(); pick(u); }} onMouseEnter={()=>setHi(i)}
-          style={{display:'flex', alignItems:'center', gap:8, height:36, padding:'0 8px', borderRadius:6, cursor:'pointer', background: i === hi ? HOVER_TINT.light : 'transparent', fontSize:13, color:T.attioText}}>
+          style={{display:'flex', alignItems:'center', gap:8, height:44, padding:'0 8px', borderRadius:6, cursor:'pointer', background: i === hi ? HOVER_TINT.light : 'transparent', fontSize:13, color:T.attioText}}>
           <PersonAvatar kind="team" name={u.name}/>
-          <span style={{whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{u.name}</span>
+          <PersonNameLines user={USER_DIRECTORY.find(x => x.id === u.id) || u}/>
         </div>
       ))}
     </div>, document.body);

@@ -414,6 +414,21 @@ let USER_DIRECTORY = [];
 const setUserDirectory = (users) => { USER_DIRECTORY = users || []; };
 // The name for a stored user reference (an ID; older data may hold a name — shown as it is).
 const userLabel = (v) => { if(!v) return ''; const u = USER_DIRECTORY.find(x => x.id === v); return u ? u.name : String(v); };
+/* A person as every person picker lists them (2026-12-21, Mohsin: "designation along with the name
+   of the person and their email … everywhere"): the name, and under it "<Designation> · <email>".
+   Designation is the user property only (Settings → Users & Teams) — never their Permission Preset
+   (Mohsin: "We need to show designation with the user"); without one, the email alone. Read by
+   shared.jsx Dropdown and propertyTypes.jsx MultiSelectMenu for any option that is a person, and by
+   the hand-built lists. */
+const userDesignation = (u) => { const d = u && u.profile && u.profile.designation; return d ? String(d).trim() : ''; };
+const userSubLine = (u) => u ? [userDesignation(u), u.email].filter(Boolean).join(' · ') : '';
+// The user an option stands for: its value is their ID ("user:<id>" too), or their name with the name as its label ("Arwa Zafar (Owner)" too).
+const optionUser = (o) => { if(!o || o.value == null || o.value === '') return null;
+  const v = String(o.value), id = v.startsWith('user:') ? v.slice(5) : v, label = String(o.label);
+  return USER_DIRECTORY.find(u => u.id === id) || ((label === v || label.startsWith(`${v} (`)) && USER_DIRECTORY.find(u => u.name === v)) || null; };
+// An option with its person's line added (and found by their designation and email); any other option as it is.
+const withPersonLine = (o) => { if(!o || typeof o !== 'object' || o.sub || o.header) return o; const u = optionUser(o); if(!u) return o;
+  return {...o, sub:userSubLine(u), search:[o.search, u.email, userDesignation(u)].filter(Boolean).join(' ')}; };
 /* ── Team directory ── App registers Teams alongside Users. Filtering by a person can be by a team
    too (2026-11-18): a person filter lists the teams above the people, as values "team:<id>"; a team
    stands for its members — their IDs and names, as person values are held either way. */
@@ -429,4 +444,4 @@ const isPeopleValues = (values) => (values || []).some(v => USER_DIRECTORY.some(
 const userIdOf = (v, users = USER_DIRECTORY) => { if(!v) return ''; if(users.some(u => u.id === v)) return v; const u = users.find(x => x.name === v); return u ? u.id : ''; };
 
 Object.assign(window, {DB, BROWSER_KEY, ROUTE_HASH_AT_LOAD, crmStoreKey, peopleStoreKey, readStore, writeStore, APP_STORE_KEY, freezeAppStore, CRM_TEMPLATE, ORG_REGISTRY, ACTIVE_CRM, ORG_ROLES, CRM_MIGRATION, CRM_PARTNERS, CRM_PACK, PEOPLE_PAKISTAN, PEOPLE_DUBAI, LEGACY_CRM_OF,
-  DEFAULT_BRAND, HOF_BRAND, saveOrgRegistry, reloadInto, orgBrand, APP_SAVED, persistSlice, usePersistedState, useSlice, liveSlice, savedSlice, resetAppStore, newRecordId, peekRecordId, ensureIdFloor, idFloorOf, setUserDirectory, setTeamDirectory, isTeamValue, teamValueMembers, expandTeamValues, teamFilterOptions, isPeopleValues, userLabel, userIdOf, writeAppStore});
+  DEFAULT_BRAND, HOF_BRAND, saveOrgRegistry, reloadInto, orgBrand, APP_SAVED, persistSlice, usePersistedState, useSlice, liveSlice, savedSlice, resetAppStore, newRecordId, peekRecordId, ensureIdFloor, idFloorOf, setUserDirectory, setTeamDirectory, isTeamValue, teamValueMembers, expandTeamValues, teamFilterOptions, isPeopleValues, userLabel, userIdOf, userDesignation, userSubLine, optionUser, withPersonLine, writeAppStore});

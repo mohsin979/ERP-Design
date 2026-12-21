@@ -1023,13 +1023,13 @@ const actionSummary = (data, a, context) => {
     }
     case 'classifyRecord': return c.property ? `Classify ${propName(c.property)} with AI` : label;
     case 'assignOwner': {
-      if(c.method === 'person' && c.user) return `Assign owner: ${assigneeLabel(data, c.user)}`;
-      const teamNames = assignTeamsOf(c).map(id => ((data.teams || []).find(t => t.id === id) || {}).name || 'Deleted team');
-      if(c.method === 'team' && teamNames.length) return `Assign owner in turn within ${teamNames.join(', ')}`;
-      // Round-Robin: its teams and people (2026-11-27).
-      if(c.method === 'roundRobin' && (teamNames.length || (c.users || []).length))
-        return `Assign owner round-robin (${[teamNames.length && (teamNames.length === 1 ? teamNames[0] : plural(teamNames.length, 'team')), (c.users || []).length && peopleCount(c.users.length)].filter(Boolean).join(' + ')})`;
-      if(c.method === 'properties' && (c.rules || []).length) return 'Assign owner by properties';
+      // The three methods (2026-12-21): a saved Round-Robin reads as Within a Team, Multiple Properties as Based on User Properties.
+      const a = assignConfigOf(c), per = a.volume > 1 ? ` · ${a.volume} per user` : '';
+      if(a.method === 'person' && a.user) return `Assign owner: ${assigneeLabel(data, a.user)}`;
+      const teamNames = a.teams.map(id => ((data.teams || []).find(t => t.id === id) || {}).name || 'Deleted team');
+      const among = [teamNames.length && (teamNames.length === 1 ? teamNames[0] : plural(teamNames.length, 'team')), a.users.length && peopleCount(a.users.length)].filter(Boolean).join(' + ');
+      if(a.method === 'team' && among) return `Assign owner in turn within ${among}${per}`;
+      if(a.method === 'properties' && a.rules.length) return `Assign owner by user properties${among ? ` within ${among}` : ''}${per}`;
       return label;
     }
   }
@@ -1851,31 +1851,80 @@ function ClassifyConfig({config, setConfig, data, context}){
     {behaviorField('classifyRecord', c, setConfig)}
   </>);
 }
-/* Assign Record Owner — to a person; in turn within teams; round-robin; or by Multiple
-   Properties: users matching every Owner Property condition, in turn — among everyone, or (Among)
-   only teams' members or a round-robin. None match: the owner stays. No explanatory copy in the
-   panel. Teams and people are multi-selects with a search and Select All (2026-11-27; Assign to a
-   Person stays one person): `teams` (a single `team` saved before reads as one) and `users`. The
-   round-robin's rotation is the picked teams' members, then the picked people, each once
-   (assignRotation; the engine takes the activated ones). */
-const ASSIGN_METHODS = [{key:'person', label:'Assign to a Person'}, {key:'team', label:'Within a Team'}, {key:'roundRobin', label:'Round-Robin'}, {key:'properties', label:'Multiple Properties'}];
-// All Users has a value of its own: the dropdown shows an empty value as nothing chosen.
-const ASSIGN_POOLS = [{value:'all', label:'All Users'}, {value:'team', label:'Within a Team'}, {value:'roundRobin', label:'Round-Robin'}];
+/* Assign Record Owner (2026-12-21, Mohsin — three methods, it was four):
+   · Assign to a Person — one person.
+   · Within a Team — Teams (each picked team's members listed under it, ticked; untick one to leave
+     them out — `off`) and People, both with checkboxes and Select All; at least one of them. It
+     took in Round-Robin (a saved Round-Robin reads as it, its teams and people kept).
+   · Based on User Properties — users meeting every condition on a User Property (Country,
+     Language, Designation, Full Name, the statistics, and Total Leads / Deals / Customers
+     Assigned: how many they own now), then the same Teams and People — optional: none picked,
+     everyone who matches (it was Multiple Properties and its Among; saved ones read as it). None
+     match: the owner stays.
+   Both go in turn, with an Assignment Volume: One at a time (the default; how it always worked),
+   25, 100 or 200 per user — batches: a person is given that many in a row, then it's the next
+   person's turn (workflowEngine.jsx nextInTurn). The rotation: the teams' members (minus the
+   unticked), then the people, each once (assignRotation; the engine takes the activated ones).
+   No explanatory copy in the panel. */
+const ASSIGN_METHODS = [{key:'person', label:'Assign to a Person'}, {key:'team', label:'Within a Team'}, {key:'properties', label:'Based on User Properties'}];
+const ASSIGN_VOLUMES = [{value:'1', label:'One at a time'}, {value:'25', label:'25 per user'}, {value:'100', label:'100 per user'}, {value:'200', label:'200 per user'}];
 const assignTeamsOf = (c) => { c = c || {}; return Array.isArray(c.teams) ? c.teams : c.team ? [c.team] : []; };
-// Teams' members (each team in the order picked, its members as Users & Teams lists them), then the people; each once.
-const assignRotation = (data, c) => { const out = [];
-  assignTeamsOf(c).forEach(tid => (data.users || []).filter(u => u.teamId === tid && !u.deleted).forEach(u => { if(!out.includes(u.id)) out.push(u.id); }));
-  ((c || {}).users || []).forEach(id => { if(!out.includes(id)) out.push(id); });
+/* A saved action read in the three methods: Round-Robin → Within a Team (teams and people);
+   Multiple Properties → Based on User Properties, its Among as the pool (All Users: none; Within a
+   Team: its teams; Round-Robin: its teams and people). */
+const assignConfigOf = (config) => { const c = {...(config || {})}, teams = assignTeamsOf(c), users = c.users || [];
+  const volume = [1, 25, 100, 200].includes(Number(c.volume)) ? Number(c.volume) : 1;
+  const {team, pool, ...rest} = c;
+  if(c.method === 'roundRobin') return {...rest, method:'team', teams, users, off:c.off || [], volume};
+  if(c.method === 'team') return {...rest, teams, users, off:c.off || [], volume};
+  // `pool:'picked'` marks one saved since: its own teams and people (none: everyone who matches).
+  if(c.method === 'properties'){ const among = pool === 'picked' || pool === 'roundRobin' ? {teams, users} : pool === 'team' ? {teams, users:[]} : {teams:[], users:[]};
+    return {...rest, ...among, pool:'picked', off:c.off || [], rules:c.rules || [], volume}; }
+  return {...rest, teams, users, off:c.off || [], volume}; };
+// The picked teams' members (each team in the order picked, its members as Users & Teams lists them; the unticked left out), then the people; each once.
+const assignRotation = (data, config) => { const c = assignConfigOf(config), out = [], off = c.off || [];
+  c.teams.forEach(tid => (data.users || []).filter(u => u.teamId === tid && !u.deleted && !off.includes(u.id)).forEach(u => { if(!out.includes(u.id)) out.push(u.id); }));
+  c.users.forEach(id => { if(!out.includes(id)) out.push(id); });
   return out; };
-const assignOwnerReady = (c) => { c = c || {};
-  const rr = assignTeamsOf(c).length > 0 || (c.users || []).length > 0;
-  return c.method === 'person' ? !!c.user : c.method === 'team' ? assignTeamsOf(c).length > 0 : c.method === 'roundRobin' ? rr
-    : c.method === 'properties' ? (c.rules || []).length > 0 && c.rules.every(r => { const op = r.property && fieldOperatorOf(userPropertyFields(null).find(f => f.key === r.property), r.op);
-        return !!op && (op.noValue || (Array.isArray(r.value) ? r.value.length > 0 : String(r.value ?? '') !== '')); })
-      && (c.pool === 'team' ? assignTeamsOf(c).length > 0 : c.pool === 'roundRobin' ? rr : true) : false; };
+const assignOwnerReady = (config) => { const c = assignConfigOf(config);
+  return c.method === 'person' ? !!c.user : c.method === 'team' ? c.teams.length > 0 || c.users.length > 0
+    : c.method === 'properties' ? c.rules.length > 0 && c.rules.every(r => { const op = r.property && fieldOperatorOf(userPropertyFields(null).find(f => f.key === r.property), r.op);
+        return !!op && (op.noValue || (Array.isArray(r.value) ? r.value.length > 0 : String(r.value ?? '') !== '')); }) : false; };
 const peopleCount = (n) => n === 1 ? '1 person' : `${n} people`;
+/* Teams and People, the pool Within a Team and Based on User Properties take turns in: each picked
+   team a box of its members (activated or pending), ticked, with Select All; then the people. */
+function AssignPoolFields({c, set, data}){
+  const users = workflowUsers(data), off = c.off || [];
+  const teamOptions = (data.teams || []).map(t => ({value:t.id, label:t.name}));
+  const box = {border:`1px solid ${T.attioLine}`, borderRadius:8, padding:'8px 10px', display:'flex', flexDirection:'column', gap:6};
+  const row = {display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor:'pointer', minWidth:0};
+  return <>
+    {cfgField('Teams', <div style={{display:'flex', flexDirection:'column', gap:8}}>
+      <MultiSelectMenu pickAll value={c.teams} placeholder="Select teams" options={teamOptions}
+        onChange={(v)=>{ const gone = c.teams.filter(id => !v.includes(id)), leaving = (data.users || []).filter(u => gone.includes(u.teamId)).map(u => u.id);
+          set({teams:v, off:off.filter(id => !leaving.includes(id))}); }}/>
+      {c.teams.map(tid => { const team = (data.teams || []).find(t => t.id === tid), members = teamMembersOf(data, tid);
+        if(!team) return null;
+        const on = members.filter(u => !off.includes(u.id)), all = members.length > 0 && on.length === members.length;
+        const toggle = (id) => set({off: off.includes(id) ? off.filter(x => x !== id) : [...off, id]});
+        const toggleAll = () => set({off: all ? [...new Set([...off, ...members.map(u => u.id)])] : off.filter(id => !members.some(u => u.id === id))});
+        return <div key={tid} style={box}>
+          <div style={{display:'flex', alignItems:'center', gap:8}}>
+            <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:600, color:T.attioText, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{team.name}</span>
+            <span style={{fontSize:12, color:T.attioMuted}}>{on.length} of {members.length}</span>
+          </div>
+          {members.length > 0 ? <>
+            <label onClick={e=>{ e.preventDefault(); toggleAll(); }} style={row}><RowCheckbox checked={all} indeterminate={!all && on.length > 0} onChange={toggleAll}/>Select All</label>
+            {members.map(u => <label key={u.id} onClick={e=>{ e.preventDefault(); toggle(u.id); }} style={row}>
+              <RowCheckbox checked={!off.includes(u.id)} onChange={()=>toggle(u.id)}/><PersonNameLines user={u}/></label>)}
+          </> : <div style={{fontSize:12.5, color:T.gray400}}>No members</div>}
+        </div>; })}
+    </div>)}
+    {cfgField('People', <MultiSelectMenu pickAll value={c.users} placeholder="Select people" options={users.map(u => ({value:u.id, label:u.name}))} onChange={(v)=>set({users:v})}/>)}
+  </>;
+}
 function AssignOwnerConfig({config, setConfig, data, context}){
-  const c = {method:'', users:[], rules:[], pool:'', ...config};
+  const c = {method:'', user:'', ...assignConfigOf(config)};
   const set = (patch) => setConfig({...c, ...patch});
   const ctx = context || {};
   if(!ctx.object) return needsRecord(ctx);
@@ -1884,21 +1933,18 @@ function AssignOwnerConfig({config, setConfig, data, context}){
     style={{border:'none', background:'transparent', cursor: disabled ? 'default' : 'pointer', display:'flex', padding:4, opacity: disabled ? .35 : 1}}><Icon name={icon} size={12} color={T.gray600}/></button>;
   const userFields = userPropertyFields(data), fieldOf = (key) => userFields.find(f => f.key === key);
   const opsFor = (f) => fieldOperators(f, {withChange:false}).map(o => ({value:o.id, label:o.label}));
-  const teamOptions = (data.teams || []).map(t => ({value:t.id, label:t.name}));
-  const teamsPicker = (placeholder) => <MultiSelectMenu pickAll value={assignTeamsOf(c)} placeholder={placeholder} options={teamOptions} onChange={(v)=>{ const {team, ...rest} = c; setConfig({...rest, teams:v}); }}/>;
-  const teamField = cfgField('Teams', teamsPicker('Select teams'), true);
-  // Round-Robin: teams and people — either or both.
-  const rotation = <>
-    {cfgField('Teams', teamsPicker('Select teams'))}
-    {cfgField('People', <MultiSelectMenu pickAll value={c.users} placeholder="Select people" options={users.map(u => ({value:u.id, label:u.name}))} onChange={(v)=>set({users:v})}/>)}
-  </>;
+  const volume = cfgField('Assignment Volume', <FormSelect value={String(c.volume || 1)} options={ASSIGN_VOLUMES} onChange={(v)=>set({volume:Number(v) || 1})}/>, true);
+  const teamNeeded = c.method === 'team' && !c.teams.length && !c.users.length;
   return cfgPad(<>
     {cfgPart(<>Method<Req/></>, <div role="radiogroup" aria-label="Assignment method" style={{display:'flex', flexDirection:'column', gap:8}}>
-      {ASSIGN_METHODS.map(m => <StRadioCard key={m.key} selected={c.method === m.key} title={m.label} onSelect={()=>set({method:m.key})}/>)}
+      {ASSIGN_METHODS.map(m => <StRadioCard key={m.key} selected={c.method === m.key} title={m.label} onSelect={()=>set({method:m.key, ...(m.key === 'properties' ? {pool:'picked'} : {})})}/>)}
     </div>)}
     {c.method === 'person' && cfgField('Owner', <FormSelect value={c.user || ''} placeholder="Select person" options={users.map(u => ({value:u.id, label:u.name}))} onChange={(v)=>set({user:v})}/>, true)}
-    {c.method === 'team' && teamField}
-    {c.method === 'roundRobin' && rotation}
+    {c.method === 'team' && <>
+      <AssignPoolFields c={c} set={set} data={data}/>
+      {teamNeeded && <div style={{fontSize:12.5, color:T.red, marginTop:-6}}>Choose teams or people</div>}
+      {volume}
+    </>}
     {c.method === 'properties' && <>
       {cfgPart(<>Conditions<Req/></>, <div style={{display:'flex', flexDirection:'column', gap:8}}>
         {c.rules.map(r => { const f = fieldOf(r.property); const setR = (patch) => set({rules:c.rules.map(x => x.id === r.id ? {...x, ...patch} : x)}); return (
@@ -1915,9 +1961,8 @@ function AssignOwnerConfig({config, setConfig, data, context}){
         ); })}
         <div><UnderlineAction label="+ Add condition" onClick={()=>set({rules:[...c.rules, {id:newEntryId('ar'), property:'', op:'', value:''}]})}/></div>
       </div>)}
-      {cfgField('Among', <FormSelect value={c.pool || 'all'} options={ASSIGN_POOLS} onChange={(v)=>set({pool:v || 'all'})}/>, true)}
-      {c.pool === 'team' && teamField}
-      {c.pool === 'roundRobin' && rotation}
+      <AssignPoolFields c={c} set={set} data={data}/>
+      {volume}
     </>}
   </>);
 }

@@ -349,9 +349,10 @@ function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Sele
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
   const extras = !!(pickAll || React.useContext(MultiSelectPickAllCtx));
-  const chosen = ptList(value), all = (options || []).map(o => typeof o === 'string' ? {value:o, label:o} : o);
+  // A person's option shows "<Designation> · <email>" under the name and is found by them (store.jsx withPersonLine, 2026-12-21).
+  const chosen = ptList(value), all = (options || []).map(o => withPersonLine(typeof o === 'string' ? {value:o, label:o} : o));
   const long = extras || all.length > 8, f = q.trim().toLowerCase();
-  const opts = f ? all.filter(o => String(o.label).toLowerCase().includes(f)) : all;
+  const opts = f ? all.filter(o => [o.label, o.sub, o.search].some(t => t && String(t).toLowerCase().includes(f))) : all;
   const toggle = (v) => onChange(chosen.includes(v) ? chosen.filter(x => x !== v) : [...chosen, v]);
   const allOn = opts.length > 0 && opts.every(o => chosen.includes(o.value));
   const toggleAll = () => onChange(allOn ? chosen.filter(v => !opts.some(o => o.value === v)) : [...chosen, ...opts.map(o => o.value).filter(v => !chosen.includes(v))]);
@@ -363,7 +364,7 @@ function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Sele
           : <span style={{color:T.gray400}}>{placeholder}</span>}
         <span style={{flex:1}}/><Icon name="chevDown" size={T.chevronSize || 12} color={T.gray600}/>
       </button>
-      <MenuShell open={open} onClose={()=>setOpen(false)} width={260}>
+      <MenuShell open={open} onClose={()=>setOpen(false)} width={all.some(o => o.sub) ? 340 : 260}>   {/* wider for people: their designation and email fit */}
         {long && <div style={{position:'relative', marginBottom:4}}>
           <div style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none', display:'flex'}}><Icon name="search" size={13} color={T.gray400}/></div>
           <input autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder="Search" aria-label="Search options" style={{...fieldInput, paddingLeft:30}}/>
@@ -379,7 +380,8 @@ function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Sele
         {opts.map((o, i) => (<React.Fragment key={o.value}>
           {o.section && (i === 0 || opts[i - 1].section !== o.section) && <div style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>{o.section}</div>}
           <label onClick={()=>toggle(o.value)} style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}>
-            <RowCheckbox checked={chosen.includes(o.value)} onChange={()=>toggle(o.value)}/>{o.label}
+            <RowCheckbox checked={chosen.includes(o.value)} onChange={()=>toggle(o.value)}/>
+            {o.sub ? <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}><span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{o.label}</span><span style={PERSON_SUB_STYLE} title={o.sub}>{o.sub}</span></span> : o.label}
           </label>
         </React.Fragment>))}
         </div>

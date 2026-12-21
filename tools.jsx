@@ -296,7 +296,7 @@ function PeoplePicker({vis, open, setOpen}){
               <label key={n} onClick={()=>togglePerson(n)} style={{display:'flex', alignItems:'center', gap:8, padding:'5px 2px', fontSize:13, color:T.attioText, cursor:'pointer'}}>
                 <RowCheckbox checked={picked.includes(n)} onChange={()=>togglePerson(n)}/>
                 <PersonAvatar kind="team" name={n}/>
-                <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{n}</span>
+                <PersonNameLines name={n}/>
               </label>
             ))}
             {!shown.length && <div style={{fontSize:12.5, color:T.attioMuted, padding:'6px 2px'}}>No users match</div>}
