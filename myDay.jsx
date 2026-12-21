@@ -213,7 +213,7 @@ function myDayCounts(hub, me){
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const from = start.getTime(), today = (v) => { const t = v ? new Date(v).getTime() : 0; return t >= from && t < from + MYDAY_DAY; };
   const qualified = typeof CALL_QUALIFIED_OUTCOME === 'string' ? CALL_QUALIFIED_OUTCOME : 'Connected, qualified';
-  const calls = hubActivities(hub, 'call').map(e => e.act).filter(a => today(a.at) && (a.by === me.name || a.pointOfContact === me.name));
+  const calls = callsMadeIn(hub, [from, from + MYDAY_DAY]).filter(a => callIsBy(a, [me.name]));   // goals.jsx: the goals widgets' Calls read the same
   return {calls:calls.length, connected:calls.filter(callReached).length, qualified:calls.filter(a => a.outcome === qualified).length,
     quotes:(hub.quotes || []).filter(q => today(q.sentAt) && q.createdBy === me.name).length,
     won:((hub.records || {}).deals || []).filter(d => d.owner === me.id && recordStageType('deals', d) === 'won' && today(dashClosedAt('deals', d))).length};
@@ -743,7 +743,7 @@ const MYDAY_WIDGETS = [{id:'timeClock', label:'Time Clock', width:1}, {id:'myDay
    By default only what My Day had shows (Work Trail first); the rest is there, unticked. What's on
    offer is the person's My Day permissions (Edit Permissions → My Day). Kept per person
    (overviewSettings.userMyDay[<user ID>], `v` 2 — since 2026-12-08 their My Day Layout, layouts.jsx:
-   their own, else one published for them, else the Company Default); a layout saved before — its numbers and own KPIs
+   their own, else one published for them, else the layout for Everyone); a layout saved before — its numbers and own KPIs
    in one list — is read in once: Work Trail shown if it had day numbers, its KPIs as cards. */
 const MYDAY_WORK_TRAIL = {id:'workTrail', label:'Work Trail', width:3};
 // Every KPI card My Day can have: the Personal level's (dashboard.jsx DASH_KPI_DEFS) — slot keys "personal/<id>".
@@ -762,7 +762,16 @@ function myDayConfig(raw, kpiOffer, widgetOffer){
   const rest = widgetOffer.filter(d => d.id !== MYDAY_WORK_TRAIL.id && !savedW.some(w => w.id === d.id)).map(d => ({id:d.id, hidden:!!d.hidden}));
   return {v:2, kpis, widgets:[...trail, ...savedW, ...rest]};
 }
-function MyDaySettingsModal({config, kpiOffer, widgetOffer, widgetOk, onApply, onClose, layoutBar, footerLeft}){
+/* A shared My Day Layout saved by someone who isn't offered everything in it: what they can't have
+   stays in it, where it was (as the Dashboard's — dashboard.jsx dashKeepUnseen; 2026-12-18). */
+function myDayKeepUnseen(next, stored, kpiOffer, widgetOffer){
+  if(!next || !stored || stored.v !== 2) return next;
+  const wasW = (stored.widgets || []).filter(w => w && w.id);
+  const ids = layoutWeave(wasW.map(w => w.id), next.widgets.map(w => w.id), id => widgetOffer.some(d => d.id === id));
+  return {...next, kpis:layoutWeave((stored.kpis || []).filter((id, i, all) => all.indexOf(id) === i), next.kpis, id => kpiOffer.includes(id)),
+    widgets:ids.map(id => next.widgets.find(w => w.id === id) || wasW.find(w => w.id === id))};
+}
+function MyDaySettingsModal({config, kpiOffer, widgetOffer, widgetOk, onApply, onClose, layoutBar, footerLeft, title = 'Layout Settings'}){
   const [section, setSection] = React.useState('kpis');
   const [draft, setDraft] = React.useState(config);
   const toggleKpi = (id) => setDraft(d => d.kpis.includes(id) ? {...d, kpis:d.kpis.filter(x => x !== id)} : d.kpis.length >= MYDAY_KPI_MAX ? d : {...d, kpis:[...d.kpis, id]});
@@ -776,7 +785,7 @@ function MyDaySettingsModal({config, kpiOffer, widgetOffer, widgetOk, onApply, o
       {ids.map(id => <SettingsCheckRow key={id} label={(catalog.find(k => k.id === id) || {}).label || id} checked={draft.kpis.includes(id)} onToggle={()=>toggleKpi(id)}/>)}
     </div>);
   return (
-    <SettingsModalShell title="Layout Settings" sections={{kpis:'KPIs', widgets:'Widgets'}} order={[]} onReorder={()=>{}} fixed={['kpis', 'widgets']} section={section} onSection={setSection}
+    <SettingsModalShell title={title} sections={{kpis:'KPIs', widgets:'Widgets'}} order={[]} onReorder={()=>{}} fixed={['kpis', 'widgets']} section={section} onSection={setSection}
       onClose={onClose} onApply={()=>onApply(draft)} layoutBar={layoutBar} footerLeft={footerLeft}
       toolbar={section === 'kpis' ? <div style={{padding:'0 20px 10px', fontSize:12.5, color:T.attioMuted}}>{draft.kpis.length} of {MYDAY_KPI_MAX} selected</div> : null}>
       {section === 'kpis' ? DASH_KPI_GROUPS.map(g => group(g, kpiOffer.filter(id => (catalog.find(k => k.id === id) || {}).group === g)))
@@ -811,21 +820,49 @@ function MyDayTaggedNotes({hub, me, items}){
     row={(x) => <MyDayRow key={x.key} avatar={<RecordAvatar name={x.by || x.record.name} size={34}/>} name={x.record.name} onOpen={()=>openTaggedNote(hub, me, x)}
       lead={`${x.by || 'Someone'} tagged you${x.reply ? ' in a reply' : ''}`} sub={x.text} actions={[{icon:'notepad', label:'Open', onClick:()=>openTaggedNote(hub, me, x)}]}/>}/>;
 }
+/* My Day's shared layouts, published from Settings → Layout Settings → My Day (2026-12-21, Mohsin; for
+   a few hours the same day from a My Day Layout button in the Dashboard's Layout Settings): the
+   people who publish a My Day layout — the Shared tick on My Day Layout — are managers, who have
+   the Dashboard and no My Day page. This is My Day's own Layout Settings on the shared layouts only
+   — the one for Everyone (the employees' default), the Teams & People ones, a new one (`target`) —
+   none of their own. It offers every KPI and widget My Day has, whatever the publisher's own My Day
+   permissions; each reader still gets only what theirs give them (myDayConfig, read with the
+   reader's offer). */
+const myDayLayoutPublishCan = () => layoutCan('myDayLayout', 'company');
+function MyDayLayoutPublisher({target, onClose}){
+  const hub = useRecordHub();
+  const hasCommission = typeof commissionSlabs === 'function' && commissionSlabs((hub && hub.data) || {}).length > 0;
+  const widgetOffer = myDayWidgetCatalog().filter(d => d.id !== 'commission' || hasCommission), kpiOffer = myDayKpiCatalog().map(k => k.id);
+  const ed = useLayoutEditor({place:'myDayLayout', part:'myDay', sharedOnly:true, prep:(v) => myDayConfig(v, kpiOffer, widgetOffer),
+    keep:(next, stored) => myDayKeepUnseen(next, stored, kpiOffer, widgetOffer)});
+  // It opens as it mounts, and is done once its window has closed.
+  const opened = React.useRef(false);
+  React.useEffect(() => { if(!opened.current){ opened.current = true; ed.open(target); } else if(!ed.isOpen) onClose(); }, [ed.isOpen]);
+  return (<>
+    {ed.isOpen && <MyDaySettingsModal key={ed.target} title="My Day Layout" config={ed.draft} kpiOffer={kpiOffer} widgetOffer={widgetOffer} widgetOk={() => true}
+      onClose={ed.close} onApply={(c)=>ed.apply(c)} layoutBar={ed.picker} footerLeft={ed.footerLeft}/>}
+    {ed.modals}
+  </>);
+}
+
 /* `renderKpis(slots)`: the KPI cards block, with its period and switch; `renderDashWidget(id)`: a Personal
    dashboard widget — both from DashboardPage, which holds the dashboard's figures. */
-function MyDayPage({hub, renderKpis, renderDashWidget}){
+/* `preview` (Settings → Layout Settings' Preview, 2026-12-21): that layout, every KPI and widget in it
+   with the previewer's own day — as the person it's for sees it, whatever the previewer's My Day
+   permissions — and no Layout Settings. */
+function MyDayPage({hub, renderKpis, renderDashWidget, preview}){
   const me = accessUser() || (hub.data.users || []).find(u => u.name === CURRENT_USER.name) || null;
   if(!me) return null;
   const money = typeof accountingViewAny !== 'function' || accountingViewAny();
   const hasCommission = typeof commissionSlabs === 'function' && commissionSlabs(hub.data).length > 0;
   // What the person's My Day permissions offer (Edit Permissions → My Day).
-  const widgetOffer = myDayWidgetCatalog().filter(d => myDayWidgetCan(d.id));
+  const widgetOffer = myDayWidgetCatalog().filter(d => preview || myDayWidgetCan(d.id));
   const widgetOk = (id) => { const d = widgetOffer.find(x => x.id === id); return !!d && (!d.money || money) && (id !== 'commission' || hasCommission); };
-  const kpiOffer = myDayKpiOffer(), key = dashUserKey(me);
+  const kpiOffer = preview ? myDayKpiCatalog().map(k => k.id) : myDayKpiOffer(), key = dashUserKey(me);
   /* The My Day Layout the person sees (layouts.jsx): their own (kept as before, overviewSettings.userMyDay),
-     else one published for them, else the Company Default (hub.layouts.myDayLayout). */
+     else one published for them, else the layout for Everyone (hub.layouts.myDayLayout). */
   const ownLayout = (((hub.overviewSettings || {}).userMyDay) || {})[key] || null;
-  const saved = myDayConfig(layoutPart(hub, 'myDayLayout', 'myDay', {own:ownLayout}), kpiOffer, widgetOffer);
+  const saved = myDayConfig(preview || layoutPart(hub, 'myDayLayout', 'myDay', {own:ownLayout}), kpiOffer, widgetOffer);
   /* Tagged Notes shows itself: while there's a tag to open — unless the person hid it since the
      latest one (`hiddenAt`). Layout Settings sees it as it is on the page. */
   const tagged = React.useMemo(() => myTaggedNotes(hub, me), [hub.activities, hub.records, me.id]);
@@ -834,8 +871,8 @@ function MyDayPage({hub, renderKpis, renderDashWidget}){
   const withTagged = (c) => ({...c, widgets:c.widgets.map(w => w.id !== 'taggedNotes' ? w : w.hidden ? {...w, hiddenAt: tagShown ? Date.now() : (tagRow.hiddenAt || 0)} : {id:w.id, hidden:false})});
   const saveOwn = (c) => hub.setOverviewSettings(st => { const all = {...((st || {}).userMyDay || {})};
     if(c == null) delete all[key]; else all[key] = c; return {...(st || {}), userMyDay:all}; });
-  // Layout Settings edits the layout picked in it: their own, the Company Default or one for Teams & People.
-  const layoutEd = useLayoutEditor({place:'myDayLayout', part:'myDay', startOwn:true, own:{get:() => ownLayout, set:saveOwn},
+  // Layout Settings edits the layout picked in it: their own, the one for Everyone or one for Teams & People.
+  const layoutEd = useLayoutEditor({place:'myDayLayout', part:'myDay', startOwn:true, own:{get:() => ownLayout, set:saveOwn}, keep:(next, stored) => myDayKeepUnseen(next, stored, kpiOffer, widgetOffer),
     prep:(v) => { const c = myDayConfig(v, kpiOffer, widgetOffer); return {...c, widgets:c.widgets.map(w => w.id === 'taggedNotes' ? {...w, hidden:!tagShown} : w)}; }});
   const render = {timeClock:() => <DashTimeClock hub={hub}/>, myDay:() => <MyDayWidget hub={hub}/>, calendar:() => <MyDayCalendar hub={hub} me={me}/>, commission:() => <MyDayCommission hub={hub} me={me}/>,
     noResponse:() => <MyDayNoResponse hub={hub} me={me}/>, payments:() => <MyDayPayments hub={hub} me={me}/>, meetings:() => <MyDayMeetings hub={hub} me={me}/>,
@@ -847,7 +884,7 @@ function MyDayPage({hub, renderKpis, renderDashWidget}){
   return (<>
     <div style={{display:'flex', alignItems:'center', gap:10}}>
       <span style={{flex:1, fontSize:13, color:T.attioMuted}}>{new Date().toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}</span>
-      {layoutEd.any && <ViewSettingsButton onClick={layoutEd.open}/>}
+      {layoutEd.any && !preview && <ViewSettingsButton onClick={()=>layoutEd.open()}/>}
     </div>
     {config.kpis.length > 0 && renderKpis && renderKpis(config.kpis)}
     <DashWidgetGrid items={items} ctx={{}}/>
@@ -857,4 +894,4 @@ function MyDayPage({hub, renderKpis, renderDashWidget}){
   </>);
 }
 
-Object.assign(window, {MYDAY_WORK_TRAIL, myDayKpiCatalog, myDayWidgetCatalog, myDaySampleLeads, leadStageByReach, leadTries, springProfile, springFit, leadFormIncomplete, myDayLists, MyDayWidget, MyDayPage, MyDayCallNext, myTaggedNotes, myDayCounts, myDayPayments, myDayDraft, myDayAgenda, myDayNoResponse, myDayConfig});
+Object.assign(window, {MyDayLayoutPublisher, myDayLayoutPublishCan, MyDayDottedCall, MYDAY_WORK_TRAIL, myDayKpiCatalog, myDayWidgetCatalog, myDaySampleLeads, leadStageByReach, leadTries, springProfile, springFit, leadFormIncomplete, myDayLists, MyDayWidget, MyDayPage, MyDayCallNext, myTaggedNotes, myDayCounts, myDayPayments, myDayDraft, myDayAgenda, myDayNoResponse, myDayConfig});

@@ -8,7 +8,7 @@
    template) and Accounting Properties (system-generated, read-only). (Snapshots were removed: the
    Overview shows the record's activity under the Highlights.)
    Settings are per record type and apply to every record of that type (hub.overviewSettings) — the
-   Company Default of its Record Layout; a person may see their own or a Teams & People one instead
+   layout for Everyone of its Record Layout; a person may see their own or a Teams & People one instead
    (layouts.jsx, 2026-12-08).
    Highlights collapse and expand from a chevron beside their title (2026-11-18; per browser).
 
@@ -163,10 +163,11 @@ function HighlightCard({id, item, object, ctx}){
 /* Highlights on a record's Overview: the record type's four pinned properties. The chevron beside
    the title collapses and expands them (2026-11-18) — kept per browser, for every record. */
 const HIGHLIGHTS_OPEN_KEY = 'hof-erp-highlights-open';
-function RecordHighlights({object, record, view, acts, contact}){
+// `settings`: a given layout instead of the one the person sees (Settings → Layout Settings' Preview).
+function RecordHighlights({object, record, view, acts, contact, settings:given}){
   const hub = useRecordHub();
   const store = useProfileForms();
-  const settings = overviewSettingsOf(hub, object);
+  const settings = given || overviewSettingsOf(hub, object);
   const pool = highlightPool(hub, store.forms, object);
   const ctx = {record, view: view || record, acts: acts || [], contact};
   const [open, setOpen] = React.useState(() => { try { return localStorage.getItem(HIGHLIGHTS_OPEN_KEY) !== '0'; } catch(e){ return true; } });
@@ -242,10 +243,10 @@ const openActivityFromInsight = (actId) => window.dispatchEvent(new CustomEvent(
 const agoText = (ms) => { const s = Math.max(1, Math.round(ms / 1000)), n = s < 60 ? [s, 'second'] : s < 3600 ? [Math.round(s / 60), 'minute'] : s < 86400 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
   return `${n[0]} ${n[1]}${n[0] === 1 ? '' : 's'} ago`; };
 const SUMMARY_COLS = '170px minmax(0, 1fr) 150px';
-function RecordSmartSummary({object, record, view, acts}){
+function RecordSmartSummary({object, record, view, acts, settings:given}){
   const hub = useRecordHub();
   // Off in Layout Settings, or without Spring → Smart Summary (Edit Permissions).
-  const on = overviewSettingsOf(hub, object).smartSummary && springCan('smartSummary');
+  const on = (given || overviewSettingsOf(hub, object)).smartSummary && springCan('smartSummary');
   const [at, setAt] = React.useState(() => Date.now()), [, tick] = React.useState(0);
   const [open, setOpen] = React.useState(() => { try { return localStorage.getItem(SUMMARY_OPEN_KEY) === '1'; } catch(e){ return false; } });
   React.useEffect(() => { const t = setInterval(() => tick(n => n + 1), 10000); return () => clearInterval(t); }, []);
@@ -291,7 +292,7 @@ function RecordSmartSummary({object, record, view, acts}){
 /* A record's full page, top bar (beside Back to side panel): Layout Settings — Highlight Settings
    and Tab Settings, per record type. */
 /* The record type's Record Layout (layouts.jsx, 2026-12-08): the window edits the layout its picker
-   names — My Layout, Company Default (kept in overviewSettings[<object>]) or a Teams & People one —
+   names — My Layout, the one for Everyone (kept in overviewSettings[<object>]) or a Teams & People one —
    and isn't offered without a tick for it. */
 function RecordViewSettings({object}){
   const hub = useRecordHub();
@@ -305,6 +306,39 @@ function RecordViewSettings({object}){
       tabs={recordWorkspaceTabs(object)} onClose={ed.close} onApply={(next)=>ed.apply(next)} layoutBar={ed.picker} footerLeft={ed.footerLeft}/>}
     {ed.modals}
   </>;
+}
+
+/* Settings → Layout Settings (2026-12-21): the Detail Page's one shared layout — its window on the
+   layout for Everyone (no Layout picker: there's nothing else to pick there) and its Preview: the tabs
+   in its order, Highlights and the Smart Summary, on the first record the person may see. */
+const overviewCompany = (hub, object) => ((hub && hub.overviewSettings) || {})[object] || null;
+function RecordLayoutEditor({object, onClose}){
+  const hub = useRecordHub(), store = useProfileForms();
+  const ed = useLayoutEditor({place:`${object}Layout`, part:'overview', sharedOnly:true, prep:(v) => overviewSettingsFrom(hub, object, v),
+    company:{get:() => overviewCompany(hub, object), set:(next) => hub.setOverviewSettings(st => ({...(st || {}), [object]:next}))}});
+  const opened = React.useRef(false);
+  React.useEffect(() => { if(!opened.current){ opened.current = true; ed.open('company'); } else if(!ed.isOpen) onClose(); }, [ed.isOpen]);
+  return <>
+    {ed.isOpen && <OverviewSettingsModal key={ed.target} object={object} pool={highlightPool(hub, store.forms, object)} settings={ed.draft}
+      tabs={recordWorkspaceTabs(object)} onClose={ed.close} onApply={(next)=>ed.apply(next)} layoutBar={ed.picker} footerLeft={ed.footerLeft}/>}
+    {ed.modals}
+  </>;
+}
+function RecordDetailPreview({object}){
+  const hub = useRecordHub(), seen = hubSeen(hub), list = seen[object] || [];
+  const rec = list[0], settings = overviewSettingsFrom(hub, object, overviewCompany(hub, object));
+  const tabs = arrangeRecordTabs(recordWorkspaceTabs(object), settings.tabs);
+  if(!rec) return <EmptyState title={`No ${typePlural(object, 'records').toLowerCase()} to show`} compact/>;
+  const acts = visibleActivities(object, rec, ((hub.activities || {})[object] || {})[rec.id]);
+  const person = object === 'contacts' ? rec : (seen.contacts || []).find(c => sameId(c.id, personIdOf(rec))) || null;
+  const view = object === 'contacts' ? contactView(rec) : object === 'deals' ? dealRowOf(hub.data, rec) : customerRowOf(hub.data, rec, seen.contacts || [], seen.deals || []);
+  return <PreviewInert>
+    <div style={{padding:'8px 0 0', borderBottom:`1px solid ${T.border}`, flexShrink:0}}><WorkspaceTabBar tabs={tabs} activeId="overview" onPick={()=>{}}/></div>
+    <div style={{padding:'20px 24px 24px'}}>
+      <RecordHighlights object={object} record={rec} view={view} acts={acts} contact={person && contactView(person)} settings={settings}/>
+      <RecordSmartSummary object={object} record={rec} view={view} acts={acts} settings={settings}/>
+    </div>
+  </PreviewInert>;
 }
 
 const OVERVIEW_SETTINGS_SECTIONS = {highlights:'Highlight Settings', summary:'Smart Summary', tabs:'Tab Settings'};
@@ -393,4 +427,4 @@ function OverviewSettingsModal({object, pool, settings, tabs = [], onApply, onCl
   );
 }
 
-Object.assign(window, {RecordSmartSummary, smartSummaryOf, withTabOrderV2, RecordHighlights, RecordViewSettings, OverviewSettingsModal, overviewSettingsOf, overviewSettingsFrom, recordWorkspaceTabs, arrangeRecordTabs, HIGHLIGHT_COUNT});
+Object.assign(window, {RecordLayoutEditor, RecordDetailPreview, RecordSmartSummary, smartSummaryOf, withTabOrderV2, RecordHighlights, RecordViewSettings, OverviewSettingsModal, overviewSettingsOf, overviewSettingsFrom, recordWorkspaceTabs, arrangeRecordTabs, HIGHLIGHT_COUNT});

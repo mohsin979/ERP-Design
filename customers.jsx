@@ -386,10 +386,14 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
   const [pendingDelete, setPendingDelete] = React.useState(null);
   const [creatingDeal, setCreatingDeal] = React.useState(null);   // the customer a deal is being created for
   const [referralFor, setReferralFor] = React.useState(null);     // the customer a referral lead is being created from (Create Referral Lead)
-  // Customer side panel layout: the Company Default — what a person sees is their Record Layout's (layouts.jsx).
+  // Customer side panel layout: the layout for Everyone — what a person sees is their Record Layout's (layouts.jsx).
   const [panelSettings, setPanelSettings] = usePersistedState('panel:customers', () => defaultCustomerPanelSettings(props), quietPanelSettings);
   const panelEd = useLayoutEditor({place:'customersLayout', part:'panel', prep:(v) => withCustomerPanelProperties(v || panelSettings, props),
     company:{get:() => panelSettings, set:setPanelSettings}});
+  // Settings → Layout Settings (2026-12-21 — layouts.jsx): a Preview of the side panel, or Side Panel Settings on the layout for Everyone, over Settings.
+  const asked = useLayoutAsk(x => x.place === 'customersLayout');
+  useAskedEdit(asked, panelEd);
+  const pageVisible = React.useContext(PageVisibleCtx);
   const [activityViewState, setActivityViewState] = React.useState({});
   const [profileRun, setProfileRun] = React.useState(null);   // {contactId, customerId, templateIds, call}
   const [stub, setStub] = React.useState(null);
@@ -603,8 +607,8 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
           onAddActivity={addActivity}
           onReassignOwner={(id, name)=>{ const u = owners.find(x => x.name === name); if(u) updateCustomer(id, {owner:u.id}); }}/></RecordAccessCtx.Provider>;
       })()}
-      {panelEd.isOpen && (() => {
-        const dc = detail && byId.get(detail.id);
+      {liftToBody(panelEd.isOpen && (() => {
+        const dc = (detail && byId.get(detail.id)) || customers[0];   // opened from Settings: the first customer shows
         const kind = customerPanelKind(props, (draft) => dc && (() => {
           const view = toRow(dc);
           return <div style={{display:'flex', flexDirection:'column', gap:12}}>
@@ -615,8 +619,16 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
         })());
         return <PanelSettingsModal key={panelEd.target} kind={kind} draft={panelEd.draft} setDraft={panelEd.setDraft} onClose={panelEd.close}
           onApply={()=>panelEd.apply()} layoutBar={panelEd.picker} footerLeft={panelEd.footerLeft}/>;
-      })()}
-      {panelEd.modals}
+      })(), !pageVisible)}
+      {liftToBody(panelEd.modals, !pageVisible)}
+      {/* Settings → Layout Settings' Preview: the side panel's layout for Everyone, on the first customer. */}
+      {asked && asked.kind === 'panelPreview' && askedViewPortal(asked, (() => { const dc = customers[0]; if(!dc) return null;
+        const view = toRow(dc), draft = withCustomerPanelProperties(panelSettings, props);
+        return <div style={{padding:16}}><div style={{background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:10, padding:'16px 14px', display:'flex', flexDirection:'column', gap:12}}>
+          <CustomerNameRow customer={dc} subtitle={customerSubtitle(dc, view, draft)}/>
+          <CustomerDetailBody customer={dc} view={view} acts={actsFor(dc)} contacts={contactsOf(dc)} deals={dealsOf(dc)} settings={draft} props={props}
+            onQuick={()=>{}} onOpenDeal={()=>{}} onOpenContact={()=>{}} onStub={()=>{}} onCopied={()=>{}}/>
+        </div></div>; })())}
       {(() => {
         // The profile's holder: a contact — or the customer itself (a workspace without Contacts).
         const rc = profileRun && (contacts.find(c => c.id === profileRun.contactId) || deals.find(d => d.id === profileRun.contactId) || customers.find(c => c.id === profileRun.contactId));

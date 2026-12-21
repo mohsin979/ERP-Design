@@ -338,10 +338,14 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   // The address keeps the open deal, its mode and tab (router.jsx): a reload opens it again, Back / Forward move between them.
   const [detail, setDetail] = React.useState(() => routeRecordAtLoad('deals', routeFindIn(deals)));   // {id, mode:'panel'|'full', tab?}
   useRouteRecord('deals', detail, setDetail, routeFindIn(deals));
-  // Deal side panel layout (Side Panel Settings from the deal's ⋯ menu): the Company Default — what a person sees is their Record Layout's (layouts.jsx, below).
+  // Deal side panel layout (Side Panel Settings from the deal's ⋯ menu): the layout for Everyone — what a person sees is their Record Layout's (layouts.jsx, below).
   const [panelSettings, setPanelSettings] = usePersistedState('panel:deals', () => defaultDealPanelSettings(props), quietPanelSettings);
   const panelEd = useLayoutEditor({place:'dealsLayout', part:'panel', prep:(v) => withDealPanelProperties(v || panelSettings, props),
     company:{get:() => panelSettings, set:setPanelSettings}});
+  // Settings → Layout Settings (2026-12-21 — layouts.jsx): a Preview of the side panel, or Side Panel Settings on the layout for Everyone, over Settings.
+  const asked = useLayoutAsk(x => x.place === 'dealsLayout');
+  useAskedEdit(asked, panelEd);
+  const pageVisible = React.useContext(PageVisibleCtx);
   const [profileRun, setProfileRun] = React.useState(null);   // {contactId, dealId, templateIds, call}
   // Activity views on the deal's activity tabs (activityViews.jsx) — one set for every deal.
   const [activityViewState, setActivityViewState] = React.useState({});
@@ -592,8 +596,8 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
             : setActivities(m => ({...m, [id]:[{id:`${act.type}-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, dealId:id, at:new Date(), ...act}, ...(m[id] || [])]}))}
           onReassignOwner={(id, name)=>{ const u = owners.find(x => x.name === name); if(u) changeOwner(id, u.id); }}/></RecordAccessCtx.Provider>;
       })()}
-      {panelEd.isOpen && (() => {
-        const dd = detail && byId.get(detail.id);
+      {liftToBody(panelEd.isOpen && (() => {
+        const dd = (detail && byId.get(detail.id)) || deals[0];   // opened from Settings: the first deal shows
         const kind = dealPanelKind(props, (draft) => dd && (() => {
           const row = toRow(dd), view = {...row, amountText:dealCardRow(row).amount}, cs = contactsOfDeal(dd), c = cs[0] || null;
           // The name row too, as in the Contact preview, so the Avatar subtitle shows.
@@ -605,8 +609,15 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
         })());
         return <PanelSettingsModal key={panelEd.target} kind={kind} draft={panelEd.draft} setDraft={panelEd.setDraft} onClose={panelEd.close}
           onApply={()=>panelEd.apply()} layoutBar={panelEd.picker} footerLeft={panelEd.footerLeft}/>;
-      })()}
-      {panelEd.modals}
+      })(), !pageVisible)}
+      {liftToBody(panelEd.modals, !pageVisible)}
+      {/* Settings → Layout Settings' Preview: the side panel's layout for Everyone, on the first deal. */}
+      {asked && asked.kind === 'panelPreview' && askedViewPortal(asked, (() => { const dd = deals[0]; if(!dd) return null;
+        const row = toRow(dd), view = {...row, amountText:dealCardRow(row).amount}, cs = contactsOfDeal(dd), draft = withDealPanelProperties(panelSettings, props);
+        return <div style={{padding:16}}><div style={{background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:10, padding:'16px 14px', display:'flex', flexDirection:'column', gap:12}}>
+          <DealNameRow deal={dd} subtitle={dealSubtitle(dd, view, cs, draft)}/>
+          <DealDetailBody deal={dd} view={view} acts={actsFor(dd)} contact={cs[0] || null} contacts={cs} settings={draft} props={props} onQuick={()=>{}} onOpenContact={()=>{}} onStub={()=>{}} onCopied={()=>{}}/>
+        </div></div>; })())}
       {(() => {
         const rc = profileRun && (contacts.find(c => c.id === profileRun.contactId) || byId.get(profileRun.contactId));
         if(!rc || !profileStore) return null;

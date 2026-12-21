@@ -1049,7 +1049,7 @@ const dashPermissionRows = (level) => [
    has their own (2026-11-17: hub.overviewSettings.userDashboards[<user ID>]), set in their View
    Settings from what their permissions give them (`offer`). Since 2026-12-08 that's their Dashboard
    Layout (layouts.jsx): their own while they hold Personal, else one published for their teams or
-   them, else the Company Default (hub.layouts.dashboardLayout.company), else as follows. None of their own yet: the one saved
+   them, else the layout for Everyone (hub.layouts.dashboardLayout.company), else as follows. None of their own yet: the one saved
    for their Permission Preset or (a Super Admin) the workspace's, from before everyone had their
    own; else the default for what they may have (dashDefaultConfig) — the widest level they have
    widgets at leads, with its KPIs and widgets; their own My Tasks and Time Clock with it; a Team
@@ -1074,6 +1074,10 @@ function dashOffer(can = dashboardCan){
     widgets:DASH_LEVELS_WIDE.flatMap(l => DASH_WIDGET_DEFS.filter(w => dashWidgetVisible(w) && dashAllowed(w, l, can)).map(w => dashSlot(l, w.id)))};
 }
 const dashOfferLevels = (list) => DASH_LEVELS_WIDE.filter(l => list.some(sl => dashSlotOf(sl).level === l));
+/* A layout's Default Date Range (2026-12-21, Mohsin: for the whole dashboard): the period the
+   Dashboard opens on — Today, This Week or This Month; none saved: This Month, as before. */
+const DASH_DEFAULT_PERIOD = 'month';
+const dashPeriodOf = (raw) => raw && DASH_PERIODS.some(p => p.id === raw.period) ? raw.period : DASH_DEFAULT_PERIOD;
 function dashDefaultConfig(offer){
   const lead = dashOfferLevels(offer.widgets)[0] || dashOfferLevels(offer.kpis)[0] || 'personal';
   const first = DASH_KPI_DEFAULTS.map(id => dashSlot(lead, id)).filter(sl => offer.kpis.includes(sl)), kpis = first.length ? first : offer.kpis.slice(0, DASH_KPI_MAX_OTHERS + 1);
@@ -1082,13 +1086,16 @@ function dashDefaultConfig(offer){
     if(offer.widgets.includes(at)) shown.push(at); else if(DASH_OWN_WIDGETS.includes(id) && offer.widgets.includes(own)) shown.push(own); });
   if(lead === 'team') ['tasks', 'goals'].map(id => dashSlot('personal', id)).forEach(sl => { if(offer.widgets.includes(sl) && !shown.includes(sl)) shown.push(sl); });
   return {prominent:kpis[0] || null, kpis:kpis.slice(1, 1 + DASH_KPI_MAX_OTHERS),
-    widgets:[...shown.map(id => ({id, hidden:false})), ...offer.widgets.filter(sl => !shown.includes(sl)).map(id => ({id, hidden:true}))]};
+    widgets:[...shown.map(id => ({id, hidden:false})), ...offer.widgets.filter(sl => !shown.includes(sl)).map(id => ({id, hidden:true}))], period:DASH_DEFAULT_PERIOD};
 }
 function normalizeDashConfig(raw, offer = dashOffer()){
   if(!raw) return dashDefaultConfig(offer);
   // Saved before levels: what joined shown then (Goals) still does, and it gains the Time Clock.
   const legacy = ![raw.prominent, ...(raw.kpis || []), ...(raw.widgets || []).map(w => w.id)].some(x => String(x || '').includes('/'));
-  const pinned = raw.prominent ? dashSlotKey(raw.prominent) : null, prominent = offer.kpis.includes(pinned) ? pinned : dashDefaultConfig(offer).prominent;
+  /* The KPI pinned first — where the person isn't offered it (a layout published for them by someone
+     with a wider level), the first of the layout's KPIs they are, else the default's. */
+  const pinned = raw.prominent ? dashSlotKey(raw.prominent) : null;
+  const prominent = offer.kpis.includes(pinned) ? pinned : ((raw.kpis || []).map(dashSlotKey).find(sl => offer.kpis.includes(sl)) || dashDefaultConfig(offer).prominent);
   const kpis = [...new Set((raw.kpis || []).map(dashSlotKey))].filter(sl => offer.kpis.includes(sl) && sl !== prominent).slice(0, DASH_KPI_MAX_OTHERS);
   let saved = (raw.widgets || []).map(w => ({id:dashSlotKey(w.id), hidden:!!w.hidden})).filter((w, i, all) => offer.widgets.includes(w.id) && all.findIndex(x => x.id === w.id) === i);
   // Saved before My Day, on a Personal-only dashboard showing My Tasks: My Day takes its place.
@@ -1097,17 +1104,64 @@ function normalizeDashConfig(raw, offer = dashOffer()){
   { const clock = dashSlot('personal', 'timeClock'), tc = saved.find(w => w.id === clock);   // the Time Clock first, My Day beside it
     saved = [...(tc ? [tc] : []), {id:myDay, hidden:false}, ...saved.filter(w => w.id !== clock).map(w => w.id === myTasks ? {...w, hidden:true} : w)]; }
   const joins = legacy ? [dashSlot('company', 'goals'), dashSlot('personal', 'timeClock')] : [];
-  return {prominent, kpis, widgets:[...saved, ...offer.widgets.filter(sl => !saved.some(w => w.id === sl)).map(id => ({id, hidden:!joins.includes(id)}))]};
+  return {prominent, kpis, widgets:[...saved, ...offer.widgets.filter(sl => !saved.some(w => w.id === sl)).map(id => ({id, hidden:!joins.includes(id)}))], period:dashPeriodOf(raw)};
+}
+/* A shared Dashboard Layout saved by someone who isn't offered everything in it: the KPIs and
+   widgets they can't have stay in it, where they were — only what they may see is theirs to change
+   (layouts.jsx useLayoutEditor `keep`; 2026-12-18). */
+function dashKeepUnseen(next, stored, offer = dashOffer()){
+  if(!next || !stored) return next;
+  /* `next` is in the editor's own levels (dashAtOwnLevels): each item goes back to the slots it
+     stood for in the stored layout, so the layout keeps the levels its publisher chose — Team Cash
+     Received, edited by a Team Lead, stays Company Cash Received for those who have it. An item
+     they unticked or hid is unticked or hidden at every level it stood for; one with no stored
+     slot behind it is new, at their level; what they have at no level stays where it was. */
+  const viewOf = (list) => (sl) => { const v = dashLevelFor(sl, list); return list.includes(v) ? v : null; };
+  const kv = viewOf(offer.kpis), wv = viewOf(offer.widgets);
+  const wasK = [...new Set([stored.prominent, ...(stored.kpis || [])].filter(Boolean).map(dashSlotKey))];
+  const outK = [...new Set([next.prominent, ...next.kpis].filter(Boolean).flatMap(id => { const behind = wasK.filter(sl => kv(sl) === id); return behind.length ? behind : [id]; }))];
+  const kpis = layoutWeave(wasK, outK, sl => kv(sl) != null);
+  const wasW = (stored.widgets || []).filter(w => w && w.id).map(w => ({id:dashSlotKey(w.id), hidden:!!w.hidden}));
+  const outW = next.widgets.flatMap(w => { const behind = wasW.filter(x => wv(x.id) === w.id);
+    if(!behind.length) return [{id:w.id, hidden:!!w.hidden}];
+    const anyShown = behind.some(x => !x.hidden);   // shown by them: as each was, and at least the first
+    return behind.map((x, n) => ({id:x.id, hidden: w.hidden ? true : anyShown ? x.hidden : n > 0})); });
+  const ids = layoutWeave(wasW.map(w => w.id), [...new Set(outW.map(w => w.id))], sl => wv(sl) != null);
+  return {...next, prominent:kpis[0] || null, kpis:kpis.slice(1), widgets:ids.map(id => outW.find(w => w.id === id) || wasW.find(w => w.id === id))};
 }
 /* The Dashboard Layout the person sees (layouts.jsx, Edit Permissions → Layouts & Views): their own
    (kept as before, overviewSettings.userDashboards), else one published for them, else the Company
    Default — else the one saved for their preset or (a Super Admin) the workspace's, from before
    everyone had their own — or none. */
 const dashUserKey = (user) => (user && user.id) || 'default';
+/* A shared layout read by someone with other levels than its publisher's (2026-12-21, Mohsin: "Show
+   own level" — such a KPI or widget was left out): a KPI or widget they aren't offered at the level
+   saved shows at the closest level they are — Team Cash Received as My Cash Received, Team Goals as
+   My Goals — where it stood: the narrower levels first, then the wider. One they have at no level
+   stays out (the team's ranking has no Personal level). Where two of the layout's widgets come to
+   the same one for them, it shows if either did, at the shown one's place. Their own layout isn't
+   read this way. Layout Settings shows a shared layout the same way, and what they change there is
+   written back at the levels its publisher chose (dashKeepUnseen). */
+const dashLevelFor = (slot, list) => { const sl = dashSlotOf(slot), key = dashSlot(sl.level, sl.id);
+  if(list.includes(key)) return key;
+  const at = DASH_LEVELS_WIDE.indexOf(sl.level);
+  const l = [...DASH_LEVELS_WIDE.slice(at + 1), ...DASH_LEVELS_WIDE.slice(0, at).reverse()].find(x => list.includes(dashSlot(x, sl.id)));
+  return l ? dashSlot(l, sl.id) : key; };
+function dashAtOwnLevels(raw, offer = dashOffer()){
+  // A layout saved before levels is read as it was (normalizeDashConfig `legacy`).
+  if(!raw || ![raw.prominent, ...(raw.kpis || []), ...(raw.widgets || []).map(w => w && w.id)].some(x => String(x || '').includes('/'))) return raw;
+  const k = (x) => dashLevelFor(x, offer.kpis);
+  const mapped = (raw.widgets || []).filter(w => w && w.id).map(w => ({...w, id:dashLevelFor(w.id, offer.widgets)}));
+  const widgets = mapped.filter((w, i) => { const same = mapped.map((x, j) => x.id === w.id ? j : -1).filter(j => j >= 0), shown = same.find(j => !mapped[j].hidden);
+    return i === (shown != null ? shown : same[0]); });
+  return {...raw, prominent:raw.prominent ? k(raw.prominent) : raw.prominent, kpis:(raw.kpis || []).map(k), widgets};
+}
 const dashOwnOf = (hub, user) => ((((hub && hub.overviewSettings) || {}).userDashboards) || {})[dashUserKey(user)] || null;
 const dashCompanyOf = (hub, user) => { const o = (hub && hub.overviewSettings) || {}, preset = (user && user.preset) || SUPER_ADMIN;
   return (layoutStoreOf(hub, 'dashboardLayout').company || {}).dashboard || (o.dashboards || {})[preset] || (preset === SUPER_ADMIN ? o.dashboard : null) || null; };
-const dashSavedFor = (hub, user) => layoutPart(hub, 'dashboardLayout', 'dashboard', {own:dashOwnOf(hub, user), company:dashCompanyOf(hub, user)});
+// What the person's dashboard is laid out from: their own as saved, a shared layout at their own levels (dashAtOwnLevels).
+const dashSavedFor = (hub, user, offer) => { const r = layoutResolve(hub, 'dashboardLayout', 'dashboard', {own:dashOwnOf(hub, user), company:dashCompanyOf(hub, user)});
+  return r.source === 'personal' ? r.value : dashAtOwnLevels(r.value, offer); };
 
 
 /* The widget grid: three columns at every width (navigation open or collapsed, ~1,000–1,500px),
@@ -1226,14 +1280,20 @@ function AllKpisPanel({ctxOf, offer, level: start, filter: initial, onClose}){
 
 /* Dashboard Layout Settings (SettingsModalShell) — the person's own dashboard: KPIs — pick the KPI
    pinned first and up to four more, from the catalogue by group, one level at a time (the levels
-   they have: tabs); Widgets — show or hide each (its width shown), each by its name at its level.
+   they have: tabs); Widgets — show or hide each (its width shown), each by its name at its level,
+   one level at a time under the same tabs (2026-12-18, Mohsin: widgets by Personal, Team, Company);
+   Default Date Range (2026-12-21) — the period the Dashboard opens on: Today, This Week, This Month.
    Only what their permissions give is offered (`offer`). Rearrange (both
-   sections' toolbar) applies the choices and turns the dashboard into its rearranging state. */
+   sections' toolbar) applies the choices and turns the dashboard into its rearranging state.
+   `onRearrange` absent (opened from Settings → Layout Settings): no Rearrange — it's done on the page. */
 function DashViewSettingsModal({config, offer, onApply, onRearrange, onClose, layoutBar, footerLeft}){
   const [section, setSection] = React.useState('kpis');
   const [draft, setDraft] = React.useState(config);
-  const kpiLevels = dashOfferLevels(offer.kpis);
+  const kpiLevels = dashOfferLevels(offer.kpis), widgetLevels = dashOfferLevels(offer.widgets);
   const [level, setLevel] = React.useState(() => (draft.prominent && dashSlotOf(draft.prominent).level) || kpiLevels[0]);
+  // Widgets by level too, as the KPIs: it opens on the widest level that shows one.
+  const [widgetLevel, setWidgetLevel] = React.useState(() => widgetLevels.find(l => draft.widgets.some(w => !w.hidden && dashSlotOf(w.id).level === l)) || widgetLevels[0]);
+  const tabLevels = section === 'kpis' ? kpiLevels : widgetLevels, tabLevel = section === 'kpis' ? level : widgetLevel, setTabLevel = section === 'kpis' ? setLevel : setWidgetLevel;
   const others = draft.kpis;
   const toggleKpi = (id) => setDraft(d => id === d.prominent ? d
     : d.kpis.includes(id) ? {...d, kpis:d.kpis.filter(x => x !== id)} : d.kpis.length >= DASH_KPI_MAX_OTHERS ? d : {...d, kpis:[...d.kpis, id]});
@@ -1249,15 +1309,16 @@ function DashViewSettingsModal({config, offer, onApply, onRearrange, onClose, la
   );
   const toolbar = (
     <div style={{padding:'0 20px 10px', display:'flex', alignItems:'center', gap:10}}>
-      {section === 'kpis' && kpiLevels.length > 1 && <div style={{display:'flex', gap:8}}>{kpiLevels.map(l => <UtTab key={l} label={dashLevelLabel(l)} active={l === level} onClick={()=>setLevel(l)}/>)}</div>}
-      <span style={{flex:1, fontSize:12.5, color:T.attioMuted, textAlign: section === 'kpis' && kpiLevels.length > 1 ? 'right' : 'left'}}>{section === 'kpis' ? `${others.length} of ${DASH_KPI_MAX_OTHERS} selected` : ''}</span>
-      <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="dragHandle" size={12} color={T.gray800}/>Rearrange</span>} onClick={()=>onRearrange(draft)}/>
+      {tabLevels.length > 1 && <div style={{display:'flex', gap:8}}>{tabLevels.map(l => <UtTab key={l} label={dashLevelLabel(l)} active={l === tabLevel} onClick={()=>setTabLevel(l)}/>)}</div>}
+      <span style={{flex:1, fontSize:12.5, color:T.attioMuted, textAlign: tabLevels.length > 1 ? 'right' : 'left'}}>{section === 'kpis' ? `${others.length} of ${DASH_KPI_MAX_OTHERS} selected` : ''}</span>
+      {onRearrange && <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="dragHandle" size={12} color={T.gray800}/>Rearrange</span>} onClick={()=>onRearrange(draft)}/>}
     </div>
   );
   const pinned = draft.prominent && dashSlotOf(draft.prominent), pinnedDef = pinned && dashKpiDef(pinned.id);
   return (
-    <SettingsModalShell title="Layout Settings" sections={{kpis:'KPIs', widgets:'Widgets'}} order={[]} onReorder={()=>{}} fixed={['kpis', 'widgets']}
-      section={section} onSection={setSection} onClose={onClose} onApply={()=>onApply(draft)} toolbar={toolbar} layoutBar={layoutBar} footerLeft={footerLeft}
+    <SettingsModalShell title="Layout Settings" sections={{kpis:'KPIs', widgets:'Widgets', range:'Default Date Range'}} order={[]} onReorder={()=>{}} fixed={['kpis', 'widgets', 'range']}
+      section={section} onSection={setSection} onClose={onClose} onApply={()=>onApply(draft)} toolbar={section === 'range' ? null : toolbar} layoutBar={layoutBar}
+      footerLeft={footerLeft}
       footerNote={`Pinned first: ${pinnedDef ? dashLabel(pinnedDef, pinned.level) : '—'}`}>
       {section === 'kpis' ? DASH_KPI_GROUPS.map(g => {
         const list = DASH_KPI_DEFS.filter(k => k.group === g && offer.kpis.includes(dashSlot(level, k.id)));
@@ -1271,7 +1332,12 @@ function DashViewSettingsModal({config, offer, onApply, onRearrange, onClose, la
             })}
           </div>
         );
-      }) : draft.widgets.map(w => {
+      }) : section === 'range' ? (
+        <div style={{padding:'4px 6px', maxWidth:320}}>
+          <Dropdown required value={dashPeriodOf(draft)} ariaLabel="Default date range" options={DASH_PERIODS.map(p => ({value:p.id, label:p.label}))}
+            onChange={v=>setDraft(d => ({...d, period:v}))} controlStyle={fieldInput}/>
+        </div>
+      ) : draft.widgets.filter(w => widgetLevels.length < 2 || dashSlotOf(w.id).level === widgetLevel).map(w => {
         const sl = dashSlotOf(w.id), d = dashWidgetDef(sl.id);
         return <SettingsCheckRow key={w.id} label={dashLabel(d, sl.level)} checked={!w.hidden} onToggle={()=>toggleWidget(w.id)}
           right={<span style={{fontSize:12, color:T.attioMuted, flexShrink:0}}>{dashColumns(d.width)}</span>}/>;
@@ -1424,16 +1490,20 @@ function UserPinModal({pool, pinned, onApply, onClose}){
 /* `part` 'day': My Day (its own nav item since 2026-11-26 — Edit Permissions → My Day); else the
    Dashboard (Edit Permissions → Dashboard). The Analytics page is gone: its KPIs and widgets are in My
    Day's Layout Settings. */
-function DashboardPage({part}){
+/* `preview` (Settings → Layout Settings' Preview, 2026-12-21): the page drawn with that layout — the
+   Dashboard's at the previewer's own levels, My Day's as saved — without its Layout Settings. */
+function DashboardPage({part, preview}){
   const mode = part === 'day' ? 'day' : 'full';
   const today = new Date();
-  const [filter, setFilter] = React.useState(() => ({id:'month', from:ymd(new Date(today.getFullYear(), today.getMonth(), 1)), to:ymd(today)}));
+  const hub = useRecordHub();
+  // The Dashboard opens on its layout's Default Date Range (Layout Settings); My Day on This Month, as before.
+  const [filter, setFilter] = React.useState(() => ({id: mode === 'day' ? DASH_DEFAULT_PERIOD : normalizeDashConfig(preview ? dashAtOwnLevels(preview) : dashSavedFor(hub, accessUser())).period,
+    from:ymd(new Date(today.getFullYear(), today.getMonth(), 1)), to:ymd(today)}));
   const [view, setView] = React.useState('kpis');   // 'kpis' | 'graph'
   const [stub, setStub] = React.useState(null);
   const [allKpisOpen, setAllKpisOpen] = React.useState(false);
   const [arranging, setArranging] = React.useState(null);   // the configuration being rearranged, or null
   const [user, setUser] = React.useState(null);     // the sales professional whose profile is open
-  const hub = useRecordHub();
   const deals = (hub && hub.records && hub.records.deals) || [];
   const data = useDashBusinessData(hub, true);
   const openDeal = (d) => hub && hub.openRecord('deals', d.id, 'panel');
@@ -1450,11 +1520,15 @@ function DashboardPage({part}){
   const me = accessUser(), users = (hub && hub.data.users) || [], teams = (hub && hub.data.teams) || [];
   const offer = dashOffer();
   // The dashboard's configuration (KPIs and widgets) — while rearranging, the draft being arranged.
-  const saved = normalizeDashConfig(dashSavedFor(hub, me), offer), config = arranging || saved;
+  const saved = normalizeDashConfig(preview && mode !== 'day' ? dashAtOwnLevels(preview, offer) : dashSavedFor(hub, me, offer), offer), config = arranging || saved;
+  // A changed default (Layout Settings' Apply, another layout published for them) is taken at once; a range picked on the page stays until then.
+  const defaultPeriod = mode === 'day' ? DASH_DEFAULT_PERIOD : saved.period, periodWas = React.useRef(defaultPeriod);
+  React.useEffect(() => { if(periodWas.current !== defaultPeriod){ periodWas.current = defaultPeriod; setFilter(f => ({...f, id:defaultPeriod})); } }, [defaultPeriod]);
   const saveOwn = (c) => hub && hub.setOverviewSettings(st => { const all = {...((st || {}).userDashboards || {})};
     if(c == null) delete all[dashUserKey(me)]; else all[dashUserKey(me)] = c; return {...(st || {}), userDashboards:all}; });
-  // Layout Settings edits the layout picked in it (layouts.jsx): their own, the Company Default or one for Teams & People.
-  const layoutEd = useLayoutEditor({place:'dashboardLayout', part:'dashboard', startOwn:true, prep:(v) => normalizeDashConfig(v, offer),
+  // Layout Settings edits the layout picked in it (layouts.jsx): their own, the one for Everyone or one for Teams & People — or switches them to a shared one.
+  const layoutEd = useLayoutEditor({place:'dashboardLayout', part:'dashboard', startOwn:true, keep:(next, stored) => dashKeepUnseen(next, stored, offer),
+    prep:(v, as) => normalizeDashConfig(as && as.reader ? dashAtOwnLevels(v, offer) : v, offer),   // a shared layout: at their own levels, as on the page
     own:{get:() => dashOwnOf(hub, me), set:saveOwn}, company:{get:() => dashCompanyOf(hub, me), set:(c) => hub && hub.setLayouts(all => ({...(all || {}), dashboardLayout:{...((all || {}).dashboardLayout || {}), company:{...((((all || {}).dashboardLayout) || {}).company || {}), dashboard:c}}}))}});
   const [arrangeTarget, setArrangeTarget] = React.useState(null);   // the layout Rearrange → Done saves to
   const slots = [config.prominent, ...config.kpis, ...config.widgets.filter(w => !w.hidden).map(w => w.id)].filter(Boolean).map(dashSlotOf);
@@ -1522,7 +1596,7 @@ function DashboardPage({part}){
             {/* Dashboard Layout Settings — everyone's own: KPIs, widgets and Rearrange. */}
             {/* All KPIs — every KPI and its value, for everyone. */}
             {!arranging && !!offer.kpis.length && <AllKpisButton onClick={()=>setAllKpisOpen(true)}/>}
-            {!arranging && layoutEd.any && <ViewSettingsButton onClick={layoutEd.open}/>}
+            {!arranging && !preview && layoutEd.any && <ViewSettingsButton onClick={()=>layoutEd.open()}/>}
             {accountingViewAny() && !arranging && !!kpiItems.length && <DashViewSwitch value={view} onChange={setView}/>}
           </div>
           {/* Rearranging: a bar to finish (Done saves; Cancel leaves it as it was). */}
@@ -1540,7 +1614,7 @@ function DashboardPage({part}){
         </div>}
         </div>
         {/* The widgets, in the three-column grid — on My Day, the day itself (myDay.jsx). */}
-        {mode === 'day' ? <MyDayPage hub={hub} renderKpis={renderMyDayKpis} renderDashWidget={renderDashWidget}/> : <DashWidgetGrid items={shownWidgets} ctx={pageCtx} arrange={arrangeWidgets}/>}
+        {mode === 'day' ? <MyDayPage hub={hub} renderKpis={renderMyDayKpis} renderDashWidget={renderDashWidget} preview={preview}/> : <DashWidgetGrid items={shownWidgets} ctx={pageCtx} arrange={arrangeWidgets}/>}
       </div>
       {allKpisOpen && <AllKpisPanel ctxOf={ctxOf} offer={offer} level={lead} filter={filter} onClose={()=>setAllKpisOpen(false)}/>}
       {layoutEd.isOpen && <DashViewSettingsModal key={layoutEd.target} config={layoutEd.draft} offer={offer} onClose={layoutEd.close}
@@ -1553,4 +1627,21 @@ function DashboardPage({part}){
   );
 }
 
-Object.assign(window, {useDashList, DashSearch, dashNoMatch, dashPermissionRows, DashboardPage, dashBusinessData, dashPeriodRange, USER_STATS, userStat, userStatsAllTime, userStatPerson, useDashBusinessData, UserStatistics, UserStatTrend, DASH_FILTERS});
+/* Settings → Layout Settings (2026-12-21): the Dashboard's shared layouts — the one for Everyone and
+   the Teams & People ones — edited there: this Layout Settings on the layout picked (`target`:
+   'company', 'people:<id>', or 'new'), without Rearrange (that's on the page); a person's own isn't here. */
+function DashboardLayoutEditor({target, onClose}){
+  const hub = useRecordHub(), me = accessUser(), offer = dashOffer();
+  const ed = useLayoutEditor({place:'dashboardLayout', part:'dashboard', sharedOnly:true, keep:(next, stored) => dashKeepUnseen(next, stored, offer),
+    prep:(v, as) => normalizeDashConfig(as && as.reader ? dashAtOwnLevels(v, offer) : v, offer),
+    company:{get:() => dashCompanyOf(hub, me), set:(c) => hub && hub.setLayouts(all => ({...(all || {}), dashboardLayout:{...((all || {}).dashboardLayout || {}), company:{...((((all || {}).dashboardLayout) || {}).company || {}), dashboard:c}}}))}});
+  const opened = React.useRef(false);
+  React.useEffect(() => { if(!opened.current){ opened.current = true; ed.open(target); } else if(!ed.isOpen) onClose(); }, [ed.isOpen]);
+  return <>
+    {ed.isOpen && <DashViewSettingsModal key={ed.target} config={ed.draft} offer={offer} onClose={ed.close}
+      onApply={(c)=>ed.apply(normalizeDashConfig(c, offer))} layoutBar={ed.picker} footerLeft={ed.footerLeft}/>}
+    {ed.modals}
+  </>;
+}
+
+Object.assign(window, {DashboardLayoutEditor, dashAtOwnLevels, dashLevelFor, useDashList, DashSearch, dashNoMatch, dashPermissionRows, DashboardPage, dashBusinessData, dashPeriodRange, USER_STATS, userStat, userStatsAllTime, userStatPerson, useDashBusinessData, UserStatistics, UserStatTrend, DASH_FILTERS});

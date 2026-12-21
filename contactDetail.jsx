@@ -18,6 +18,8 @@
    The open workspace tab is in the address on the full page (router.jsx useRouteRecordTab,
    2026-11-30: #/crm/<branch>/leads/<id>/full?tab=emails); the record lists keep the open record.
 
+   The Overview is one page that scrolls (2026-12-18): Highlights and the Smart Summary scroll away
+   with the activity, whose search row stays at the top; every other tab scrolls its own content.
    Floating tabs (2026-12-10): every tab but Overview can be pulled out of the row into a window
    above the page, with everything it opens inside it (FloatingTabWindow, WorkspaceTabPane).
 
@@ -625,18 +627,18 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
   React.useEffect(()=>{ setQ(''); setAdding(null); setPrefill(null); }, [tab.id]);
   // Opening straight to a form (after the reset above when the tab changed with it).
   React.useEffect(()=>{ if(!request) return; pickAdd(request.adding, request.prefill); onRequestDone && onRequestDone(); }, [request && request.nonce]);
-  return (<>
-      {overview && (
+  const top = overview && (
         <div style={{padding:'20px 24px 16px', flexShrink:0, borderBottom:`1px solid ${T.border}`}}>
           <RecordHighlights object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact} view={contact} acts={acts}
             contact={ra && ra.object !== 'contacts' ? (hubSeen(hub).contacts || []).find(c => sameId(c.id, personIdOf(ra.record))) || null : contact}/>
           {/* Smart Summary (2026-11-23): on the Overview, under Highlights — off in Layout Settings. */}
           <RecordSmartSummary object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact} view={contact} acts={acts}/>
         </div>
-      )}
+      );
+  const body = (<>
       {/* Files, Quotes and Documents bring their own toolbars (files.jsx, quotes.jsx, documents.jsx). */}
       {(tab.list || overview) && !(isActivityTab && activityViews) && !['files', 'quotes', 'documents'].includes(tab.id) && (
-        <div style={{display:'flex', alignItems:'center', gap:10, padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
+        <div style={{display:'flex', alignItems:'center', gap:10, padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0, ...(overview ? {position:'sticky', top:0, zIndex:4, background:'#fff'} : null)}}>
           <ToolbarSearch search={q} onSearch={setQ} width={220} placeholder={`Search ${actLabel}`}/>
           <button onClick={()=>onStub(`Filter ${actLabel}`)} style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, padding:'7px 12px', fontSize:13, color:T.gray800, cursor:'pointer'}}>
             <Icon name="filter" size={13} color={T.gray600}/> Filters
@@ -652,7 +654,7 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
             onCreate={(templateId)=>onCreateProfile && onCreateProfile(contact, templateId)} onStub={onStub}/>
         </div>
       ) : isActivityTab && activityViews ? (
-        <ActivityViewsArea tabId={actTabId} store={activityViews.store} sources={activityViews.sources} heading={overview ? 'Activity' : null}
+        <ActivityViewsArea tabId={actTabId} store={activityViews.store} sources={activityViews.sources} heading={overview ? 'Activity' : null} stickyHead={overview}
           schema={activityViews.schemaFor(actTabId)} viewSwitch={actTabId === 'tasks' && <TableBoardSwitch mode={taskView} onChange={setTaskView}/>}
           controls={<ActivityAddButton tabId={actTabId} onPick={pickAdd}/>}
           render={(shown, emptyText, recordOf) => (
@@ -690,6 +692,17 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
         </div>
       )}
   </>);
+  /* Overview is one page that scrolls (2026-12-18, Mohsin: "I can't scroll to the bottom" — Highlights and the
+     Smart Summary stayed put, the activity got the small window left under them, and on a short screen
+     none): Highlights and the Smart Summary scroll away with the activity, whose search row stays at the
+     top (ActivityViewsArea `stickyHead`). Every other tab fills the pane and scrolls its own content, as
+     before. The two wrappers are always there, so changing tab keeps the tab area's own state. */
+  return (
+    <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', overflowY:overview ? 'auto' : undefined}}>
+      {top}
+      <div style={{flex:overview ? '1 0 auto' : 1, minWidth:0, minHeight:overview ? undefined : 0, display:'flex', flexDirection:'column'}}>{body}</div>
+    </div>
+  );
 }
 
 /* Floating tabs (2026-12-10, Mohsin): on a record's full page every tab but Overview can be pulled

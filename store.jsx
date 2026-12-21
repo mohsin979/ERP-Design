@@ -354,10 +354,36 @@ const savedSlice = (name) => APP_SAVED && Object.prototype.hasOwnProperty.call(A
    every change. `name` is the slice — one per piece of state. */
 // `adapt` (optional): applied to the value it starts from — saved or initial (e.g. sample records added once).
 // `pack` (optional): the form it's saved in (`adapt` reads it back).
+/* The slice as it is now — what this session last saved, else what was loaded. A screen opened
+   again starts from it (it read what was loaded, so a change made since was lost on its return). */
+const liveSlice = (name) => Object.prototype.hasOwnProperty.call(appStore, name) ? appStore[name] : undefined;
+/* Two screens holding the same slice stay in step (2026-12-21): a change one makes reaches the
+   other at once — Settings → Layout Settings and a list's own page share its views and its side
+   panel layout. `SLICE_PEERS[name]`: who holds it now. */
+const SLICE_PEERS = {};
+const slicePeers = (name) => SLICE_PEERS[name] || (SLICE_PEERS[name] = new Set());
+function useSlicePeer(name, v, setV){
+  const self = React.useRef(null), now = React.useRef(v), got = React.useRef(undefined);
+  now.current = v;
+  if(!self.current) self.current = (x) => { if(x === now.current) return; got.current = x; setV(x); };
+  React.useEffect(() => { const set = slicePeers(name); set.add(self.current); return () => set.delete(self.current); }, [name]);
+  // Tells the others of a change of its own (not one it was told, and not what it started from).
+  return (x) => { if(x === got.current) return; slicePeers(name).forEach(f => f !== self.current && f(x)); };
+}
 function usePersistedState(name, init, adapt, pack){
-  const [v, setV] = React.useState(() => { const s = savedSlice(name); const v0 = s !== undefined ? s : (typeof init === 'function' ? init() : init); return adapt ? adapt(v0) : v0; });
-  React.useEffect(() => { persistSlice(name, pack ? pack(v) : v); }, [v]);
+  const [v, setV] = React.useState(() => { const s = liveSlice(name); const v0 = s !== undefined ? s : (typeof init === 'function' ? init() : init); return adapt ? adapt(v0) : v0; });
+  const tell = useSlicePeer(name, v, setV), started = React.useRef(false);
+  React.useEffect(() => { persistSlice(name, pack ? pack(v) : v);
+    if(started.current) tell(v); started.current = true; }, [v]);
   return [v, setV];
+}
+/* A saved slice read and changed from another screen than its owner's (Settings → Layout Settings):
+   nothing is written until it's changed, and the owner's screen, if open, takes the change. */
+function useSlice(name){
+  const [v, setV] = React.useState(() => liveSlice(name));
+  const tell = useSlicePeer(name, v, setV);
+  const set = (fn) => setV(cur => { const next = typeof fn === 'function' ? fn(cur) : fn; persistSlice(name, next); setTimeout(() => tell(next)); return next; });
+  return [v, set];
 }
 
 /* ── Record IDs ── `floor`: the lowest ID still free (from the records that exist), so the counter
@@ -403,4 +429,4 @@ const isPeopleValues = (values) => (values || []).some(v => USER_DIRECTORY.some(
 const userIdOf = (v, users = USER_DIRECTORY) => { if(!v) return ''; if(users.some(u => u.id === v)) return v; const u = users.find(x => x.name === v); return u ? u.id : ''; };
 
 Object.assign(window, {DB, BROWSER_KEY, ROUTE_HASH_AT_LOAD, crmStoreKey, peopleStoreKey, readStore, writeStore, APP_STORE_KEY, freezeAppStore, CRM_TEMPLATE, ORG_REGISTRY, ACTIVE_CRM, ORG_ROLES, CRM_MIGRATION, CRM_PARTNERS, CRM_PACK, PEOPLE_PAKISTAN, PEOPLE_DUBAI, LEGACY_CRM_OF,
-  DEFAULT_BRAND, HOF_BRAND, saveOrgRegistry, reloadInto, orgBrand, APP_SAVED, persistSlice, usePersistedState, savedSlice, resetAppStore, newRecordId, peekRecordId, ensureIdFloor, idFloorOf, setUserDirectory, setTeamDirectory, isTeamValue, teamValueMembers, expandTeamValues, teamFilterOptions, isPeopleValues, userLabel, userIdOf, writeAppStore});
+  DEFAULT_BRAND, HOF_BRAND, saveOrgRegistry, reloadInto, orgBrand, APP_SAVED, persistSlice, usePersistedState, useSlice, liveSlice, savedSlice, resetAppStore, newRecordId, peekRecordId, ensureIdFloor, idFloorOf, setUserDirectory, setTeamDirectory, isTeamValue, teamValueMembers, expandTeamValues, teamFilterOptions, isPeopleValues, userLabel, userIdOf, writeAppStore});

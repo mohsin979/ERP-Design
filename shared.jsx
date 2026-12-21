@@ -626,7 +626,8 @@ function TimeField({value, onChange, placeholder = 'Select time', inputStyle, re
    Since 2026-11-19 (the dev build's one dropdown): a search box once there are more than 10
    options (`searchable` always — record pickers; `searchPlaceholder`, `noMatches`), best matches
    first; the selected option's blue check; the first 100 rows, then "1,234 more: type to find
-   them"; `loading`: a spinner in place of the chevron. */
+   them"; `loading`: a spinner in place of the chevron. Options may carry `section` (a small grey
+   heading over each run of them) and `{divider:true}` puts a hairline between two options. */
 const DROPDOWN_SEARCH_FROM = 10, DROPDOWN_ROW_CAP = 100;
 // How well an option matches a search: its label starting with it, a word in it starting with it, containing it, its `search` text (and digits) — or not at all.
 const dropdownScore = (r, q) => {
@@ -649,6 +650,7 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
   let lastSection = null;
   (options || []).forEach(o => {
     if(typeof o === 'string') all.push({value:o, label:o});
+    else if(o.divider){ all.push({header:true, divider:true}); lastSection = null; }   // a hairline before what follows (an action after the choices)
     else if(o.group){ all.push({header:o.group}); (o.options || []).forEach(x => all.push(typeof x === 'string' ? {value:x, label:x, disabled:!!o.disabled} : {...x, disabled:!!(o.disabled || x.disabled)})); }
     else { if(o.section && o.section !== lastSection) all.push({header:o.section}); lastSection = o.section || null; all.push(o); }
   });
@@ -724,7 +726,8 @@ function Dropdown({value, options, onChange, placeholder, controlStyle, invalid,
           </div>}
           <div style={{flex:1, minHeight:0, overflowY:'auto'}}>
             {loading && !optionCount ? <div style={{padding:'6px 10px'}}><SkeletonLines lines={3}/></div> : rows.map((r, i) => r.header
-              ? <div key={`h-${i}`} style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>{r.header}</div>
+              ? (r.divider ? <div key={`h-${i}`} style={{height:1, background:T.border, margin:'4px 2px'}}/>
+                : <div key={`h-${i}`} style={{padding:'6px 10px 2px', fontSize:11.5, color:T.gray400}}>{r.header}</div>)
               : <div key={`${i}-${r.value}`} data-i={i} role="option" aria-selected={same(r.value) && !r.muted} aria-disabled={r.disabled || undefined}
                   data-hof-hover="" onClick={()=>pick(i)} onMouseEnter={()=>pickable(i) && setActive(i)}
                   style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, cursor: r.disabled ? 'default' : 'pointer',

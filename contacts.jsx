@@ -1803,7 +1803,8 @@ const freezeBtn = {
    Publish For and Delete only where the person may change the view; Clone where they may publish one;
    Hide and Make My Default are their own; Make Default for Everyone, Make Their Default (a Teams &
    People view) with those ticks. A view they may not change keeps its Table / Board and rows per page
-   unless it's the open one (then it's an unsaved change). */
+   unless it's the open one (then it's an unsaved change). The views are in two groups (2026-12-21):
+   My Views — the ones the person made — then Shared Views — made by someone else. */
 function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onReorder, onToggleHide,
                              onClone, onDelete, onRename, onPatchView, onOpenTableSettings, onOpenCardSettings,
                              liveViewMode, livePipelineId, access, onPublishFor}){
@@ -1821,6 +1822,13 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
   const [menuFor, setMenuFor] = React.useState(null);
   const editOk = (v) => !access || access.canEdit(v);
   const fixedOk = (v) => editOk(v) || v.id === activeViewId;
+  /* Two groups where views are published (2026-12-21, Mohsin): My Views — the ones the person made —
+     then Shared Views — the ones made by someone else; each keeps its place in the person's own
+     order (the bar's), so a drag moves it among all of them. */
+  const rows = views.map((v, idx) => ({v, idx}));
+  const grouped = access && access.place && access.isMine;
+  const groups = grouped ? [{label:'My Views', rows:rows.filter(r => access.isMine(r.v))}, {label:'Shared Views', rows:rows.filter(r => !access.isMine(r.v))}].filter(g => g.rows.length)
+    : [{label:null, rows}];
 
   useEscapeClose(onClose);
   // A side panel like the others: beneath the app header, the title at the left and × at the right.
@@ -1833,7 +1841,9 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
         </div>
 
         <div style={{padding:14, display:'flex', flexDirection:'column', gap:10, overflowY:'auto', flex:1}}>
-          {views.map((v, idx) => (
+          {groups.map((g, gi) => <React.Fragment key={g.label || 'all'}>
+          {g.label && <div style={{...settingsSectionLabel, padding: gi ? '8px 2px 0' : '0 2px'}}>{g.label}</div>}
+          {g.rows.map(({v, idx}) => (
             <div key={v.id}
               draggable
               onDragStart={()=>dragIdx.current = idx}
@@ -1922,6 +1932,7 @@ function ViewSettingsDrawer({views, activeViewId, setActiveViewId, onClose, onRe
               )}
             </div>
           ))}
+          </React.Fragment>)}
         </div>
       </div>
     </ContentSidePanel>
@@ -2236,11 +2247,16 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const [cardSettingsDraft, setCardSettingsDraft] = React.useState(null);
   /* Lead side panel layout (Side Panel Settings from the lead's ⋯ menu), side panel and full page
      alike. What the person sees is their Record Layout's side panel (layouts.jsx — their own, one
-     published for them, else the Company Default, kept here). */
+     published for them, else the layout for Everyone, kept here). */
   const [panelSettingsSaved, setPanelSettings] = usePersistedState('panel:contacts', DEFAULT_PANEL_SETTINGS, quietPanelSettings);
   const panelSettings = withContactPanelProperties(layoutPart(hub, 'contactsLayout', 'panel', {company:panelSettingsSaved}), contactProperties);
   const panelEd = useLayoutEditor({place:'contactsLayout', part:'panel', prep:(v) => withContactPanelProperties(v || panelSettingsSaved, contactProperties),
     company:{get:() => panelSettingsSaved, set:setPanelSettings}});
+  /* Settings → Layout Settings (2026-12-21 — layouts.jsx): a Preview of one of these views or of the
+     side panel, drawn here; or Side Panel Settings on the layout for Everyone, over Settings. */
+  const asked = useLayoutAsk(x => x.place === 'contactsViews' || x.place === 'contactsLayout');
+  useAskedEdit(asked, panelEd);
+  const pageVisible = React.useContext(PageVisibleCtx);
   const [contactForm, setContactForm] = React.useState(null);   // {mode:'add'|'edit', initial, id?}
   const [pendingDelete, setPendingDelete] = React.useState(null);
   const [changingOwner, setChangingOwner] = React.useState(null);   // the contact whose owner is being changed
@@ -2541,6 +2557,35 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   useSpringScreen(springRoot, {label:activeView.name, noun:typeNoun('contacts', 'lead'), object:'contacts', search, filterCount:appliedFilterCount,
     rows:() => viewRowsOf(filterRows, filters, search, objectSchema)});
 
+  /* Settings → Layout Settings' Edit on a view (2026-12-21, Mohsin): that view's Table Settings (a table
+     view) or Card Settings (a board view), saved straight into the view — only one the person may change. */
+  const [settingsEdit, setSettingsEdit] = React.useState(null);   // {id, section:'table' | 'cards', draft}
+  React.useEffect(() => { if(!asked || asked.kind !== 'viewEdit') return;
+    const v = views.find(x => x.id === asked.viewId);
+    if(v && viewAccess.canEdit(v)) setSettingsEdit(v.viewMode === 'board'
+      ? {id:v.id, section:'cards', draft:JSON.parse(JSON.stringify(v.cardSettings || DEFAULT_CARD_SETTINGS()))}
+      : {id:v.id, section:'table', draft:{columnOrder:v.columnOrder || columnOrder, frozenLeft:v.frozenLeft ?? 1, frozenRight:v.frozenRight ?? 0, actionsFrozen:v.actionsFrozen ?? true, mergedColumns:v.mergedColumns || []}});
+    endLayoutAsk(asked.id); }, [asked && asked.id]);
+  const settingsDraft = (d) => setSettingsEdit(x => x && {...x, draft:typeof d === 'function' ? d(x.draft) : d});
+  const applySettingsEdit = () => { const {id, section, draft} = settingsEdit;
+    if(section === 'cards'){ persist(id, {cardSettings:draft}); if(id === activeViewId) setCardSettings(draft); }
+    else { const patch = {columnOrder:draft.columnOrder, frozenLeft:draft.frozenLeft, frozenRight:draft.frozenRight, actionsFrozen:draft.actionsFrozen, mergedColumns:draft.mergedColumns || []};
+      persist(id, patch); if(id === activeViewId){ setColumnOrder(patch.columnOrder); setFrozenLeft(patch.frozenLeft); setFrozenRight(patch.frozenRight); setActionsFrozen(patch.actionsFrozen); setMergedColumns(patch.mergedColumns); } }
+    setSettingsEdit(null); };
+  /* Settings → Layout Settings' Preview (layouts.jsx): a view — its filters, columns, sort and
+     table, or its board and cards — and the side panel's layout for Everyone, on the first lead. */
+  const viewPreview = (id) => { const v = views.find(x => x.id === id) || views[0], noop = () => {};
+    if(!v) return null;
+    const ok = new Set(applyFilters(filterRows, v.filters || EMPTY_FILTERS(), objectSchema.filterProps).map(r => r.id)), list = contacts.filter(c => ok.has(c.id));
+    if(v.viewMode === 'board'){ const pl = pipelineById(v.pipelineId || 'typesOfContact');
+      return <ContactBoard rows={list.filter(c => recordInPipeline(pl, c))} search={v.search || ''} pipelineId={v.pipelineId || 'typesOfContact'} noun={typeNoun('contacts', 'lead')}
+        onChangeStage={noop} actions={tableRowActions} activities={shownActivities} onOpenContact={noop} cardSettings={v.cardSettings || DEFAULT_CARD_SETTINGS()} cardProperties={cardProperties}/>; }
+    return <ContactsDataGrid rows={list.map(leadListRow)} resetKey={`preview:${v.id}`} columnOrder={v.columnOrder || []} setColumnOrder={noop} columnWidths={v.columnWidths || {}} setColumnWidths={noop}
+      mergedColumns={v.mergedColumns || []} frozenLeft={v.frozenLeft ?? 1} frozenRight={v.frozenRight ?? 0} actionsFrozen={v.actionsFrozen ?? true} rowsPerPage={v.rowsPerPage ?? 25}
+      sort={v.sort} setSort={noop} search={v.search || ''} actions={tableRowActions} onOpenContact={noop}/>; };
+  const panelPreview = () => { const pc = contacts[0];
+    return pc && <div style={{padding:16}}><div style={{background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:10, padding:'16px 14px'}}>
+      {panelKind.renderPreview(withContactPanelProperties(panelSettingsSaved, contactProperties), {contact:pc, acts:visibleActivities('contacts', pc, activities[pc.id])})}</div></div>; };
   return (
     <RecordSchema.Provider value={{...objectSchema, noun:typeNoun('contacts', 'lead'), bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts',
       // Referred By: the referrer's name, opening that record. Status: the pill Deals and Customers show.
@@ -2636,13 +2681,13 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           }}/>
       )}
 
-      {panelEd.isOpen && (() => {
-        const pc = detail && contacts.find(x => x.id === detail.id);
+      {liftToBody(panelEd.isOpen && (() => {
+        const pc = (detail && contacts.find(x => x.id === detail.id)) || contacts[0];   // opened from Settings: the first lead shows
         return <PanelSettingsModal key={panelEd.target} kind={panelKind} draft={panelEd.draft} setDraft={panelEd.setDraft}
           sample={pc ? {contact:pc, acts:visibleActivities('contacts', pc, activities[pc.id])} : null}
           onClose={panelEd.close} onApply={()=>panelEd.apply()} layoutBar={panelEd.picker} footerLeft={panelEd.footerLeft}/>;
-      })()}
-      {panelEd.modals}
+      })(), !pageVisible)}
+      {liftToBody(panelEd.modals, !pageVisible)}
       {cardSettingsDraft && (
         <CardSettingsModal draft={cardSettingsDraft} setDraft={setCardSettingsDraft}
           properties={cardProperties}
@@ -2734,6 +2779,13 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
         return v ? <PublishForModal title="Publish For" primary="Publish" levels={viewAccess.levels} audience={audienceOf(v)}
           onCancel={()=>setPublishingView(null)} onSave={(_, audience)=>{ viewAccess.republish(v.id, audience); setPublishingView(null); }}/> : null; })()}
     </div>
+      {settingsEdit && liftToBody(settingsEdit.section === 'cards'
+        ? <CardSettingsModal draft={settingsEdit.draft} setDraft={settingsDraft} properties={cardProperties}
+            sample={(() => { const c = contacts.find(x => x.dealCount > 0 && x.owner) || contacts[0]; return c ? {contact:c, acts:visibleActivities('contacts', c, activities[c.id])} : null; })()}
+            onClose={()=>setSettingsEdit(null)} onApply={applySettingsEdit}/>
+        : <TableSettingsModal draft={settingsEdit.draft} setDraft={settingsDraft} onClose={()=>setSettingsEdit(null)} onApply={applySettingsEdit}/>, !pageVisible)}
+      {asked && asked.kind === 'view' && askedViewPortal(asked, viewPreview(asked.viewId))}
+      {asked && asked.kind === 'panelPreview' && askedViewPortal(asked, panelPreview())}
     </RecordSchema.Provider>
   );
 }

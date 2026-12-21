@@ -801,7 +801,7 @@ function TaskDefaultsSection({data, setData, head}){
 }
 
 /* General (Settings → General, 2026-11-30, Mohsin; it was Defaults): four tabs, as Brand's — Region
-   (Time Zone, Language), Currency (the default currency, Multi-currency, Exchange Rates), Tasks (the
+   (Time Zone, Language, Working Days — the weekdays a Calls target counts, 2026-12-21), Currency (the default currency, Multi-currency, Exchange Rates), Tasks (the
    task defaults) and Office Location (the office's address and who's told a client is coming). Each
    tab's Cancel / Save sits at the right of the tab row; Region and Currency share one form. */
 const GENERAL_TABS = [{id:'region', label:'Region', icon:'clock'}, {id:'currency', label:'Currency', icon:'coins'}, {id:'tasks', label:'Tasks', icon:'tasks'}, {id:'office', label:'Office Location', icon:'home'}];
@@ -813,7 +813,7 @@ const ratesOf = (d) => ({...sampleRatesIn(d.currency), ...(d.rates || {})});
 function DefaultsSettings({data, setData}){
   // Edit Defaults: everything but the rates; Edit Exchange Rates: the rates (2026-11-26).
   const can = defaultsCan(), canRates = ratesCan();
-  const ratesOk = (x) => CURRENCY_LIST.every(c => c.code === x.currency || Number(ratesOf(x)[c.code]) > 0);
+  const ratesOk = (x) => CURRENCY_LIST.every(c => c.code === x.currency || Number(ratesOf(x)[c.code]) > 0) && workingDaysOf(x).length > 0;
   const {draft:d, set, actions} = useSettingsForm(data.defaults, v => setData(x => { const rates = Object.fromEntries(Object.entries(ratesOf(v)).map(([k, r]) => [k, Number(r)]));
     return {...x, defaults: can ? {...v, rates: canRates || v.currency !== x.defaults.currency ? rates : x.defaults.rates} : {...x.defaults, rates}}; }), ratesOk);
   const rates = ratesOf(d);
@@ -835,6 +835,15 @@ function DefaultsSettings({data, setData}){
       <div style={{display:'flex', flexDirection:'column', gap:20}}>
         <StField label="Time Zone" required><StSelect value={d.timeZone} options={TIME_ZONES} onChange={v=>set({timeZone:v})}/></StField>
         <StField label="Language" required><StSelect value={d.language} options={LANGUAGES} onChange={v=>set({language:v})}/></StField>
+        {/* Working Days (2026-12-21, Mohsin; goals.jsx workingDaysOf): the weekdays a Calls target counts — at least one. */}
+        <StField label="Working Days" required width="auto">
+          <div role="group" aria-label="Working days" style={{display:'flex', flexWrap:'wrap', gap:'10px 20px'}}>
+            {WEEK_DAYS.map(day => { const days = workingDaysOf(d), on = days.includes(day.id);
+              const toggle = () => can && set({workingDays:WEEK_DAYS.filter(x => x.id === day.id ? !on : days.includes(x.id)).map(x => x.id)});
+              return <span key={day.id} role="checkbox" aria-checked={on} onClick={toggle} style={{display:'flex', alignItems:'center', gap:8, fontSize:14, color:T.attioText, cursor: can ? 'pointer' : 'default'}}>
+                <RowCheckbox checked={on} onChange={toggle}/>{day.label}</span>; })}
+          </div>
+        </StField>
       </div>
       </ReadOnlySettings>}
       {tab === 'currency' && <ReadOnlySettings on={can}>
@@ -878,7 +887,7 @@ const SETTINGS_PAGES = {
   'settings.calendar':   personalPage(CalendarSettings),
   'settings.defaults':   DefaultsSettings,
   'settings.usersTeams': UsersTeamsSettings,
-  'settings.navigation': NavigationSettings,
+  'settings.layouts':    LayoutSettingsPage,   // Layout Settings (2026-12-21 — layouts.jsx; Navigation is its first tab)
   'settings.objects':    ObjectsSettings,
   'settings.properties': PropertiesSettings,
   'settings.pipelines':  PipelinesSettings,

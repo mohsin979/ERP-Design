@@ -59,6 +59,8 @@ function parseRoute(hash){
   if(object){ r.page = object; if(x) r.record = {id:x, mode: y === 'full' ? 'full' : 'panel'}; if(!r.record || r.record.mode !== 'full') r.tab = null; return r; }
   // The old Templates page (two tabs until 2026-12-10) opens the page its tab became.
   if(p === 'settings' && x === 'templates'){ r.page = r.tab === 'quoteTemplates' ? 'settings.quoteTemplates' : 'settings.emailTemplates'; r.tab = null; return r; }
+  // The old Navigation page (until 2026-12-21) opens Layout Settings on its Navigation tab.
+  if(p === 'settings' && x === 'navigation'){ r.page = 'settings.layouts'; r.tab = 'navigation'; return r; }
   if(p === 'settings'){ r.page = x ? 'settings.' + (routeKeyOf(ROUTE_SETTINGS_SLUG, x) || routeCamel(x)) : 'settings'; return r; }
   if(p === 'reports'){ r.page = ['reports', ...rest.slice(2)].join('.'); return r; }
   r.page = routeKeyOf(ROUTE_PAGE_SLUG, p) || p;
@@ -195,17 +197,19 @@ const RoutePageCtx = React.createContext(null);
    `value`: what it is now; `isDefault`: left out of the address; `apply(v)`: Back / Forward to
    this page with `v` (null when the address has none); `push(prev, next)`: whether a change by
    the person is a new entry (default: every change). */
-function useRouteParam(name, value, {isDefault, apply, push:pushWhen} = {}){
+// `off`: says nothing and takes nothing (a page drawn only for a Preview — Settings → Layout Settings).
+function useRouteParam(name, value, {isDefault, apply, push:pushWhen, off} = {}){
   const page = React.useContext(RoutePageCtx);
   const owner = React.useRef('o' + Math.random().toString(36).slice(2)).current;
   const prev = React.useRef(undefined);
   React.useEffect(() => {
+    if(off) return;
     const push = prev.current !== undefined && prev.current !== value && (!pushWhen || pushWhen(prev.current, value));
     prev.current = value;
     routePart('param:' + name, {page, value:value == null ? null : value, isDefault:!!isDefault, owner}, {push});
   }, [value, page, !!isDefault]);
-  React.useEffect(() => () => ROUTER.drop('param:' + name, owner), []);
-  useRouteApply((r) => { if(apply && r.page === page) apply(r[name] || null); });
+  React.useEffect(() => () => { if(!off) ROUTER.drop('param:' + name, owner); }, []);
+  useRouteApply((r) => { if(!off && apply && r.page === page) apply(r[name] || null); });
 }
 // What the address held for this page's `name` when it opened (null when it's another page's).
 function useRouteInitial(name){

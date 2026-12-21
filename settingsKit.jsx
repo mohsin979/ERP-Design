@@ -54,10 +54,15 @@ function SettingsCheckRow({label, checked, onToggle, hint, right, drag, dragOver
    e.g. the avatar subtitle). Their labels come from `sections` too. */
 /* `applyDisabled` / `footerNote`: Apply held back until the settings are complete, with a note why. */
 /* `layoutBar` (layouts.jsx, 2026-12-08): the Layout picker, in the header beside ×; `footerLeft`: its
-   text actions (Return to Company Default; Publish For and Delete Layout), at the footer's left. */
+   text actions (Reset My Layout; Rename Layout; Publish For and Delete Layout), at the footer's left.
+   A picker marked `readOnly` — a shared layout this person may switch to but not change — greys the
+   open section and its toolbar; Apply then only switches them to it. */
 function SettingsModalShell({title, sections, order, onReorder, section, onSection, toolbar, children, preview, onApply, onClose, fixed = [], applyDisabled, footerNote, layoutBar, footerLeft}){
   const drag = useDragReorder(onReorder);
   useEscapeClose(onClose);
+  // A shared layout the person may only switch to (layouts.jsx LayoutPickerBar `readOnly`): its sections show, greyed, and can't be changed.
+  const readOnly = !!(layoutBar && layoutBar.props && layoutBar.props.readOnly);
+  const locked = readOnly ? {style:{opacity:.5, pointerEvents:'none'}, inert:''} : {};
   // Motion (2026-12-04, as StModal): the background fades in, the card scales up gently; closing, it fades out.
   const root = React.useRef(null);
   useExitGhost(root, [{opacity:1}, {opacity:0}], 140);
@@ -93,11 +98,11 @@ function SettingsModalShell({title, sections, order, onReorder, section, onSecti
             {order.map((id, i) => {
               const on = id === section;
               return (
-                <div key={id} {...drag.props(i)} onClick={()=>onSection(id)}
-                  style={{display:'flex', alignItems:'center', gap:6, borderRadius:6, padding:'8px 8px', cursor:'grab',
+                <div key={id} {...(readOnly ? {} : drag.props(i))} onClick={()=>onSection(id)}
+                  style={{display:'flex', alignItems:'center', gap:6, borderRadius:6, padding:'8px 8px', cursor: readOnly ? 'pointer' : 'grab',
                           fontSize:13, fontWeight: on ? 600 : 400, color:T.attioText, background: on ? T.headerBg : 'transparent',
                           outline: drag.over === i ? `2px solid ${T.attioBlue}` : 'none', outlineOffset:-2}}>
-                  <Icon name="dragHandle" size={14} color={T.gray400}/>
+                  <span style={{display:'flex', visibility: readOnly ? 'hidden' : 'visible'}}><Icon name="dragHandle" size={14} color={T.gray400}/></span>
                   {sections[id]}
                 </div>
               );
@@ -107,9 +112,9 @@ function SettingsModalShell({title, sections, order, onReorder, section, onSecti
           {/* Middle — the selected section */}
           <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', minHeight:0}}>
             <div style={{padding:'14px 20px 8px'}}><span style={settingsSectionLabel}>{sections[section]}</span></div>
-            {toolbar}
+            {readOnly ? toolbar && <div {...locked}>{toolbar}</div> : toolbar}
             <div style={{flex:1, overflowY:'auto', padding:'0 14px 16px', display:'flex', flexDirection:'column', gap:2}}>
-              {children}
+              {readOnly ? <div {...locked} style={{...locked.style, display:'flex', flexDirection:'column', gap:2}}>{children}</div> : children}
             </div>
           </div>
 

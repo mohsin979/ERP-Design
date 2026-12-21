@@ -1699,6 +1699,9 @@ function App(){
   const [visited, setVisited] = React.useState(() => new Set());
   const [crmOpened, setCrmOpened] = React.useState(screen === 'crm');
   React.useEffect(() => { if(KEEP_ALIVE.includes(crmActive) && !visited.has(crmActive)) setVisited(v => new Set(v).add(crmActive)); }, [crmActive]);
+  // Settings → Layout Settings asks a record page for one of its views or its side panel (layouts.jsx askLayout): started, hidden, if it wasn't yet.
+  React.useEffect(() => { const on = (e) => { const id = e.detail && e.detail.id; if(KEEP_ALIVE.includes(id)) setVisited(v => v.has(id) ? v : new Set(v).add(id)); };
+    window.addEventListener('hof-mount-page', on); return () => window.removeEventListener('hof-mount-page', on); }, []);
   React.useEffect(() => { if(screen === 'crm') setCrmOpened(true); }, [screen]);
   const kept = KEEP_ALIVE.filter(id => visited.has(id) || id === crmActive);
   const keepAlivePane = (id, el) => kept.includes(id) && (

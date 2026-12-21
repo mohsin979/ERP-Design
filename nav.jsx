@@ -5,14 +5,14 @@
    Tools, Administrative (Reports, Team Call Performance, Workflows, Settings). Settings is
    always shown: it can't be hidden, nor can the Administrative group. In Marketing only Forms
    shows by default (Campaigns, SEO, Socials and Ads are hidden until an
-   admin shows them — Edit Nav, or Settings → Navigation). Brand is a CRM Settings page
+   admin shows them — Customize, or Settings → Layout Settings → Navigation). Brand is a CRM Settings page
    (Settings → Brand, 2026-11-16; it was in Marketing). Groups are set apart by
-   generous negative space so the sidebar reads as calm, distinct sections. Edit Nav, pinned at the
+   generous negative space so the sidebar reads as calm, distinct sections. Customize, pinned at the
    bottom, opens Navigation Management: hide / unhide any entry or item, and reorder the
    top-level entries and the items inside each group (items stay in their group, so the
-   hierarchy holds). Changes apply on Save, as in Settings → Navigation. The collapsed sidebar is the standard icons-only
+   hierarchy holds). Changes apply on Save, as in Settings → Layout Settings → Navigation. The collapsed sidebar is the standard icons-only
    rail with tooltips. Since 2026-11-26 everyone has their own navigation, starting from the branch's:
-   Edit Nav changes one's own (Manage Own Navigation), Settings → Navigation the branch's (Edit
+   Customize changes one's own (Manage Own Navigation), Settings → Layout Settings → Navigation the branch's (Edit
    Branch Navigation) — app.jsx `userNavs`.
 
    Every item navigates; pages whose content isn't specified say so on the canvas. */
@@ -75,7 +75,7 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.goals',         label:'Goals',         icon:'target'},
     {id:'settings.commission',    label:'Commission',    icon:'coins'},
     {id:'settings.ads',           label:'Ads',           icon:'ads'},   // lead ads: Meta accounts, pages and forms (ads.jsx, 2026-11-24)
-    {id:'settings.navigation',    label:'Navigation',    icon:'listBullets'},
+    {id:'settings.layouts',       label:'Layout Settings', icon:'overview'},   // every shared layout and view, Navigation among them (2026-12-21 — layouts.jsx LayoutSettingsPage)
     {id:'settings.brand',         label:'Brand',         icon:'brand'},
     {id:'settings.sequenceEnrollments', label:'Sequence Control', icon:'forward'},
     {id:'settings.history',       label:'Settings History', icon:'clock'},   // every Settings & Administration change (settingsHistory.jsx, 2026-11-26)
@@ -98,7 +98,7 @@ const CRM_SETTINGS_NAV = [
   ]},
 ];
 /* Default pages — where a module or section opens, with no in-between "Select an item" screen:
-   CRM opens on its Dashboard (or, if that's hidden in Edit Nav, the first page shown); Settings
+   CRM opens on its Dashboard (or, if that's hidden in Customize, the first page shown); Settings
    opens on its first page, Email. */
 const SETTINGS_DEFAULT_PAGE = 'settings.email';
 /* Which Settings pages the person may open (Edit Permissions, 2026-11-26) — a page's View, or any
@@ -109,7 +109,7 @@ const SETTINGS_PAGE_CAN = {
   'settings.defaults':() => defaultsCan() || ratesCan(),
   'settings.usersTeams':() => usersTeamsTabsFor().length > 0,
   'settings.goals':() => goalsCan('view'), 'settings.commission':() => commissionCan('view'),
-  'settings.ads':() => adsCan('view'), 'settings.navigation':() => navBranchCan() || navOwnCan(), 'settings.brand':() => brandCan('view') || brandCan('signature'),
+  'settings.ads':() => adsCan('view'), 'settings.layouts':() => layoutSettingsTabs().length > 0, 'settings.brand':() => brandCan('view') || brandCan('signature'),
   'settings.sequenceEnrollments':() => anyTemplate(['emailSequences']), 'settings.history':() => settingsHistoryCan(),
   'settings.objects':() => adminRecordsCan('view'),
   'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
@@ -191,7 +191,7 @@ function navWithObjects(nav, objects){
 
 /* Page titles for the canvas, from the default structure. */
 const CRM_NAV_LABELS = (() => {
-  const m = {editNav:'Edit Nav'};
+  const m = {editNav:'Customize'};
   [...CRM_NAV_DEFAULT(), ...CRM_SETTINGS_NAV].forEach(e => { if(e.group) e.items.forEach(i => { m[i.id] = i.label; }); else m[e.id] = e.label; });
   return m;
 })();
@@ -284,7 +284,7 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
     <div style={sidebarFrame(collapsed)}>
       <SidebarHead onBack={onBack} collapsed={collapsed} onCollapse={()=>setCollapsed(c=>!c)}><CrmSwitcher/></SidebarHead>
 
-      {/* The entries scroll on their own when taller than the window; Edit Nav stays in view.
+      {/* The entries scroll on their own when taller than the window; Customize stays in view.
           A standalone entry that follows a group gets the same space above it as a group does. */}
       <div style={sidebarScroll(collapsed)}>
       {entries.map((e, i) => e.group
@@ -294,9 +294,9 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
           </div>)}
       </div>
 
-      {/* Edit Nav: one's own navigation (Manage Own Navigation — 2026-11-26). */}
+      {/* Customize: one's own navigation — only with Manage Own Navigation (2026-11-26; "Edit Nav" until 2026-12-21). */}
       {setNav && <div style={{height:1, background:T.border, margin:'0 0 8px', flexShrink:0}}/>}
-      {setNav && <CrmNavItem icon="edit" label="Edit Nav" active={false} collapsed={collapsed}
+      {setNav && <CrmNavItem icon="edit" label="Customize" active={false} collapsed={collapsed}
         onClick={()=>setManaging(JSON.parse(JSON.stringify(nav || CRM_NAV_DEFAULT())))}/>}
 
       {managing && (
@@ -308,7 +308,7 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
 }
 
 /* ── People navigation ── the People module's sidebar (the pages aren't defined yet: every one
-   shows the empty canvas). Static for now — five groups, no Edit Nav. Its head is the CRM's:
+   shows the empty canvas). Static for now — five groups, no Customize. Its head is the CRM's:
    "← Pakistan | People", the People switcher (workspaces.jsx), or "← People" with one branch. */
 const PEOPLE_NAV = [
   {id:'people.overview', label:'Overview', group:true, items:[
@@ -470,7 +470,7 @@ function NavGroupItems({group, onChange}){
   ));
 }
 
-/* The entries with their items: reorder, hide / show. Edit Nav's modal and Settings → Navigation. */
+/* The entries with their items: reorder, hide / show. Customize's modal and Settings → Layout Settings → Navigation. */
 function NavManagementList({draft, setDraft}){
   const drag = useDragReorder((from, to) => setDraft(d => moveItem(d, from, to)));
   const setEntry = (id, next) => setDraft(d => d.map(e => e.id === id ? next : e));
@@ -484,36 +484,31 @@ function NavManagementList({draft, setDraft}){
   ));
 }
 
-/* Settings → Navigation (two tabs since 2026-11-30, Mohsin): Company-wide Navigation — the branch's,
-   where everyone's own starts (2026-11-26), with Edit Branch Navigation — and Personal Navigation —
-   the person's own, the one Edit Nav (the sidebar) changes, with Manage Own Navigation. A tab shows
-   with its permission; Cancel / Save sit on the tab row (settings.jsx SettingsTabsRow). */
-function NavigationSettings({branchNav, setBranchNav, nav:ownNav, setNav:setOwnNav}){
-  const tabs = [navBranchCan() && {id:'company', label:'Company-wide Navigation'}, navOwnCan() && {id:'personal', label:'Personal Navigation'}].filter(Boolean);
-  const [picked, setTab] = React.useState(null);
-  const tab = (tabs.find(t => t.id === picked) || tabs[0] || {}).id;
-  const nav = tab === 'personal' ? ownNav : branchNav, setNav = tab === 'personal' ? setOwnNav : setBranchNav;
-  const [draft, setDraft] = React.useState(nav);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(nav);
-  // Changed elsewhere (Edit Nav) while nothing's being edited here, or the other tab opened: show it.
-  const shown = React.useRef(nav);
-  React.useEffect(() => {
-    if(JSON.stringify(draft) === JSON.stringify(shown.current) || shown.tab !== tab) setDraft(nav);
-    shown.current = nav; shown.tab = tab;
-  }, [nav, tab]);
-  const actions = <>
-    {dirty && <StSecondary label="Cancel" onClick={()=>setDraft(nav)}/>}
-    <StCta label="Save" disabled={!dirty} onClick={()=>setNav(draft)}/>
-  </>;
+/* Settings → Layout Settings → Layout Settings → Navigation (2026-12-21; it was the Settings page Navigation, with the
+   same two: Company-wide Navigation — the branch's, where everyone's own starts, Edit Branch
+   Navigation — and Personal Navigation — the person's own, the one Customize in the sidebar changes,
+   Manage Own Navigation). Each is a card there: Preview (NavPreview) and Edit (NavEditModal). */
+function NavPreview({nav}){
+  const entries = (nav || CRM_NAV_DEFAULT()).filter(e => !e.hidden && (e.group || navCan(e.id)))
+    .map(e => e.group ? {...e, items:e.items.filter(x => !x.hidden && navCan(x.id))} : e);
   return (
-    <SettingsPage actions={actions} tabs={tabs.map(t => <UtTab key={t.id} label={t.label} active={tab === t.id} onClick={()=>setTab(t.id)}/>)}>
-      {/* The rows run the page's width, each row's eye (show / hide) at its far right. */}
-      <NavManagementList draft={draft} setDraft={setDraft}/>
-    </SettingsPage>
+    <div style={{display:'flex', justifyContent:'center', padding:24}}>
+      <div style={{...sidebarFrame(false), height:'auto', borderRadius:12, border:`1px solid ${T.border}`}}>
+        {entries.map((e, i) => e.group
+          ? <CrmNavGroup key={e.id} group={e} active={null} collapsed={false} setActive={()=>{}}/>
+          : <div key={e.id} style={{marginTop: i > 0 && entries[i-1].group ? 18 : 0}}>
+              <CrmNavItem icon={e.icon} label={e.label} active={false} collapsed={false} onClick={()=>{}}/>
+            </div>)}
+      </div>
+    </div>
   );
 }
+function NavEditModal({nav, title, onClose, onSave}){
+  const [draft, setDraft] = React.useState(() => JSON.parse(JSON.stringify(nav || CRM_NAV_DEFAULT())));
+  return <NavManagementModal title={title} draft={draft} setDraft={setDraft} onClose={onClose} onApply={()=>onSave(draft)}/>;
+}
 
-function NavManagementModal({draft, setDraft, onApply, onClose}){
+function NavManagementModal({draft, setDraft, onApply, onClose, title = 'Edit Navigation'}){
   useEscapeClose(onClose);
   return (
     <div style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
@@ -521,7 +516,7 @@ function NavManagementModal({draft, setDraft, onApply, onClose}){
       <div style={{position:'relative', width:460, maxWidth:'94vw', maxHeight:'88vh', background:'#fff', borderRadius:12,
                    boxShadow:'0 16px 40px rgba(16,24,40,.24)', display:'flex', flexDirection:'column'}}>
         <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'16px 20px', borderBottom:`1px solid ${T.border}`}}>
-          <div style={{fontSize:15, fontWeight:600, color:T.attioText}}>Edit Navigation</div>
+          <div style={{fontSize:15, fontWeight:600, color:T.attioText}}>{title}</div>
           <button onClick={onClose} title="Close" aria-label="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex'}}>
             <Icon name="close" size={16} color={T.gray600}/>
           </button>
@@ -529,7 +524,7 @@ function NavManagementModal({draft, setDraft, onApply, onClose}){
         <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'10px 12px'}}>
           <NavManagementList draft={draft} setDraft={setDraft}/>
         </div>
-        {/* As Settings → Navigation: Cancel, then Save, on the right. */}
+        {/* As Settings → Layout Settings → Navigation: Cancel, then Save, on the right. */}
         <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:8, padding:'14px 20px', borderTop:`1px solid ${T.border}`}}>
           <StSecondary label="Cancel" onClick={onClose}/>
           <StCta label="Save" onClick={onApply}/>
@@ -539,4 +534,4 @@ function NavManagementModal({draft, setDraft, onApply, onClose}){
   );
 }
 
-Object.assign(window, {settingsPageCan, settingsAny, settingsFirstPage, navCan, SETTINGS_DEFAULT_PAGE, crmDefaultPage, NavigationSettings, NavManagementList, navWithObjects, CrmSettingsNav, CRM_SETTINGS_NAV, isSettingsPage, CrmSidebar, CRM_NAV_LABELS, CRM_NAV_DEFAULT});
+Object.assign(window, {settingsPageCan, settingsAny, settingsFirstPage, navCan, SETTINGS_DEFAULT_PAGE, crmDefaultPage, NavPreview, NavEditModal, NavManagementModal, NavManagementList, navWithObjects, CrmSettingsNav, CRM_SETTINGS_NAV, isSettingsPage, CrmSidebar, CRM_NAV_LABELS, CRM_NAV_DEFAULT});

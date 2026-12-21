@@ -34,6 +34,10 @@
    quotes, won}, each a number or null. The page shows the five figures in a row per level, the
    inherited one as the field's placeholder. Sample figures for the sample Employee:
    withSampleActivityGoals(data) (pure; the caller keeps the once-only flag).
+   Calls on the dashboard (2026-12-21, Mohsin): the goals widgets — Goals, Team Goals, My Goals —
+   switch between Cash Received and Calls. Calls reads the calls made in the widget's period
+   (callsMadeIn / callIsBy) against the daily Calls target × the period's working days
+   (callsGoal; the working days are the branch's, Settings → General → Region — workingDaysOf).
    Access: Settings & Administration → Goals — View shows the page, Edit lets targets be set
    (usersTeams.jsx goalsCan). */
 
@@ -100,6 +104,34 @@ function activityGoalTarget(data, {level, id} = {}){
   const t = activityGoalTargets(data);
   const read = (m) => level === 'team' ? (id == null ? null : t.teamTarget(id, m).value) : level === 'user' ? (id == null ? null : t.userTarget(id, m).value) : t.companyTarget(m).value;
   return Object.fromEntries(DAY_ACTIVITY_METRICS.map(m => [m.id, read(m.id)]));
+}
+/* Working days (2026-12-21, Mohsin: a setting per branch — Settings → General → Region): the
+   weekdays a Calls target counts. Kept as `defaults.workingDays` (['Mon', 'Tue', …]); none saved:
+   Monday to Friday. */
+const WEEK_DAYS = [{id:'Mon', label:'Monday', n:1}, {id:'Tue', label:'Tuesday', n:2}, {id:'Wed', label:'Wednesday', n:3}, {id:'Thu', label:'Thursday', n:4},
+  {id:'Fri', label:'Friday', n:5}, {id:'Sat', label:'Saturday', n:6}, {id:'Sun', label:'Sunday', n:0}];
+const DEFAULT_WORKING_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+const workingDaysOf = (defaults) => { const v = defaults && defaults.workingDays; return Array.isArray(v) ? WEEK_DAYS.filter(d => v.includes(d.id)).map(d => d.id) : DEFAULT_WORKING_DAYS; };
+// How many working days a span [from, to) holds.
+function workingDaysIn(range, days){
+  const on = new Set(WEEK_DAYS.filter(d => days.includes(d.id)).map(d => d.n)), d = new Date(range[0]); let n = 0;
+  d.setHours(0, 0, 0, 0);
+  for(let i = 0; d.getTime() < range[1] && i < 800; i++){ if(on.has(d.getDay())) n++; d.setDate(d.getDate() + 1); }
+  return n;
+}
+/* Calls made: every call in a span, and whose it is — whoever made or logged it and its Point of
+   Contact (one rule: My Day's Calls number reads it too, myDay.jsx myDayCounts). */
+const callsMadeIn = (hub, range) => hubActivities(hub, 'call').map(e => e.act).filter(a => { const t = a.at ? new Date(a.at).getTime() : 0; return t >= range[0] && t < range[1]; });
+const callIsBy = (a, names) => names.includes(a.by) || names.includes(a.pointOfContact);
+/* The Calls goal for a span (2026-12-21, Mohsin): a person's daily Calls target (Daily Activity,
+   after inheritance) × the span's working days. A team's or the company's is its people's added
+   up — every Daily Activity figure is one person's for a day, so nothing is divided; a person
+   with no daily target has none, and people without one add nothing. */
+function callsGoal(settings, range){
+  const t = activityGoalTargets(settings), days = workingDaysIn(range, workingDaysOf(settings && settings.defaults));
+  const user = (uid) => { const v = t.userTarget(uid, 'calls').value; return v == null ? null : v * days; };
+  const sum = (ids) => { const vs = ids.map(user).filter(v => v != null); return vs.length ? vs.reduce((x, y) => x + y, 0) : null; };
+  return {days, user, sum};
 }
 /* The sample Employee's Daily Activity figures (Mustafa — usersTeams.jsx PERSONAS): added where he
    has none of his own; data without him is returned as it is. Pure — the caller runs it once. */
@@ -275,28 +307,53 @@ function GoalBar({pct}){
   );
 }
 /* The dashboard's Goals widget: the targets for the dashboard's range — Today daily, This Week
-   weekly, This Month monthly (a custom range keeps the period set in Settings → Goals). */
+   weekly, This Month monthly (a custom range keeps the period set in Settings → Goals). Two goals,
+   switched by pills at its top (2026-12-21): Cash Received, as before, and Calls. */
 const GOAL_PERIOD_OF_RANGE = {today:'daily', week:'weekly', month:'monthly'};
+const GOAL_WIDGET_GOALS = [{id:'cash', label:'Cash Received'}, {id:'calls', label:'Calls'}];
+const fmtCalls = (n) => Number(n || 0).toLocaleString('en-US');
 function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', level, userId, teamId}){
+  const hub = useRecordHub();
   const [tab, setTab] = React.useState('teams');
+  /* Cash Received | Calls (2026-12-21, Mohsin — on Goals, Team Goals and My Goals alike): the same
+     figure, bar and rows for either goal, over the same period. Calls: the calls made against the
+     daily Calls target × the period's working days (callsGoal). */
+  const [goal, setGoal] = React.useState('cash');
+  const calls = goal === 'calls';
   const t = goalTargets(settings, GOAL_PERIOD_OF_RANGE[rangeId]), range = goalPeriodRange(t.period, new Date(data.now));
-  const line = (target, ids) => { const r = goalReceived(data, range, ids); return {received:r, target, pct:goalPct(r, target)}; };
+  const made = React.useMemo(() => calls ? callsMadeIn(hub, range) : [], [calls, hub && hub.activities, hub && hub.records, range[0], range[1]]);
+  const cg = calls ? callsGoal(settings, range) : null;
+  const namesOf = (ids) => ids.map(id => (t.users.find(u => u.id === id) || {}).name).filter(Boolean);
+  const cashLine = (target, ids) => { const r = goalReceived(data, range, ids); return {received:r, target, pct:goalPct(r, target)}; };
+  const callsLine = (ids) => { const names = namesOf(ids), n = made.filter(a => callIsBy(a, names)).length, target = cg.sum(ids); return {received:n, target, pct:goalPct(n, target)}; };
+  const line = (target, ids) => calls ? callsLine(ids) : cashLine(target, ids);
   /* By level (`data` is the level's records): the company's progress, then each team's or each
      user's; the team's, then each of its members'; the person's own, alone. */
-  const at = goalLevel({level, userId, teamId}), company = line(goalLevelTarget(t, {level, userId, teamId}));
+  const at = goalLevel({level, userId, teamId});
+  const everyone = at === 'personal' ? [userId] : at === 'team' ? (teamId ? t.members(teamId).map(u => u.id) : []) : t.users.map(u => u.id);
+  const company = calls ? callsLine(everyone) : cashLine(goalLevelTarget(t, {level, userId, teamId}));
   const userRows = (list) => list.map(u => ({id:u.id, name:u.name, user:true, ...line(t.userTarget(u.id).value, [u.id])}));
   const rows = at === 'personal' ? [] : at === 'team' ? userRows(teamId ? t.members(teamId) : []) : tab === 'teams'
     ? t.teams.map(tm => ({id:tm.id, name:tm.name, ...line(t.teamTarget(tm.id).value, t.members(tm.id).map(u => u.id))}))
     : userRows(t.users);
   const ranked = rows.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
   // Ten at a glance; more get a search and the pager (dashboard.jsx useDashList).
-  const page = useDashList(ranked, r => r.name, `${at}:${tab}:${rangeId}`);
+  const page = useDashList(ranked, r => r.name, `${at}:${tab}:${rangeId}:${goal}`);
   const noun = at === 'company' && tab === 'teams' ? 'teams' : 'users';
+  const amount = (x) => calls ? `${fmtCalls(x.received)} of ${fmtCalls(x.target)} calls` : `${fmtMoney(x.received)} of ${fmtMoney(x.target)}`;
+  // No target: none set — or, for calls, a span with no working day in it (today on a day off).
+  const none = (x) => calls ? !x.target : x.target == null;
+  const noTarget = calls && cg.days === 0 ? 'Not a working day' : at === 'company' ? 'No company target set' : 'No target set';
   return (
     <DashWidgetCard title={title} right={<span style={{fontSize:12.5, color:T.attioMuted}}>{goalPeriod(t.period).now}</span>}>
+      <div role="radiogroup" aria-label="Goal" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+        {GOAL_WIDGET_GOALS.map(g => { const on = g.id === goal;
+          return <button key={g.id} type="button" role="radio" aria-checked={on} onClick={()=>setGoal(g.id)}
+            style={{height:28, padding:'0 10px', borderRadius:9999, border:`1px solid ${on ? T.black : T.borderStrong}`, background: on ? T.black : '#fff', color: on ? '#fff' : T.gray800, fontSize:12, fontFamily:'inherit', cursor:'pointer'}}>{g.label}</button>; })}
+      </div>
       <div style={{display:'flex', flexDirection:'column', gap:6, paddingBottom:8}}>
-        <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: company.target == null ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums'}}>{fmtGoalPct(company.pct)}</span>
-        <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{company.target == null ? (at === 'company' ? 'No company target set' : 'No target set') : `${fmtMoney(company.received)} of ${fmtMoney(company.target)}`}</span>
+        <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: none(company) ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums'}}>{fmtGoalPct(company.pct)}</span>
+        <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{none(company) ? noTarget : amount(company)}</span>
         <GoalBar pct={company.pct}/>
       </div>
       {at === 'company' && <div style={{display:'flex', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
@@ -310,7 +367,7 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
               {r.user ? <ContactName name={r.name} onOpen={()=>onOpenUser && onOpenUser(r.id)} style={{fontSize:13, fontWeight:500}}/> : <span style={{fontSize:13, fontWeight:500, color:T.attioText}}>{r.name}</span>}
             </span>
             <GoalBar pct={r.pct}/>
-            <span title={r.target == null ? 'No target' : `${fmtMoney(r.received)} of ${fmtMoney(r.target)}`} style={{width:44, textAlign:'right', fontSize:12.5, color: r.target == null ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{fmtGoalPct(r.pct)}</span>
+            <span title={none(r) ? 'No target' : amount(r)} style={{width:44, textAlign:'right', fontSize:12.5, color: none(r) ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{fmtGoalPct(r.pct)}</span>
           </div>
         ))}
         {!ranked.length && <div style={{fontSize:13, color:T.attioMuted, padding:'14px 0'}}>No {at === 'team' ? 'users' : tab} yet.</div>}
@@ -335,4 +392,4 @@ function UserGoalRow({userId}){
   );
 }
 
-Object.assign(window, {DAY_ACTIVITY_METRICS, activityGoalTargets, activityGoalTarget, withSampleActivityGoals, GoalTargetInput, GOAL_PERIODS, goalsOf, goalTargets, dealsGoalTargets, dealsGoalTarget, goalPeriodRange, goalReceived, goalDealsCreated, goalKpi, GoalsSettings, GoalsWidget, UserGoalRow});
+Object.assign(window, {WEEK_DAYS, workingDaysOf, workingDaysIn, callsMadeIn, callIsBy, callsGoal, DAY_ACTIVITY_METRICS, activityGoalTargets, activityGoalTarget, withSampleActivityGoals, GoalTargetInput, GOAL_PERIODS, goalsOf, goalTargets, dealsGoalTargets, dealsGoalTarget, goalPeriodRange, goalReceived, goalDealsCreated, goalKpi, GoalsSettings, GoalsWidget, UserGoalRow});

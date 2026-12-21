@@ -44,16 +44,17 @@ function WorkflowsHome({onManual, onAll, onAsk}){
     </div>
   );
 }
-function WorkflowsPage({data, setData}){
+// `previewOnly`: drawn hidden for a Preview of one of its views (Settings → Layout Settings): the list, nothing in the address.
+function WorkflowsPage({data, setData, previewOnly}){
   const ctx = useWorkflowEngineCtx();
   /* In the address (router.jsx, 2026-11-30): workflows (Spring), workflows/all (the list),
      workflows/<id> (a saved workflow's builder), workflows/new (one not saved yet — not restored). */
   const savedWorkflow = (id) => (data.workflows || []).find(w => w.id === id && workflowCan('view', w)) || null;
   const routeSub = useRouteInitial('sub');
-  const [view, setView] = React.useState(routeSub ? 'list' : 'home');         // 'home' (Spring) | 'list'
-  const [editing, setEditing] = React.useState(() => routeSub && routeSub !== 'all' ? savedWorkflow(routeSub) : null);     // a workflow
+  const [view, setView] = React.useState(routeSub || previewOnly ? 'list' : 'home');         // 'home' (Spring) | 'list'
+  const [editing, setEditing] = React.useState(() => !previewOnly && routeSub && routeSub !== 'all' ? savedWorkflow(routeSub) : null);     // a workflow
   const sub = editing ? ((data.workflows || []).some(w => w.id === editing.id) ? editing.id : 'new') : view === 'list' ? 'all' : null;
-  useRouteParam('sub', sub, {isDefault:!sub, push:(a, b) => a !== 'new',   // a new workflow's first save isn't a place of its own
+  useRouteParam('sub', sub, {off:!!previewOnly, isDefault:!sub, push:(a, b) => a !== 'new',   // a new workflow's first save isn't a place of its own
     apply:(x) => { setView(x ? 'list' : 'home'); setEditing(x && x !== 'all' && x !== 'new' ? savedWorkflow(x) : null); }});
   const [deleting, setDeleting] = React.useState(null);   // a workflow
   const [renaming, setRenaming] = React.useState(null);   // a workflow

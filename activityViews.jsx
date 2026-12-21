@@ -193,7 +193,7 @@ function SecondaryPills({items, active, onSelect, inset, right}){
    rows; `render(acts, emptyText, recordOf)`: the activity list — `recordOf(act)` ({object,
    record}) on an associated feed, naming the record each activity is on. */
 /* `heading`: a section title above the views (Overview: Activity, as Highlights above it). */
-function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch, render, heading}){
+function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch, render, heading, stickyHead}){
   const hub = useRecordHub(), ra = useRecordAccess();
   const ownObject = ra ? ra.object : 'contacts';
   const feeds = activityFeeds(tabId);
@@ -233,6 +233,10 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
         {/* Meetings: the first level as tabs, the record feeds as the toolbar's pills. Email: the
             first level as the pills, the record feeds as the second row. */}
+        {/* The rows above the list. `stickyHead` (a record's Overview, which scrolls as one page —
+            contactDetail.jsx WorkspaceTabPane): they stay at the top while the activity scrolls under
+            them; everywhere else the wrapper makes no box of its own. */}
+        <div style={stickyHead ? {position:'sticky', top:0, zIndex:4, background:'#fff', flexShrink:0} : {display:'contents'}}>
         {/* The toolbar's own top padding stands in for the header's gap, as under Highlights. */}
         {/* Overview: the search in the title's place ("Search Activity"), Filters beside the record pills (one toolbar row). */}
         {heading && !ra && <div style={{padding:'16px 16px 0'}}><ToolbarSearch search={st.search} onSearch={(v)=>patch({search:v})} width={280} placeholder={searchLabel}/></div>}
@@ -249,6 +253,7 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
           filters={st.filters} setFilters={(f)=>patch({filters:typeof f === 'function' ? f(st.filters) : f})}
           appliedFilterCount={countAppliedFilters(st.filters, schema.filterProps)}/>
         {primary && !primary.tabs && !ra && <SubPills items={feeds} active={feedId} onSelect={setFeed}/>}
+        </div>
         {/* On a record, its activity names no record and links to none (`all`: every record name plain). */}
         {primary && primary.placeholder && primary.placeholder[level] ? <SpringPlaceholder title={primary.placeholder[level]}/>
           : ra ? <OpenRecordCtx.Provider value={{all:true}}>{render(shown, base.length && !shown.length ? 'No activity matches these filters' : null, own ? null : (a) => recOf.get(a.id) || null)}</OpenRecordCtx.Provider>

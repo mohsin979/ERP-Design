@@ -474,7 +474,7 @@ function extendedPermissions(level){
     reports: {items:{default:true, items:{}}, actions:{export:{default:true, items:{}}, send:{default:true, items:{}}, share:{default:true, items:{}}}},
     // Spring: the master switch (`access`) and each place — all on to start with.
     spring: {access:flag(true), ...Object.fromEntries(SPRING_PLACES.map(x => [x.key, x.scoped ? {on:true, scope:'all'} : flag(true)]))},   // Call Reviews: All Calls (2026-12-18)
-    /* Layouts & Views (2026-12-08, layouts.jsx): per place Company-wide and Personal (two since 2026-12-09) — both on
+    /* Layouts & Views (2026-12-08, layouts.jsx): per place Shared (`company`) and Personal (two since 2026-12-09) — both on
        to start with (what everyone could do before); a View Seat none (capBySeat). */
     layouts: layoutDefaults(true),
     /* Settings & Administration (2026-11-26, Mohsin) — every Settings page's own permissions. Records,
@@ -588,7 +588,7 @@ function normalizePermissions(p, level = 'view'){
       return {items:fillFrom(base.reports.items, r.items), actions}; })(),
     // Reports' Spring Access (the first build, the same day) became Spring → Reports.
     spring:fillFrom(base.spring, p.spring || (p.reports && p.reports.spring && !p.reports.spring.on ? {reports:{on:false}} : null)),
-    layouts:layoutsFrom(p.layouts),   // Layouts & Views (2026-12-08): a place not saved has both ticks; Teams & People reads as Company-wide
+    layouts:layoutsFrom(p.layouts),   // Layouts & Views (2026-12-08): a place not saved has both ticks; Teams & People reads as Shared
     admin:(({profileForms, ...rest}) => rest)(fillFrom(base.admin, migrateAdmin(p.admin)))};
 }
 
@@ -1531,6 +1531,20 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
      names the Layouts & Views row — every Settings table is Settings Views; a list without one
      (outside the CRM's places) has no permission on its views, only the person's own bar. */
   const viewAccess = useViewAccess({place:place !== undefined ? place : inset === 'settings' ? 'settingsViews' : null, storeKey:viewsKey, views, setViews});
+  /* Settings → Layout Settings' Preview of one of these views (2026-12-21 — layouts.jsx): its rows by
+     its filters, its table — columns, widths, sort — or its board and cards, drawn into the window. */
+  const asked = useLayoutAsk(x => (x.kind === 'view' || x.kind === 'viewEdit') && !!place && x.place === place);
+  /* … and its Edit (2026-12-21): the view's Table Settings (a table view) or Card Settings (a board
+     view), saved straight into it — only a view the person may change; over Settings, since this
+     list isn't on screen then. */
+  const [settingsEdit, setSettingsEdit] = React.useState(null);   // {id, section:'table' | 'cards', draft}
+  React.useEffect(() => { if(!asked || asked.kind !== 'viewEdit') return;
+    const v = views.find(x => x.id === asked.viewId);
+    if(v && viewAccess.canEdit(v)) setSettingsEdit(v.viewMode === 'board' && board && board.cardSettings
+      ? {id:v.id, section:'cards', draft:JSON.parse(JSON.stringify(v.cardSettings || board.cardSettings.defaults()))}
+      : {id:v.id, section:'table', draft:{columnOrder:v.columnOrder || columns, frozenLeft:v.frozenLeft ?? 1, frozenRight:v.frozenRight ?? 0, actionsFrozen:v.actionsFrozen ?? true, mergedColumns:v.mergedColumns || []}});
+    endLayoutAsk(asked.id); }, [asked && asked.id]);
+  const settingsDraft = (d) => setSettingsEdit(x => x && {...x, draft:typeof d === 'function' ? d(x.draft) : d});
   const [activeViewId, setActiveViewId] = React.useState(() => initialViewId || viewAccess.defaultId || defaultViews[0].id);
   const [deletingView, setDeletingView] = React.useState(null);   // a saved view asked to be deleted
   const [publishingView, setPublishingView] = React.useState(null);   // a view whose Publish For is open
@@ -1659,6 +1673,18 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
           onSave={(name, audience)=>{ const id = 'rv' + Date.now(), settings = src ? JSON.parse(JSON.stringify(Object.fromEntries(VIEW_STATE.map(k => [k, src[k]])))) : {...st};
             setViews(vs => [...vs, makeRecordView(id, name, columns, {...settings, ...viewAccess.published(audience)})]); if(!src) setActiveViewId(id); setShowSaveAsCopy(false); }}/>; })()}
       {children}
+      {settingsEdit && ReactDOM.createPortal(<PageVisibleCtx.Provider value={true}>{settingsEdit.section === 'cards'
+        ? board.cardSettings.renderModal({draft:settingsEdit.draft, setDraft:settingsDraft, onClose:()=>setSettingsEdit(null),
+            onApply:()=>{ const {id, draft} = settingsEdit; persist(id, {cardSettings:draft}); if(id === activeViewId) set('cardSettings')(draft); setSettingsEdit(null); }})
+        : <TableSettingsModal draft={settingsEdit.draft} setDraft={settingsDraft} onClose={()=>setSettingsEdit(null)}
+            onApply={()=>{ const {id, draft} = settingsEdit, {mergedColumns:mc, ...rest} = draft, patch = {...rest, mergedColumns:mc && mc.length ? mc : undefined};
+              persist(id, patch); if(id === activeViewId) setSt(x => ({...x, ...patch})); setSettingsEdit(null); }}/>}</PageVisibleCtx.Provider>, document.body)}
+      {asked && asked.kind === 'view' && askedViewPortal(asked, (() => { const v = views.find(x => x.id === asked.viewId) || views[0], noop = () => {};
+        if(!v) return null;
+        const list = applyFilters(rows, v.filters || {nodes:[]}, schema.filterProps);
+        return board && v.viewMode === 'board' ? board.render(list, {search:v.search || '', pipelineId:v.pipelineId || board.defaultPipelineId, cardSettings:v.cardSettings})
+          : <ContactsDataGrid rows={list} resetKey={`preview:${v.id}`} columnOrder={v.columnOrder || []} setColumnOrder={noop} mergedColumns={v.mergedColumns} columnWidths={v.columnWidths || {}} setColumnWidths={noop}
+              sort={v.sort} setSort={noop} search={v.search || ''} frozenLeft={v.frozenLeft} frozenRight={v.frozenRight} actionsFrozen={v.actionsFrozen} rowsPerPage={v.rowsPerPage} onOpenContact={noop}/>; })())}
     </RecordSchema.Provider>
   );
 }
@@ -3082,7 +3108,7 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
     // Reports: Spring Access and the actions, then a view toggle per report by group (2026-11-26).
     if(category === 'Reports') return section('Reports', <ReportTogglesEditor value={perms.reports || {}} viewOnly={viewOnly}
       onChange={(reports)=>setPerms(p => ({...p, reports}))}/>);
-    // Layouts & Views (2026-12-08): per place, Company-wide · Personal (layouts.jsx).
+    // Layouts & Views (2026-12-08): per place, Shared · Personal (layouts.jsx).
     if(category === 'Layouts & Views') return section('Layouts & Views', <LayoutsViewsEditor value={perms.layouts} viewOnly={viewOnly}
       onChange={(layouts)=>setPerms(p => ({...p, layouts}))}/>);
     // Dashboard: the KPIs and widgets the person may have at this level (the catalogue: dashboard.jsx dashPermissionRows) — viewing, so a View Seat has them too.
@@ -3351,10 +3377,14 @@ const teamMembersOf = (data, teamId) => (data.users || []).filter(u => u.teamId 
 // Everyone it's assigned to (user IDs).
 const assignedUserIds = (a, data) => assignmentEmpty(a) ? [] : [...new Set([
   ...(a.teams || []).flatMap(t => teamMembersOf(data, t.id).filter(u => !(t.off || []).includes(u.id)).map(u => u.id)), ...(a.users || [])])];
+// A team as chosen — {id, off} — by name, with how many of its members it's for once some are unticked: "Ali's Team (3 of 4)". A team that's gone: null.
+const assignedTeamName = (t, data) => { const d = data || {}, team = (d.teams || []).find(x => x.id === t.id);
+  if(!team) return null;
+  const all = teamMembersOf(d, t.id), on = all.filter(u => !(t.off || []).includes(u.id)).length;
+  return `${team.name}${on < all.length ? ` (${on} of ${all.length})` : ''}`; };
 // On one line: "Ali's Team (3 of 4), Hira Javed" — "Everyone" while it's assigned to no one.
 const assignmentLabel = (a, data) => assignmentEmpty(a) ? 'Everyone' : [
-  ...(a.teams || []).map(t => { const team = (data.teams || []).find(x => x.id === t.id), all = teamMembersOf(data, t.id), on = all.filter(u => !(t.off || []).includes(u.id)).length;
-    return team ? `${team.name}${on < all.length ? ` (${on} of ${all.length})` : ''}` : null; }),
+  ...(a.teams || []).map(t => assignedTeamName(t, data)),
   ...(a.users || []).map(id => userLabel(id))].filter(Boolean).join(', ');
 function AssignPeopleFields({value, onChange, data}){
   const a = {teams:[], users:[], ...(value || {})};
@@ -3408,4 +3438,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {assignedTeamName, callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
