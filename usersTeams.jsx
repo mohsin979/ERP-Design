@@ -1421,7 +1421,7 @@ const USER_FILTER_PROPS = [
   {key:'email',      label:'Email',             type:'text'},
   {key:'status',     label:'Status',            type:'select'},
   {key:'seat',       label:'Seat',              type:'select'},
-  {key:'team',       label:'Team',              type:'text'},
+  {key:'team',       label:'Team',              type:'select'},   // the teams' names (a team's user count filters on it)
   {key:'preset',     label:'Permission Preset', type:'select'},
   {key:'notifPreset', label:'Notification Preset', type:'select'},
   {key:'lastActive', label:'Last Active',       type:'date'},
@@ -1554,20 +1554,32 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   const [st, setSt] = React.useState(()=>({...Object.fromEntries(VIEW_STATE.map(k => [k, activeView[k]])), ...(initialFilters ? {filters:initialFilters} : {})}));
   const firstRun = React.useRef(true);
   const pendingFilters = React.useRef(null);   // a count's filter waiting for the default view to open
+  /* A count's filter row (Team is …) is ANDed with the view's own filters, and goes along to
+     another view picked while it's still applied (2026-12-21, Mohsin: Activated Users shows the
+     team's activated users, Deactivated Users its deactivated ones). */
+  const focusRow = React.useRef(null);
+  const withRow = (filters, row) => { const nodes = ((filters && filters.nodes) || []);
+    return {...(filters || {}), nodes: nodes.some(n => n.prop === row.prop && n.value === row.value) ? nodes : [...nodes, row]}; };
   React.useEffect(()=>{
     if(firstRun.current){ firstRun.current = false; return; }
     const f = pendingFilters.current; pendingFilters.current = null;
-    setSt({...Object.fromEntries(VIEW_STATE.map(k => [k, activeView[k]])), ...(f ? {filters:f} : {})});
+    const row = focusRow.current, kept = !!row && ((st.filters && st.filters.nodes) || []).some(n => n.id === row.id);
+    if(!f && !kept) focusRow.current = null;
+    const filters = f || (kept ? withRow(activeView.filters, row) : null);
+    setSt({...Object.fromEntries(VIEW_STATE.map(k => [k, activeView[k]])), ...(filters ? {filters} : {})});
   }, [activeViewId]);
   /* `focus` {prop, op, value, nonce} — a linked count was clicked: if a view already holds exactly
      that filter, open it; otherwise apply the filter to the default view as an unsaved change.
      No view is created. */
   React.useEffect(()=>{
     if(!focus) return;
+    focusRow.current = null;
     const match = views.find(v => { const n = (v.filters && v.filters.nodes) || []; return n.length === 1 && n[0].prop === focus.prop && n[0].value === focus.value; });
     if(match){ setActiveViewId(match.id); return; }
-    const filters = {nodes:[{id:`f-${focus.nonce}`, kind:'row', joinOp:'AND', prop:focus.prop, op:focus.op, value:focus.value, value2:'', values:[]}]};
+    const row = {id:`f-${focus.nonce}`, kind:'row', joinOp:'AND', prop:focus.prop, op:focus.op, value:focus.value, value2:'', values:[]};
+    focusRow.current = row;
     const def = views.find(v => v.id === viewAccess.defaultId) || views[0];
+    const filters = withRow(def.filters, row);
     if(activeViewId === def.id) setSt(x => ({...Object.fromEntries(VIEW_STATE.map(k => [k, def[k]])), ...x, filters}));
     else { pendingFilters.current = filters; setActiveViewId(def.id); }
   }, [focus && focus.nonce]);
@@ -1970,7 +1982,7 @@ function UsersModule({data, setData, onStub, focus}){
   };
   const schema = {
     bulkActions,
-    properties:USER_PROPERTIES, filterProps:USER_FILTER_PROPS, selectValues:{...USER_SELECT_VALUES, preset:[...new Set(data.presets.map(p => p.name))], notifPreset:notificationPresetsOf(data).map(p => p.name)},
+    properties:USER_PROPERTIES, filterProps:USER_FILTER_PROPS, selectValues:{...USER_SELECT_VALUES, team:(data.teams || []).map(t => t.name), preset:[...new Set(data.presets.map(p => p.name))], notifPreset:notificationPresetsOf(data).map(p => p.name)},
     noun:'user', searchKeys:['name', 'email'], canCreateProperty:false, actionsWidth:330,   // room for Edit Permissions and Notification Preset beside the ⋯ menu
     renderCell: (key, u) => key === 'name'
       // An active user opens their details (the Record Owner profile, editable here).
