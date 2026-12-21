@@ -1531,16 +1531,17 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
      names the Layouts & Views row — every Settings table is Settings Views; a list without one
      (outside the CRM's places) has no permission on its views, only the person's own bar. */
   const viewAccess = useViewAccess({place:place !== undefined ? place : inset === 'settings' ? 'settingsViews' : null, storeKey:viewsKey, views, setViews});
-  /* Settings → Layout Settings' Preview of one of these views (2026-12-21 — layouts.jsx): its rows by
-     its filters, its table — columns, widths, sort — or its board and cards, drawn into the window. */
+  /* Settings → Layout Settings' Preview of one of these views (2026-12-21 — layouts.jsx): its table —
+     columns, widths — or its board and cards (`mode`), over every row: no filters, search or sort
+     (Mohsin: not part of these views), drawn into the window. */
   const asked = useLayoutAsk(x => (x.kind === 'view' || x.kind === 'viewEdit') && !!place && x.place === place);
-  /* … and its Edit (2026-12-21): the view's Table Settings (a table view) or Card Settings (a board
-     view), saved straight into it — only a view the person may change; over Settings, since this
-     list isn't on screen then. */
+  /* … and its Edit (2026-12-21): the view's Table Settings or its board's Card Settings (`section`),
+     saved straight into it — only a view the person may change; over Settings, since this list
+     isn't on screen then. */
   const [settingsEdit, setSettingsEdit] = React.useState(null);   // {id, section:'table' | 'cards', draft}
   React.useEffect(() => { if(!asked || asked.kind !== 'viewEdit') return;
     const v = views.find(x => x.id === asked.viewId);
-    if(v && viewAccess.canEdit(v)) setSettingsEdit(v.viewMode === 'board' && board && board.cardSettings
+    if(v && viewAccess.canEdit(v)) setSettingsEdit((asked.section ? asked.section === 'cards' : v.viewMode === 'board') && board && board.cardSettings
       ? {id:v.id, section:'cards', draft:JSON.parse(JSON.stringify(v.cardSettings || board.cardSettings.defaults()))}
       : {id:v.id, section:'table', draft:{columnOrder:v.columnOrder || columns, frozenLeft:v.frozenLeft ?? 1, frozenRight:v.frozenRight ?? 0, actionsFrozen:v.actionsFrozen ?? true, mergedColumns:v.mergedColumns || []}});
     endLayoutAsk(asked.id); }, [asked && asked.id]);
@@ -1681,10 +1682,10 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
               persist(id, patch); if(id === activeViewId) setSt(x => ({...x, ...patch})); setSettingsEdit(null); }}/>}</PageVisibleCtx.Provider>, document.body)}
       {asked && asked.kind === 'view' && askedViewPortal(asked, (() => { const v = views.find(x => x.id === asked.viewId) || views[0], noop = () => {};
         if(!v) return null;
-        const list = applyFilters(rows, v.filters || {nodes:[]}, schema.filterProps);
-        return board && v.viewMode === 'board' ? board.render(list, {search:v.search || '', pipelineId:v.pipelineId || board.defaultPipelineId, cardSettings:v.cardSettings})
+        const list = rows;
+        return board && (asked.mode || v.viewMode) === 'board' ? board.render(list, {search:'', pipelineId:v.pipelineId || board.defaultPipelineId, cardSettings:v.cardSettings})
           : <ContactsDataGrid rows={list} resetKey={`preview:${v.id}`} columnOrder={v.columnOrder || []} setColumnOrder={noop} mergedColumns={v.mergedColumns} columnWidths={v.columnWidths || {}} setColumnWidths={noop}
-              sort={v.sort} setSort={noop} search={v.search || ''} frozenLeft={v.frozenLeft} frozenRight={v.frozenRight} actionsFrozen={v.actionsFrozen} rowsPerPage={v.rowsPerPage} onOpenContact={noop}/>; })())}
+              sort={null} setSort={noop} search="" frozenLeft={v.frozenLeft} frozenRight={v.frozenRight} actionsFrozen={v.actionsFrozen} rowsPerPage={v.rowsPerPage} onOpenContact={noop}/>; })())}
     </RecordSchema.Provider>
   );
 }

@@ -422,7 +422,7 @@ const askedViewPortal = (ask, el) => ask && ask.node && el ? ReactDOM.createPort
 /* The Preview window (2026-12-21, Mohsin: "a button to preview these views in the settings … for
    table and for the detail page it will open in a modal … for My Day it also opens in a modal"):
    one window for every layout and view — its name, ×, and the layout as people see it, unusable. */
-function LayoutPreviewModal({title, width = 1240, ground = '#fff', onClose, bodyRef, children}){
+function LayoutPreviewModal({title, head, width = 1240, ground = '#fff', onClose, bodyRef, children}){
   useEscapeClose(onClose);
   return ReactDOM.createPortal(
     <div style={{position:'fixed', inset:0, zIndex:110, display:'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onClose}>
@@ -431,6 +431,7 @@ function LayoutPreviewModal({title, width = 1240, ground = '#fff', onClose, body
         background:'#fff', borderRadius:12, boxShadow:'0 16px 40px rgba(16,24,40,.2)', display:'flex', flexDirection:'column', overflow:'hidden'}}>
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{title}</span>
+          {head}
           <button onClick={onClose} data-tip="Close" aria-label="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4, borderRadius:6}}>
             <Icon name="close" size={14} color={T.gray600}/></button>
         </div>
@@ -439,11 +440,12 @@ function LayoutPreviewModal({title, width = 1240, ground = '#fff', onClose, body
     </div>, document.body);
 }
 /* A Preview of something another screen draws (a list's view, a record's side panel): the window
-   asks that screen once it's open, and lets it go when it closes. */
-function AskedPreviewModal({title, width, req, onClose, children}){
-  const body = React.useRef(null);
-  React.useEffect(() => { const id = askLayout({...req, node:body.current}); return () => endLayoutAsk(id); }, []);
-  return <LayoutPreviewModal title={title} width={width} onClose={onClose} bodyRef={body}>{children}</LayoutPreviewModal>;
+   asks that screen once it's open — again when what it asks changes (a view's Table / Board) — and
+   lets it go when it closes. */
+function AskedPreviewModal({title, head, width, req, onClose, children}){
+  const body = React.useRef(null), reqKey = JSON.stringify(req);
+  React.useEffect(() => { const id = askLayout({...req, node:body.current}); return () => endLayoutAsk(id); }, [reqKey]);
+  return <LayoutPreviewModal title={title} head={head} width={width} onClose={onClose} bodyRef={body}>{children}</LayoutPreviewModal>;
 }
 
 /* ── Settings → CRM Settings → Layout Settings (2026-12-21, Mohsin) ── every layout and view that can
@@ -486,7 +488,11 @@ function LayoutSection({title, children}){
 const fmtPublished = (x) => x && x.publishedAt ? `${x.by || 'Someone'} · ${new Date(x.publishedAt).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'})}` : null;
 /* One card for every layout and view: its mark, name, who it's for, and under it what it is and
    who published it; Preview always, Edit where the person may change it, the rest in its ⋯. */
-function LayoutCard({icon, name, meta, sub, onPreview, onEdit, editLabel = 'Edit', menu}){
+// `editMenu`: Edit opens a small menu of what can be edited (a record view: Table Settings, Card Settings).
+function LayoutCard({icon, name, meta, sub, onPreview, onEdit, editLabel = 'Edit', editMenu, menu}){
+  const [editOpen, setEditOpen] = React.useState(false);
+  const editBtn = <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="edit" size={13} color={T.gray800}/>{editLabel}</span>}
+    onClick={editMenu ? ()=>setEditOpen(o => !o) : onEdit}/>;
   return (
     <div style={{border:`1px solid ${T.borderStrong}`, borderRadius:12, background:'#fff', padding:16, display:'flex', flexDirection:'column', gap:14, minWidth:0}}>
       <div style={{display:'flex', alignItems:'flex-start', gap:12, minWidth:0}}>
@@ -501,7 +507,11 @@ function LayoutCard({icon, name, meta, sub, onPreview, onEdit, editLabel = 'Edit
       </div>
       <div style={{display:'flex', gap:8, marginTop:'auto'}}>
         <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="eye" size={13} color={T.gray800}/>Preview</span>} onClick={onPreview}/>
-        {onEdit && <StSecondary label={<span style={{display:'inline-flex', alignItems:'center', gap:6}}><Icon name="edit" size={13} color={T.gray800}/>{editLabel}</span>} onClick={onEdit}/>}
+        {editMenu && editMenu.length > 0 ? <div style={{position:'relative'}}>{editBtn}
+            <MenuShell open={editOpen} onClose={()=>setEditOpen(false)} width={190}>
+              {editMenu.map(it => <MenuItem key={it.label} icon={it.icon && <Icon name={it.icon} size={14} color={T.gray800}/>} label={it.label} onClick={()=>{ setEditOpen(false); it.onClick(); }}/>)}
+            </MenuShell></div>
+          : onEdit && editBtn}
       </div>
     </div>
   );
@@ -522,8 +532,12 @@ function LayoutRenameModal({title, label, name, onCancel, onSave}){
    opened has its first view only, to preview. */
 /* `creating` / `onCreated` (the tab row's New View, 2026-12-21): a new view — its name and Publish For —
    a copy of the view for Everyone that opens first (else the first), to change with Edit or on its list.
-   Edit (2026-12-21, Mohsin): the view's Table Settings (a table) or Card Settings (a board), opened by
-   its list (`kind:'viewEdit'`) and saved straight into the view. */
+   Here a view is its table and, on a record type, its board's cards (2026-12-21, Mohsin: "These views
+   are only for the tables and the card of the Kanban view … filter is not part of it", nor sorting):
+   Preview shows the table — on a record type with a Table / Board switch — over every record, no
+   filters, search or sort; Edit opens Table Settings, and on a record type Card Settings too, opened
+   by its list (`kind:'viewEdit'`, `section`) and saved straight into the view; a new view takes the
+   columns and cards only. On its list a view keeps its filters and sort as before. */
 function ViewCards({place, storeKey, first, object, page, pageProps, creating, onCreated}){
   const hub = useRecordHub(), data = (hub && hub.data) || {};
   const [saved, setSaved] = useSlice(storeKey);
@@ -534,18 +548,17 @@ function ViewCards({place, storeKey, first, object, page, pageProps, creating, o
   const shared = views.filter(v => audienceOf(v).level !== 'personal');
   const [preview, setPreview] = React.useState(null), [renaming, setRenaming] = React.useState(null), [publishing, setPublishing] = React.useState(null), [deleting, setDeleting] = React.useState(null);
   const [listOn, setListOn] = React.useState(false);   // a list that isn't kept open, mounted (hidden) once a view is edited from here
-  const editView = (v) => { if(page) setListOn(true); setTimeout(() => askLayout({kind:'viewEdit', place, viewId:v.id, object}), page ? 60 : 0); };
+  const editView = (v, section) => { if(page) setListOn(true); setTimeout(() => askLayout({kind:'viewEdit', place, viewId:v.id, object, section}), page ? 60 : 0); };
   const sharedLevels = access.levels.filter(l => l !== 'personal');
   const createView = (name, audience) => { const src = views.find(v => audienceOf(v).level === 'company' && v.isDefault) || views[0] || first;
-    const {defaultFor, defaultAt, isDefault, ...rest} = src || {};
-    setViews(vs => [...vs, {...rest, id:`v-${Date.now().toString(36)}`, name, hidden:false, ...access.published(audience)}]); onCreated && onCreated(); };
-  const pipelineName = (v) => { const pl = (data.pipelines || []).find(x => x.id === v.pipelineId); return pl ? pl.label : null; };
-  const kindText = (v) => v.viewMode === 'board' ? ['Board', pipelineName(v)].filter(Boolean).join(' · ') : 'Table';
+    const {defaultFor, defaultAt, isDefault, filters, sort, search, ...rest} = src || {};   // the columns and cards, not what it filters or how it sorts
+    setViews(vs => [...vs, {...rest, id:`v-${Date.now().toString(36)}`, name, hidden:false, viewMode:'table', filters:{nodes:[]}, sort:null, search:'', ...access.published(audience)}]); onCreated && onCreated(); };
   return <>
     <LayoutSection title={object ? 'Views' : null}>
       {shared.map(v => { const mine = access.canEdit(v);
-        return <LayoutCard key={v.id} icon={v.viewMode === 'board' ? 'kanbanView' : 'tableView'} name={v.name || 'Untitled view'} meta={access.audienceLabel(v)}
-          sub={[kindText(v), fmtPublished(v)].filter(Boolean).join(' · ')} onPreview={()=>setPreview(v)} onEdit={mine ? ()=>editView(v) : undefined}
+        return <LayoutCard key={v.id} icon="tableView" name={v.name || 'Untitled view'} meta={access.audienceLabel(v)}
+          sub={fmtPublished(v)} onPreview={()=>setPreview({v, mode:'table'})} onEdit={mine ? ()=>editView(v, 'table') : undefined}
+          editMenu={mine && object ? [{label:'Table Settings', icon:'tableView', onClick:()=>editView(v, 'table')}, {label:'Card Settings', icon:'kanbanView', onClick:()=>editView(v, 'cards')}] : undefined}
           menu={!mine ? [] : [
             {label:'Rename', onClick:()=>setRenaming(v)},
             ...(access.levels.length ? [{label:'Publish For', onClick:()=>setPublishing(v)}] : []),
@@ -555,7 +568,8 @@ function ViewCards({place, storeKey, first, object, page, pageProps, creating, o
     {listOn && page && <div style={{display:'none'}}>{page(pageProps || {})}</div>}
     {creating && <PublishForModal title="New View" primary="Create View" levels={sharedLevels.length ? sharedLevels : access.levels} withName="View Name" name=""
       onCancel={()=>onCreated && onCreated()} onSave={createView}/>}
-    {preview && <AskedPreviewModal title={`Preview · ${preview.name}`} req={{kind:'view', place, viewId:preview.id, object}} onClose={()=>setPreview(null)}>
+    {preview && <AskedPreviewModal title={`Preview · ${preview.v.name}`} req={{kind:'view', place, viewId:preview.v.id, object, mode:preview.mode}} onClose={()=>setPreview(null)}
+      head={object ? <TableBoardSwitch mode={preview.mode} onChange={(mode)=>setPreview(p => ({...p, mode}))}/> : null}>
       {/* A list that isn't kept open draws its view from here, hidden: only the view shows. */}
       {page && !listOn && <div style={{display:'none'}}>{page(pageProps || {})}</div>}
     </AskedPreviewModal>}

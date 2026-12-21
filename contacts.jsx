@@ -2557,12 +2557,12 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   useSpringScreen(springRoot, {label:activeView.name, noun:typeNoun('contacts', 'lead'), object:'contacts', search, filterCount:appliedFilterCount,
     rows:() => viewRowsOf(filterRows, filters, search, objectSchema)});
 
-  /* Settings → Layout Settings' Edit on a view (2026-12-21, Mohsin): that view's Table Settings (a table
-     view) or Card Settings (a board view), saved straight into the view — only one the person may change. */
+  /* Settings → Layout Settings' Edit on a view (2026-12-21, Mohsin): that view's Table Settings or its
+     board's Card Settings (`section`), saved straight into the view — only one the person may change. */
   const [settingsEdit, setSettingsEdit] = React.useState(null);   // {id, section:'table' | 'cards', draft}
   React.useEffect(() => { if(!asked || asked.kind !== 'viewEdit') return;
     const v = views.find(x => x.id === asked.viewId);
-    if(v && viewAccess.canEdit(v)) setSettingsEdit(v.viewMode === 'board'
+    if(v && viewAccess.canEdit(v)) setSettingsEdit((asked.section ? asked.section === 'cards' : v.viewMode === 'board')
       ? {id:v.id, section:'cards', draft:JSON.parse(JSON.stringify(v.cardSettings || DEFAULT_CARD_SETTINGS()))}
       : {id:v.id, section:'table', draft:{columnOrder:v.columnOrder || columnOrder, frozenLeft:v.frozenLeft ?? 1, frozenRight:v.frozenRight ?? 0, actionsFrozen:v.actionsFrozen ?? true, mergedColumns:v.mergedColumns || []}});
     endLayoutAsk(asked.id); }, [asked && asked.id]);
@@ -2572,17 +2572,18 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     else { const patch = {columnOrder:draft.columnOrder, frozenLeft:draft.frozenLeft, frozenRight:draft.frozenRight, actionsFrozen:draft.actionsFrozen, mergedColumns:draft.mergedColumns || []};
       persist(id, patch); if(id === activeViewId){ setColumnOrder(patch.columnOrder); setFrozenLeft(patch.frozenLeft); setFrozenRight(patch.frozenRight); setActionsFrozen(patch.actionsFrozen); setMergedColumns(patch.mergedColumns); } }
     setSettingsEdit(null); };
-  /* Settings → Layout Settings' Preview (layouts.jsx): a view — its filters, columns, sort and
-     table, or its board and cards — and the side panel's layout for Everyone, on the first lead. */
-  const viewPreview = (id) => { const v = views.find(x => x.id === id) || views[0], noop = () => {};
+  /* Settings → Layout Settings' Preview (layouts.jsx): a view's table — its columns — or its board
+     and cards (`mode`), over every lead: no filters, search or sort (2026-12-21, Mohsin: not part of
+     these views); and the side panel's layout for Everyone, on the first lead. */
+  const viewPreview = (id, mode) => { const v = views.find(x => x.id === id) || views[0], noop = () => {};
     if(!v) return null;
-    const ok = new Set(applyFilters(filterRows, v.filters || EMPTY_FILTERS(), objectSchema.filterProps).map(r => r.id)), list = contacts.filter(c => ok.has(c.id));
-    if(v.viewMode === 'board'){ const pl = pipelineById(v.pipelineId || 'typesOfContact');
-      return <ContactBoard rows={list.filter(c => recordInPipeline(pl, c))} search={v.search || ''} pipelineId={v.pipelineId || 'typesOfContact'} noun={typeNoun('contacts', 'lead')}
+    const list = contacts;
+    if((mode || v.viewMode) === 'board'){ const pl = pipelineById(v.pipelineId || 'typesOfContact');
+      return <ContactBoard rows={list.filter(c => recordInPipeline(pl, c))} search="" pipelineId={v.pipelineId || 'typesOfContact'} noun={typeNoun('contacts', 'lead')}
         onChangeStage={noop} actions={tableRowActions} activities={shownActivities} onOpenContact={noop} cardSettings={v.cardSettings || DEFAULT_CARD_SETTINGS()} cardProperties={cardProperties}/>; }
     return <ContactsDataGrid rows={list.map(leadListRow)} resetKey={`preview:${v.id}`} columnOrder={v.columnOrder || []} setColumnOrder={noop} columnWidths={v.columnWidths || {}} setColumnWidths={noop}
       mergedColumns={v.mergedColumns || []} frozenLeft={v.frozenLeft ?? 1} frozenRight={v.frozenRight ?? 0} actionsFrozen={v.actionsFrozen ?? true} rowsPerPage={v.rowsPerPage ?? 25}
-      sort={v.sort} setSort={noop} search={v.search || ''} actions={tableRowActions} onOpenContact={noop}/>; };
+      sort={null} setSort={noop} search="" actions={tableRowActions} onOpenContact={noop}/>; };
   const panelPreview = () => { const pc = contacts[0];
     return pc && <div style={{padding:16}}><div style={{background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:10, padding:'16px 14px'}}>
       {panelKind.renderPreview(withContactPanelProperties(panelSettingsSaved, contactProperties), {contact:pc, acts:visibleActivities('contacts', pc, activities[pc.id])})}</div></div>; };
@@ -2784,7 +2785,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
             sample={(() => { const c = contacts.find(x => x.dealCount > 0 && x.owner) || contacts[0]; return c ? {contact:c, acts:visibleActivities('contacts', c, activities[c.id])} : null; })()}
             onClose={()=>setSettingsEdit(null)} onApply={applySettingsEdit}/>
         : <TableSettingsModal draft={settingsEdit.draft} setDraft={settingsDraft} onClose={()=>setSettingsEdit(null)} onApply={applySettingsEdit}/>, !pageVisible)}
-      {asked && asked.kind === 'view' && askedViewPortal(asked, viewPreview(asked.viewId))}
+      {asked && asked.kind === 'view' && askedViewPortal(asked, viewPreview(asked.viewId, asked.mode))}
       {asked && asked.kind === 'panelPreview' && askedViewPortal(asked, panelPreview())}
     </RecordSchema.Provider>
   );
