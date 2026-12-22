@@ -2215,7 +2215,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   // 'type' | 'context' | 'trigger' (the Trigger node, no trigger chosen) | a trigger id | an action id
   const [selected, setSelected] = React.useState(() => (draft.triggers[0] || {}).id || (draft.version ? 'trigger' : 'context'));
   const [timingOpen, setTimingOpen] = React.useState({});      // action id → its timing shown
-  const [tab, setTab] = React.useState('builder');               // 'builder' | 'runs' | 'versions'
+  const [tab, setTab] = React.useState('builder');               // 'builder' | 'runs' | 'violations' | 'versions'
   const active = draft.active !== false;
   // A saved workflow turns on / off at once (on only when it's ready, as Save requires); a new one takes the setting when it's saved.
   const setActive = (v) => { if(!canStop || (v && onSetActive && !workflowReady(draft, data))) return; setDraftRaw(d => ({...d, active:v})); if(onSetActive) onSetActive(v); };
@@ -2229,6 +2229,9 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   const [choosingTrigger, setChoosingTrigger] = React.useState(false);   // the branch whose trigger menu is open (its id), else false
   const [selBranch, setSelBranch] = React.useState(IF_BRANCH_ID);        // the branch of a 'trigger' / 'actions' selection (no trigger / action picked)
   const [renaming, setRenaming] = React.useState(false);
+  const [reverting, setReverting] = React.useState(false);
+  const wfCtx = useWorkflowEngineCtx();
+  const showViolations = !!draft.version && (draft.type === 'track' || workflowViolationsOf(wfCtx, draft.id).length > 0);
   const set = (patch) => setDraft(d => ({...d, ...patch}));
   /* IF / ELSE IF (2026-11-27): each branch's triggers, Run when and actions are its own. The IF is
      the workflow's own fields; an ELSE IF is an entry of `elseIfs`. `fn(branch)` → the patch. */
@@ -2518,19 +2521,24 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
           beside it, Close at the top right. */}
       <div style={{display:'flex', alignItems:'center', gap:8, height:56, padding:'0 14px 0 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{draft.name || 'Workflow'}</span>
-        {((onRename && canEdit) || onDelete) && <RowActionsMenu title="Workflow Actions" width={MENU_W} items={[
+        {((onRename && canEdit) || onDelete || (canRevert && draft.version)) && <RowActionsMenu title="Workflow Actions" width={MENU_W} items={[
           ...(onRename && canEdit ? [{label:'Rename Workflow', onClick:()=>setRenaming(true)}] : []),
+          // Undo what it did, everywhere (2026-12-22); it goes on running while it's on.
+          ...(canRevert && draft.version ? [{label:'Revert Workflow', onClick:()=>setReverting(true)}] : []),
           ...(onDelete ? [{label:'Delete workflow', danger:true, onClick:onDelete}] : [])]}/>}
         {/* A saved workflow is renamed at once (the draft keeps the new name for its next save). */}
         {discarding && <StModal title="Discard Changes" primary="Discard" danger onCancel={()=>setDiscarding(false)} onSubmit={()=>{ setDiscarding(false); onCancel(); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Changes to this workflow haven't been saved.</div>
         </StModal>}
+        {reverting && <RevertWorkflowModal workflow={draft} onClose={()=>setReverting(false)}/>}
         {renaming && <RenameWorkflowModal name={draft.name || ''} onCancel={()=>setRenaming(false)}
           onSave={(name)=>{ set({name}); onRename(name); setRenaming(false); }}/>}
-        {/* Builder | Runs | Versions — the configured workflow, its execution history, its saved versions. */}
+        {/* Builder | Runs | Violations | Versions — the configured workflow, its execution history, the violations it raised, its saved versions. */}
         <div style={{display:'flex', alignItems:'flex-end', gap:4, marginLeft:16, alignSelf:'flex-end'}}>
           <UtTab label="Builder" active={tab === 'builder'} onClick={()=>setTab('builder')}/>
           <UtTab label="Runs" active={tab === 'runs'} onClick={()=>setTab('runs')}/>
+          {/* What it raised, to revert (2026-12-22): a Track Violations workflow's, or one that raised some. */}
+          {showViolations && <UtTab label="Violations" active={tab === 'violations'} onClick={()=>setTab('violations')}/>}
           {draft.version && <UtTab label="Versions" active={tab === 'versions'} onClick={()=>setTab('versions')}/>}
         </div>
         <div style={{flex:1}}/>
@@ -2542,7 +2550,8 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
         <button title="Close" onClick={requestClose} style={sidePanelIconBtn}><Icon name="close" size={13} color={T.gray600}/></button>
       </div>
       {tab === 'runs' && <div style={{flex:1, minHeight:0, overflowY:'auto'}}><WorkflowRuns workflowId={draft.id}/></div>}
-      {tab === 'versions' && <div style={{flex:1, minHeight:0, overflowY:'auto'}}><WorkflowVersions workflow={initial} canRevert={canRevert && !!onRestore} onRestore={onRestore}/></div>}
+      {tab === 'violations' && <div style={{flex:1, minHeight:0, overflowY:'auto'}}><WorkflowViolationsTab workflowId={draft.id}/></div>}
+      {tab === 'versions' && <div style={{flex:1, minHeight:0, overflowY:'auto'}}><WorkflowVersions workflow={initial} active={active} canRevert={canRevert && !!onRestore} onRestore={onRestore}/></div>}
       <div style={{flex:1, minHeight:0, display: tab === 'builder' ? 'flex' : 'none'}}>
         {/* Canvas — the structure only, centred. */}
         <div style={{flex:1, minWidth:0, overflow:'auto', ...WORKFLOW_CANVAS}}>
@@ -2811,8 +2820,13 @@ function WorkflowEditorHost({data, setData, workflow, onClose, onStub}){
 }
 /* Versions — every saved version, newest first: when and by whom it was saved (and the version it
    restored). Revert: an earlier one's Restore makes its configuration the next version. */
-function WorkflowVersions({workflow, canRevert, onRestore}){
+/* Restore makes an old version the current one; Revert (2026-12-22) undoes what a version did — its
+   runs and its open violations — and leaves the current version as it is. */
+function WorkflowVersions({workflow, active, canRevert, onRestore}){
   const [restoring, setRestoring] = React.useState(null);
+  const [reverting, setReverting] = React.useState(null);
+  const ctx = useWorkflowEngineCtx();
+  const undoable = (v) => { const n = workflowToRevert(ctx, workflow.id, v); return n.runs + n.violations > 0; };
   const list = [workflow, ...[...(workflow.history || [])].reverse()];
   return (
     <div style={{padding:'8px 24px 24px', maxWidth:880, margin:'0 auto'}}>
@@ -2822,11 +2836,13 @@ function WorkflowVersions({workflow, canRevert, onRestore}){
           <span style={{flex:1, minWidth:0, fontSize:12.5, color:T.gray600}}>
             {[v.savedAt ? fmtWhen(v.savedAt) : null, v.savedBy, v.restoredFrom ? `Restored from v${v.restoredFrom}` : null].filter(Boolean).join(' · ') || '—'}
           </span>
+          {canRevert && undoable(v.version || 1) && <StTextAction label="Revert" onClick={()=>setReverting(v.version || 1)}/>}
           {i === 0 ? <span style={{fontSize:12, fontWeight:500, color:'#027A48', background:'#ECFDF3', borderRadius:9999, padding:'2px 8px'}}>Current</span>
             : canRevert && <StTextAction label="Restore" onClick={()=>setRestoring(v.version)}/>}
         </div>
       ))}
       {!canRevert && list.length > 1 && <div style={{...stTextB, padding:'8px 4px'}}>You don’t have permission to revert this workflow.</div>}
+      {reverting && <RevertWorkflowModal workflow={{...workflow, active}} version={reverting} onClose={()=>setReverting(null)}/>}
       {restoring && (
         <StModal title="Restore Version" primary="Restore Version" onCancel={()=>setRestoring(null)} onSubmit={()=>{ onRestore(restoring); setRestoring(null); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Restore v{restoring}?</div>

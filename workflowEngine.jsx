@@ -925,7 +925,8 @@ function withoutLegacyViolationStatus(es){
 const runStatusOf = (steps) => {
   const st = steps.map(s => s.status);
   return st.includes('scheduled') ? 'running' : st.includes('prompted') ? 'awaiting' : st.includes('failed') ? 'failed'
-    : st.every(s => s === 'cancelled') && st.length ? 'cancelled' : st.includes('notApplicable') && !st.includes('done') ? 'notApplicable' : 'completed';
+    : st.every(s => s === 'cancelled') && st.length ? 'cancelled' : st.includes('reverted') && !st.includes('done') ? 'reverted'
+    : st.includes('notApplicable') && !st.includes('done') ? 'notApplicable' : 'completed';
 };
 const htmlText = (html) => { const el = document.createElement('div'); el.innerHTML = html || ''; return (el.textContent || '').replace(/\s+/g, ' ').trim(); };
 
@@ -2332,11 +2333,39 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
         }
       });
     });
-    patchRun(runId, r => ({...r, reverted:{at:Date.now(), by:CURRENT_USER.name, kept}}));
+    // Its steps still scheduled never run (2026-12-22): a reverted run does nothing more.
+    patchRun(runId, r => { const later = r.steps.some(st => st.status === 'scheduled');
+      const steps = !later ? r.steps : r.steps.map(st => st.status === 'scheduled' ? {...st, status:'cancelled', result:'Reverted'} : st);
+      return {...r, steps, ...(later ? {status:runStatusOf(steps)} : {}), reverted:{at:Date.now(), by:CURRENT_USER.name, kept}}; });
     // The branch that ran is named, as the run's own activity is ("… · ELSE IF 1 · reverted").
     const w = getWorkflow(run.workflowId), rule = `${w ? (w.name || workflowTitle(dataRef.current, w)) : 'Workflow'}${run.ifBranch ? ` · ${run.ifBranch}` : ''}`;
     if(getDeal(run.dealId)) addActivity(run.dealId, {id:wfNewId('rv'), ...recordKey(run.dealId), type:'workflow', at:new Date(), title:`${rule} · reverted`, body:kept.join('\n'), by:CURRENT_USER.name, source:'you'});
     return {kept};
+  }
+  /* A violation reverted (2026-12-22, Mohsin): closed as Reverted — it leaves the record's pills and
+     the Workflow Violations panel, its step and run read Reverted; the workflow can raise it again
+     on a later event. A Block Stage Entry's held move goes with it (the record stays where it is).
+     Logged on the record as a run's revert is. */
+  function revertViolation(id){
+    const p = esRef.current.prompts.find(x => x.id === id);
+    if(!p || !p.required || p.status !== 'pending') return false;
+    resolvePrompt(id, 'reverted', `Reverted by ${CURRENT_USER.name}`);
+    if(p.kind === 'blockEntry' && !esRef.current.prompts.some(x => x.id !== id && x.status === 'pending' && x.kind === 'blockEntry' && String(x.dealId) === String(p.dealId)))
+      commit(s => ({...s, pendingMoves:Object.fromEntries(Object.entries(s.pendingMoves || {}).filter(([rid]) => rid !== String(p.dealId)))}));
+    const w = getWorkflow(p.workflowId), rule = `${w ? (w.name || workflowTitle(dataRef.current, w)) : (p.rule || 'Workflow')}${p.ifBranch ? ` · ${p.ifBranch}` : ''}`;
+    if(getDeal(p.dealId)) addActivity(p.dealId, {id:wfNewId('rv'), ...recordKey(p.dealId), type:'workflow', at:new Date(), title:`${rule} · violation reverted`, body:p.title || '', by:CURRENT_USER.name, source:'you'});
+    return true;
+  }
+  /* Revert Workflow (its ⋯) and a version's Revert (Versions): every run of it that still has
+     something to undo, and every open violation — of that version only, when given. The workflow
+     stays as it is: on, it goes on running. */
+  function revertWorkflow(workflowId, version){
+    const ofIt = (r) => !!r && r.workflowId === workflowId && (version == null || Number(r.version || 1) === Number(version));
+    const runs = esRef.current.runs.filter(r => ofIt(r) && runRevertible(r, actsRef.current));
+    const viols = esRef.current.prompts.filter(p => p.required && p.status === 'pending' && p.workflowId === workflowId && (version == null || ofIt(getRun(p.runId))));
+    runs.forEach(r => revertRun(r.id));
+    viols.forEach(p => revertViolation(p.id));
+    return {runs:runs.length, violations:viols.length};
   }
 
   /* A run's status follows its steps; its deal activity lists the results. */
@@ -2361,8 +2390,9 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     if(all.every(x => x.status !== 'pending')){
       const anyDone = all.some(x => x.status === 'done');
       const lapsed = all.some(x => x.status === 'notApplicable');
-      patchStep(run.id, step.id, {status: anyDone ? 'done' : lapsed ? 'notApplicable' : 'dismissed',
-        result: all.map(x => x.outcome || (x.status === 'done' ? 'Completed' : x.status === 'notApplicable' ? 'No longer applicable' : 'Dismissed')).join(' · ')});
+      const reverted = all.every(x => x.status === 'reverted');
+      patchStep(run.id, step.id, {status: anyDone ? 'done' : lapsed ? 'notApplicable' : reverted ? 'reverted' : 'dismissed',
+        result: all.map(x => x.outcome || (x.status === 'done' ? 'Completed' : x.status === 'notApplicable' ? 'No longer applicable' : x.status === 'reverted' ? 'Reverted' : 'Dismissed')).join(' · ')});
     }
   }
   /* Only Required actions are violations, so an open violation lasts only while its action still is
@@ -3060,6 +3090,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       removeRecord(rec, {chain:{id:wfNewId('ch'), depth:0, visited:[]}}); return true; },
     // A record's automation line: undo what a run did (revertRun); hide its line.
     revertRun,
+    // The workflow's Runs and Violations tabs, its ⋯ and a version's Revert (2026-12-22): how many were undone.
+    revertRuns: (ids) => ids.filter(id => { const r = getRun(id); return r && runRevertible(r, actsRef.current) && revertRun(id); }).length,
+    revertViolations: (ids) => ids.filter(id => revertViolation(id)).length,
+    revertWorkflow,
     hideAutomation: (runId) => patchRun(runId, r => ({...r, noticeHidden:true})),
     // The records (stored shape) and every record's activity as they are right now — a merge, or a split, reads them (App's closures may be a change behind).
     live: () => ({...liveRecords(), activities:actsRef.current}),
@@ -3252,6 +3286,7 @@ const RUN_STATUS = {
 const STEP_STATUS = {
   scheduled:{label:'Scheduled', tone:'info'}, done:{label:'Done', tone:'success'}, prompted:{label:'Prompted', tone:'warn'}, dismissed:{label:'Dismissed', tone:'neutral'},
   skipped:{label:'Skipped', tone:'neutral'}, failed:{label:'Failed', tone:'danger'}, cancelled:{label:'Cancelled', tone:'neutral'}, notApplicable:{label:'Not applicable', tone:'neutral'},
+  reverted:{label:'Reverted', tone:'neutral'},
 };
 function StatusPill({status, map}){
   const s = map[status] || {label:status, tone:'neutral'}, t = WF_TONES[s.tone];
@@ -3372,22 +3407,127 @@ function ConditionsEditor({value, onChange, data, workflow, embedded}){
 }
 
 /* ── Runs (workflow panel → Runs tab) ── */
+/* ── Reverting a workflow (2026-12-22, Mohsin) ── Runs and Violations list what a workflow did, each
+   with a search, Filters (Version, Status, Branch, Date), a tick on what can still be reverted,
+   Select All and Bulk Actions → Revert. Revert Workflow (its ⋯, in the builder and the list) and a
+   version's Revert (Versions) undo all of it at once, asked first. None of them stops the workflow:
+   on, it goes on running. All need Revert on the workflow (workflowCan). */
+const wfPlural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const VIOLATION_STATUS = {pending:{label:'Open', tone:'danger'}, done:{label:'Completed', tone:'success'}, reverted:{label:'Reverted', tone:'neutral'},
+  notApplicable:{label:'Not applicable', tone:'neutral'}, dismissed:{label:'Dismissed', tone:'neutral'}};
+const WF_LIST_OPS = ['is', 'isNot', 'isAnyOf'];
+const workflowViolationsOf = (ctx, workflowId) => ctx ? ctx.state.prompts.filter(p => p.required && p.workflowId === workflowId) : [];
+// What Revert Workflow / a version's Revert would undo.
+const workflowToRevert = (ctx, workflowId, version) => {
+  if(!ctx) return {runs:0, violations:0};
+  const ofIt = (r) => !!r && r.workflowId === workflowId && (version == null || Number(r.version || 1) === Number(version));
+  const byId = new Map(ctx.state.runs.map(r => [r.id, r]));
+  return {runs:ctx.state.runs.filter(r => ofIt(r) && runRevertible(r, ctx.activities)).length,
+    violations:workflowViolationsOf(ctx, workflowId).filter(p => p.status === 'pending' && (version == null || ofIt(byId.get(p.runId)))).length};
+};
+function RevertWorkflowModal({workflow, version, onClose}){
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub(), n = workflowToRevert(ctx, workflow.id, version);
+  const what = [n.runs && wfPlural(n.runs, 'run'), n.violations && wfPlural(n.violations, 'open violation')].filter(Boolean).join(' and ');
+  const title = version == null ? 'Revert Workflow' : `Revert v${version}`;
+  return (
+    <StModal title={title} primary={title} canSubmit={!!what} onCancel={onClose}
+      onSubmit={()=>{ ctx.api.revertWorkflow(workflow.id, version); if(hub) hub.toast(`${what} reverted`); onClose(); }}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
+        {what ? `Revert ${what}?${workflow.active !== false ? ' New runs still happen until the workflow is turned off.' : ''}` : 'Nothing to revert.'}
+      </div>
+    </StModal>
+  );
+}
+/* The list both tabs share. `rowOf(x)` → {id, text (searched), version, status, date}; `canPick(x)`:
+   it can still be reverted; `line(x, {tick, revert})` draws it. */
+function WorkflowHistoryList({noun, items, rowOf, canPick, mayRevert, onRevert, hasBranches, empty, line}){
+  const [search, setSearch] = React.useState('');
+  const [filters, setFilters] = React.useState(EMPTY_FILTERS());
+  const [picked, setPicked] = React.useState([]);
+  const [asking, setAsking] = React.useState(null);   // the ids Bulk Actions → Revert asks about
+  const rows = items.map(x => ({...rowOf(x), _x:x})), values = (k) => [...new Set(rows.map(r => r[k]).filter(Boolean))];
+  const schema = {properties:[], noun, searchKeys:['text'], boards:false, selectable:false, cardSettings:false, associated:false,
+    filterProps:[{key:'version', label:'Version', type:'select', ops:WF_LIST_OPS}, {key:'status', label:'Status', type:'select', ops:WF_LIST_OPS},
+      ...(hasBranches ? [{key:'branch', label:'Branch', type:'select', ops:WF_LIST_OPS}] : []), {key:'date', label:'Date', type:'date', ops:ACTIVITY_DATE_OPS}],
+    selectValues:{version:values('version').sort((a, b) => Number(b.slice(1)) - Number(a.slice(1))), status:values('status'), branch:values('branch').sort()}};
+  if(!items.length) return <EmptyState compact title={empty}/>;
+  const q = search.trim().toLowerCase();
+  const shown = applyFilters(rows.filter(r => !q || r.text.toLowerCase().includes(q)), filters, schema.filterProps);
+  const pickable = mayRevert ? shown.filter(r => canPick(r._x)).map(r => r.id) : [], on = picked.filter(id => pickable.includes(id));
+  const title = `Revert ${noun[0].toUpperCase()}${noun.slice(1)}`;
+  return (
+    <RecordSchema.Provider value={schema}>
+      <RecordToolbar inset="settings" views={[]} oneRow searchInRow searchPlaceholder={`Search ${noun[0].toUpperCase()}${noun.slice(1)}s`} search={search} onSearch={setSearch}
+        filters={filters} setFilters={setFilters} appliedFilterCount={countAppliedFilters(filters, schema.filterProps)}/>
+      <div style={{padding:'8px 24px 24px', maxWidth:880, margin:'0 auto'}}>
+        {/* The bar's own side padding is taken back, so its tick stands over the rows'. */}
+        <div style={{margin:'0 -16px'}}>
+          <NoteSelectBar total={pickable.length} count={on.length} onToggleAll={()=>setPicked(on.length === pickable.length ? [] : pickable)}
+            right={<BulkActionsMenu items={[{label:'Revert', onClick:()=>setAsking(on)}]} width={180} down/>}/>
+        </div>
+        {!shown.length && <EmptyState compact title={`No ${noun}s match`}/>}
+        {shown.map((r, i) => {
+          const can = pickable.includes(r.id);
+          return (
+            <div key={r.id} style={{borderTop: i ? `1px solid ${T.border}` : 'none'}}>
+              {line(r._x, {
+                tick: pickable.length ? <span style={{width:16, flexShrink:0, display:'inline-flex'}}>{can && <RowCheckbox checked={on.includes(r.id)} onChange={(v)=>setPicked(v ? [...on, r.id] : on.filter(x => x !== r.id))}/>}</span> : null,
+                revert: pickable.length ? <span onClick={(e)=>e.stopPropagation()} style={{width:44, flexShrink:0, textAlign:'right'}}>{can && <StTextAction label="Revert" onClick={()=>onRevert([r.id])}/>}</span> : null,
+              })}
+            </div>
+          );
+        })}
+      </div>
+      {asking && <StModal title={asking.length === 1 ? title : `${title}s`} primary="Revert" onCancel={()=>setAsking(null)} onSubmit={()=>{ onRevert(asking); setPicked([]); setAsking(null); }}>
+        <div style={{fontSize:13, color:T.attioText}}>Revert {wfPlural(asking.length, noun)}?</div>
+      </StModal>}
+    </RecordSchema.Provider>
+  );
+}
+const wfRowName = {flex:1, minWidth:0, fontSize:13.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'};
+const wfBranchTag = {fontSize:11, fontWeight:600, letterSpacing:.4, color:T.gray600, background:T.headerBg, border:`1px solid ${T.border}`, borderRadius:6, padding:'1px 6px', whiteSpace:'nowrap'};
+function WorkflowViolationsTab({workflowId}){
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
+  if(!ctx) return null;
+  const list = workflowViolationsOf(ctx, workflowId).sort((a, b) => b.createdAt - a.createdAt), runs = new Map(ctx.state.runs.map(r => [r.id, r]));
+  const version = (p) => { const r = runs.get(p.runId); return r ? `v${r.version || 1}` : ''; };
+  const revert = (ids) => { const n = ctx.api.revertViolations(ids); if(n && hub) hub.toast(`${wfPlural(n, 'violation')} reverted`); };
+  return <WorkflowHistoryList noun="violation" items={list} empty="No violations yet" mayRevert={workflowCan('revert', workflowById(workflowId))} onRevert={revert}
+    hasBranches={list.some(p => p.ifBranch)} canPick={(p) => p.status === 'pending'}
+    rowOf={(p) => ({id:p.id, text:`${p.dealName || ''} ${p.title || ''}`, version:version(p), status:(VIOLATION_STATUS[p.status] || {}).label || p.status, branch:p.ifBranch || '', date:activityDateValue(p.createdAt)})}
+    line={(p, {tick, revert:rv}) => (
+      <div style={{display:'flex', alignItems:'center', gap:12, padding:'12px 4px'}}>
+        {tick}
+        <div style={{flex:1, minWidth:0}}>
+          <div style={wfRowName} title={p.dealName}>{p.dealName}</div>
+          <div style={{fontSize:12, color:T.gray600, marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}} title={p.title}>{p.title}</div>
+        </div>
+        {p.ifBranch && <span style={wfBranchTag}>{p.ifBranch}</span>}
+        <span style={{fontSize:12, color:T.gray600, whiteSpace:'nowrap'}}>{fmtWhen(p.createdAt)}</span>
+        <span style={{fontSize:12, color:T.gray400, whiteSpace:'nowrap'}}>{version(p)}</span>
+        <StatusPill status={p.status} map={VIOLATION_STATUS}/>
+        {rv}
+      </div>
+    )}/>;
+}
+
 function WorkflowRuns({workflowId}){
-  const ctx = useWorkflowEngineCtx();
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
   const [open, setOpen] = React.useState(null);
   if(!ctx) return null;
   const runs = ctx.state.runs.filter(r => r.workflowId === workflowId);
-  if(!runs.length) return <EmptyState compact title="No runs yet"/>;
   // Run now, Retry, Cancel change the workflow's runs: Edit on that workflow (2026-12-01, the audit); viewing shows them only.
   const mayRun = workflowCan('edit', workflowById(workflowId));
   const btn = (label, onClick) => mayRun ? <StTextAction label={label} onClick={onClick}/> : null;
-  return (
-    <div style={{padding:'8px 24px 24px', maxWidth:880, margin:'0 auto'}}>
-      {runs.map((r, i) => {
-        const on = open === r.id;
-        return (
-          <div key={r.id} style={{borderTop: i ? `1px solid ${T.border}` : 'none'}}>
+  const revert = (ids) => { const n = ctx.api.revertRuns(ids); if(n && hub) hub.toast(`${wfPlural(n, 'run')} reverted`); };
+  const statusOf = (r) => r.reverted ? 'reverted' : r.status;
+  return <WorkflowHistoryList noun="run" items={runs} empty="No runs yet" mayRevert={workflowCan('revert', workflowById(workflowId))} onRevert={revert}
+    hasBranches={runs.some(r => r.ifBranch)} canPick={(r) => runRevertible(r, ctx.activities)}
+    rowOf={(r) => ({id:r.id, text:r.dealName || '', version:`v${r.version || 1}`, status:(RUN_STATUS[statusOf(r)] || {}).label || r.status, branch:r.ifBranch || '', date:activityDateValue(r.startedAt || r.createdAt)})}
+    line={(r, {tick, revert:rv}) => { const on = open === r.id; return (
+          <div>
             <div onClick={()=>setOpen(on ? null : r.id)} style={{display:'flex', alignItems:'center', gap:12, padding:'12px 4px', cursor:'pointer'}}>
+              {tick}
               <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-fast) var(--hof-out)'}}/>
               <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.dealName}</span>
               {/* The branch that ran (a workflow with ELSE IFs). */}
@@ -3395,9 +3535,11 @@ function WorkflowRuns({workflowId}){
               <span style={{fontSize:12, color:T.gray600, whiteSpace:'nowrap'}}>{r.status === 'waiting' ? `Checks ${fmtWhen(r.checkAt)}` : fmtWhen(r.startedAt || r.createdAt)}</span>
               <span style={{fontSize:12, color:T.gray400, whiteSpace:'nowrap'}}>v{r.version}</span>
               <StatusPill status={r.reverted ? 'reverted' : r.status} map={RUN_STATUS}/>
+              {rv}
             </div>
             {on && (
               <div style={{padding:'0 4px 14px 28px', display:'flex', flexDirection:'column', gap:8}}>
+                {r.reverted && <div style={stTextB}>{[`Reverted by ${r.reverted.by} · ${fmtWhen(r.reverted.at)}`, ...(r.reverted.kept || [])].join(' · ')}</div>}
                 {r.reason && <div style={stTextB}>{r.reason}</div>}
                 {r.status === 'waiting' && <div style={{display:'flex', gap:16}}>{btn('Run now', ()=>ctx.api.runNow(r.id))}{btn('Cancel', ()=>ctx.api.cancelRun(r.id))}</div>}
                 {r.steps.map(s => (
@@ -3415,10 +3557,7 @@ function WorkflowRuns({workflowId}){
               </div>
             )}
           </div>
-        );
-      })}
-    </div>
-  );
+    ); }}/>;
 }
 
 /* ── Workflow events: what a card shows (Violation, Automatic Action) ──
@@ -3898,6 +4037,8 @@ const effectRevertible = (e, acts) => {
   return !!a && (a.type === 'email' ? a.status === 'scheduled' : !(a.type === 'task' && a.status === 'completed'));
 };
 const automationRevertible = (r, acts) => automationSteps(r).some(st => st.effects.some(e => effectRevertible(e, acts)));
+// On the workflow itself (Runs, Versions, Revert Workflow — 2026-12-22): something to undo, or steps still to come.
+const runRevertible = (r, acts) => !r.reverted && (automationRevertible(r, acts) || (r.steps || []).some(st => st.status === 'scheduled'));
 const automationLine = (data, r) => { const raw = (data.workflows || []).find(x => x.id === r.workflowId), w = raw && normalizeWorkflow(raw);
   return `${(w && (w.name || workflowTitle(data, w))) || 'Workflow'}${r.ifBranch ? ` · ${r.ifBranch}` : ''} · ${automationSteps(r).map(st => st.result).filter(Boolean).join(' · ')}`; };
 function AutomationNotice({recordId}){
@@ -5139,5 +5280,5 @@ function WorkflowBell(){
   );
 }
 
-Object.assign(window, {sampleViolations, allowDirectOwner, stageHandoverNote, pendingHandover, sequenceSendTimes, sequenceSkipsWeekends, withoutPropertyHistory, STATUS_PILLS, sequenceSchedules, violationTargets, RecordViolationsProvider, useRecordViolations, ViolationMark, ViolationNotice, AutomationNotice, recordAutomations, recordObjectOf, recordKey, recordNoun, ACTIVITY_RECORD_OBJECTS, withSeeded, PROPERTY_CHANGE_OPERATORS, PROPERTY_CHANGE_UNITS, triggerPropertyOperators, isChangeOp, conditionsValid, triggerConditionComplete, TriggerPropertyCondition, CONDITION_OPERATORS, conditionKind, useWorkflowEngine, WorkflowEngineCtx, useWorkflowEngineCtx, WF_SAVED, reviveActivities, withStageEntry, ConditionsEditor, WorkflowRuns,
+Object.assign(window, {RevertWorkflowModal, WorkflowViolationsTab, workflowViolationsOf, workflowToRevert, sampleViolations, allowDirectOwner, stageHandoverNote, pendingHandover, sequenceSendTimes, sequenceSkipsWeekends, withoutPropertyHistory, STATUS_PILLS, sequenceSchedules, violationTargets, RecordViolationsProvider, useRecordViolations, ViolationMark, ViolationNotice, AutomationNotice, recordAutomations, recordObjectOf, recordKey, recordNoun, ACTIVITY_RECORD_OBJECTS, withSeeded, PROPERTY_CHANGE_OPERATORS, PROPERTY_CHANGE_UNITS, triggerPropertyOperators, isChangeOp, conditionsValid, triggerConditionComplete, TriggerPropertyCondition, CONDITION_OPERATORS, conditionKind, useWorkflowEngine, WorkflowEngineCtx, useWorkflowEngineCtx, WF_SAVED, reviveActivities, withStageEntry, ConditionsEditor, WorkflowRuns,
   DealPromptMarker, WorkflowPromptModal, WorkflowBell, ViolationsButton, ViolationPanel, WorkflowNotices, AutomaticActionModal, workflowExpectations, workflowContextPath, orderedStages, stageMoveDirection, workflowTitle, conditionFields, evalConditions});

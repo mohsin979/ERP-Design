@@ -56,6 +56,7 @@ function WorkflowsPage({data, setData, previewOnly}){
   const sub = editing ? ((data.workflows || []).some(w => w.id === editing.id) ? editing.id : 'new') : view === 'list' ? 'all' : null;
   useRouteParam('sub', sub, {off:!!previewOnly, isDefault:!sub, push:(a, b) => a !== 'new',   // a new workflow's first save isn't a place of its own
     apply:(x) => { setView(x ? 'list' : 'home'); setEditing(x && x !== 'all' && x !== 'new' ? savedWorkflow(x) : null); }});
+  const [reverting, setReverting] = React.useState(null);   // Revert Workflow, asked first (2026-12-22)
   const [deleting, setDeleting] = React.useState(null);   // a workflow
   const [renaming, setRenaming] = React.useState(null);   // a workflow
   const [stub, setStub] = React.useState(null);
@@ -100,6 +101,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       // Turn on: only a workflow that's ready (one needing attention is opened and fixed first).
       ...(canWorkflow(data, r.raw, 'stop') ? [{label: r.status === 'Off' ? 'Turn On' : 'Turn Off', disabled: r.status === 'Off' && !r.ready, onClick:()=>setWorkflowActiveIn(setData, r.id, r.status === 'Off')}] : []),
       ...(canWorkflow(data, r.raw, 'edit') ? [{label:'Rename Workflow', onClick:()=>setRenaming(r)}] : []),
+      ...(canWorkflow(data, r.raw, 'revert') ? [{label:'Revert Workflow', onClick:()=>setReverting(r.raw)}] : []),
       ...(canWorkflow(data, r.raw, 'delete') ? [{label:'Delete Workflow', danger:true, onClick:()=>setDeleting(r.raw)}] : []),
     ]}/>,
   };
@@ -115,6 +117,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       {editing && <WorkflowEditorOverlay data={data} setData={setData} workflow={editing} onClose={()=>{ setEditing(null); setView('list'); }} onStub={setStub}/>}
       {renaming && <RenameWorkflowModal name={renaming.raw.name || renaming.name} onCancel={()=>setRenaming(null)}
         onSave={(name)=>{ renameWorkflowIn(setData, renaming.id, name); setRenaming(null); }}/>}
+      {reverting && <RevertWorkflowModal workflow={reverting} onClose={()=>setReverting(null)}/>}
       {deleting && (
         <StModal title="Delete Workflow" primary="Delete Workflow" danger onCancel={()=>setDeleting(null)}
           onSubmit={()=>{ deleteWorkflowIn(setData, deleting.id); setDeleting(null); }}>
