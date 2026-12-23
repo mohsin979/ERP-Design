@@ -376,6 +376,8 @@ function dashLevelScope({data, records, deals, users}, level, teamId){
 const dashAllowed = (def, level, can = dashboardCan) => !!def && dashLevelsOf(def).includes(level) && can(level, def.id);
 const DASH_FIGURE_FONT = "'Fira Sans Extra Condensed', 'DM Sans', sans-serif";
 const DASH_BLUE = '#3A5BF9';
+// The white KPI cards' icon: soft blue, the mark in a deeper one (2026-12-23; it was white on solid blue, on grey cards).
+const DASH_ICON_SOFT = ['#E9F0FE', '#2E57B8'];
 /* A KPI figure counting up from zero to its value — on load and whenever the range changes
    (`replay`). Quick and eased (ease-out, ~0.7s); every frame is a whole number in the figure's own
    format, so separators never jump. Reduced motion: the value at once. */
@@ -489,7 +491,7 @@ function DashKpiRow({items, replay, arrange}){
     const ink = hero ? '#fff' : '#111113', v = t.read(ctx), movable = arrange && !hero, dragged = live.dragging === x.key;
     return (
       <div key={x.key} title={t.hint} {...props} style={{flex: hero ? '2 1 0' : '1 1 0', minWidth: hero ? 220 : 150, minHeight:240, borderRadius:22,
-        background: hero ? DASH_HERO_BG : '#F2F2F3', border:`1px solid ${hero ? DASH_BLUE : '#E4E4E7'}`, padding: hero ? '20px 24px 22px' : '20px 18px 22px',
+        background: hero ? DASH_HERO_BG : '#fff', border:`1px solid ${hero ? DASH_BLUE : '#E4E4E7'}`, padding: hero ? '20px 24px 22px' : '20px 18px 22px',
         display:'flex', flexDirection:'column', position:'relative', overflow:'hidden', isolation:'isolate',
         cursor: movable ? 'grab' : 'default', opacity: dragged ? .4 : 1,
         outline: movable ? `2px dashed ${dragged ? T.attioBlue : T.borderStrong}` : 'none', outlineOffset: movable ? -6 : 0}}>
@@ -498,8 +500,8 @@ function DashKpiRow({items, replay, arrange}){
           <div aria-hidden="true" style={{position:'absolute', inset:0, backgroundImage:DASH_GRAIN, backgroundSize:'200px 200px', mixBlendMode:'overlay', opacity:.5, zIndex:-1, pointerEvents:'none'}}/>
         </>}
         <span style={{display:'flex', alignItems:'flex-start', gap:8, fontSize: hero ? 14 : 13, fontWeight:500, color:ink, minWidth:0, lineHeight:'20px'}}>
-          <span style={{width:20, height:20, borderRadius:6, background: hero ? '#fff' : DASH_BLUE, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
-            <Icon name={t.icon} size={11} color={hero ? DASH_BLUE : '#fff'}/>
+          <span style={{width:20, height:20, borderRadius:6, background: hero ? '#fff' : DASH_ICON_SOFT[0], display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
+            <Icon name={t.icon} size={11} color={hero ? DASH_BLUE : DASH_ICON_SOFT[1]}/>
           </span>
           {/* A label that doesn't fit wraps between words (the cards keep a minimum width; the row wraps instead). */}
           <span style={{minWidth:0, overflowWrap:'normal', hyphens:'manual', flex:1}}>{dashLabel(t, ctx.level)}</span>

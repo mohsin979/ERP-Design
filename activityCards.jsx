@@ -1753,6 +1753,14 @@ function ActivityTrail({list, contact, contactOf, recordOf, selectedId, onOpen, 
     </section>
   ))}</div>;
 }
+/* An activity's dot on the rail (2026-12-23, Mohsin's subtle colours): blue — the client wrote; green — a
+   call that reached them, a task done; red — a call not answered, an email that bounced, a task late;
+   anything else a quiet grey. */
+const trailDot = (a) => { const good = '#3E9A6A', bad = '#D0594F', quiet = '#C3C7D0';
+  if(a.type === 'call') return callReached(a) ? good : a.outcome ? bad : quiet;
+  if(a.type === 'email') return emailFailed(a) ? bad : a.direction === 'received' ? '#4F81E8' : quiet;
+  if(a.type === 'task'){ const s = taskState(a); return s === 'overdue' ? bad : s === 'completed' ? good : quiet; }
+  return quiet; };
 function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, onAction, canDo, context = 'all', count = 1, env, actions = true, pick}){
   const [h, setH] = React.useState(false);
   const plainRecords = !!(React.useContext(OpenRecordCtx) || {}).all;
@@ -1770,7 +1778,7 @@ function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, 
       <div style={{width:36, flexShrink:0, position:'relative', display:'flex', justifyContent:'center'}}>
         <span style={{position:'absolute', left:'50%', width:1, marginLeft:-0.5, top: first ? 19 : 0, bottom: last ? 'calc(100% - 19px)' : 0, background:T.border}}/>
         <span style={{position:'relative', marginTop:14, width:9, height:9, borderRadius:9, boxSizing:'border-box',
-          background: upcoming ? '#fff' : T.gray600, border:`1.5px solid ${upcoming ? T.gray400 : T.gray600}`}}/>
+          background: upcoming ? '#fff' : trailDot(a), border:`1.5px solid ${upcoming ? T.gray400 : trailDot(a)}`}}/>
       </div>
       <div style={{flex:1, minWidth:0, padding:'6px 0'}}>
         {/* On a record's journey (`all`) the row names no record (2026-11-19). */}

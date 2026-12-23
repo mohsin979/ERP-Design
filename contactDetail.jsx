@@ -915,6 +915,14 @@ const SAVES_ON_PICK = ['Country', 'Single Selection', 'User', 'Boolean', 'Date']
 /* `options`: labelled choices for the input ({value, label}; the property's `options` hold the
    values). `display`: the value as shown. A URL that is a web address shows as the "Click here to
    access" button (propertyTypes.jsx UrlButton, 2026-11-30), edited from the pencil beside it. */
+/* A record's value where it isn't plain text (2026-12-23): its Status as the tag the tables show, a
+   stage after its dot (board.jsx); anything else as it is. `object`: the record type (none: not a record's). */
+function recordValueLook(object, key, shown, pipeline){
+  if(!shown || !['contacts', 'deals', 'customers'].includes(object)) return shown;
+  if(key === 'status' || key === 'leadStatus') return <StatusPill status={shown} map={STATUS_PILLS}/>;
+  const stage = stageTypeNamed(object, key, shown, pipeline);
+  return stage ? <StageName type={stage}>{shown}</StageName> : shown;
+}
 function OwnerEditableValue({prop, value, onSave, options, display, align, valueStyle}){
   const href = urlProp(prop) ? urlHref(value) : null, onPick = SAVES_ON_PICK.includes(propertyTypeId(prop.type));
   const [editing, setEditing] = React.useState(false);
@@ -980,7 +988,7 @@ function OwnerEditableValue({prop, value, onSave, options, display, align, value
     <span style={{flex:1, minWidth:0, display:'flex', justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
       <button type="button" ref={flashRef} onClick={open} aria-label={`${label}: ${shown || 'empty'}. Edit`}
         style={{minWidth:0, maxWidth:'calc(100% + 12px)', textAlign: align === 'right' ? 'right' : 'left', border:'none', background:'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
-          cursor:'pointer', fontFamily:'inherit', fontSize:13, lineHeight:'inherit', color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', ...(valueStyle || {})}}>{shown || '—'}</button>
+          cursor:'pointer', fontFamily:'inherit', fontSize:13, lineHeight:'inherit', color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', ...(valueStyle || {})}}>{recordValueLook(prop.objectId, prop.key, shown, flashOf && flashOf.record && flashOf.record.pipeline) || '—'}</button>
     </span>
   );
 }
@@ -1023,7 +1031,7 @@ function PanelPlainValue({object, k, value}){
   const prop = hub && (hub.data.properties || []).find(p => p.objectId === object && p.key === k && !p.archived);
   const href = urlProp(prop) ? urlHref(value) : null;
   return href ? <span style={{minWidth:0}}><UrlButton href={href} small/></span>
-    : <span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{dateShown(String(value))}</span>;
+    : <span style={{fontSize:13, color:T.attioText, minWidth:0, overflowWrap:'anywhere'}}>{recordValueLook(object, k, dateShown(String(value)))}</span>;
 }
 // The row's value, editable in place when panelEditSpec allows it (`display`: as the panel shows it).
 function PanelEditableValue({spec, display}){

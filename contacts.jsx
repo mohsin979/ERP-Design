@@ -1253,7 +1253,9 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
         style={{border:'none', background:'transparent', padding:0, font:'inherit', cursor:'pointer', maxWidth:'100%', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', textAlign:'left'}}>{content}</button>;
     // A URL property's web address: a blue link, as an email is, opening it in a new tab (2026-11-30).
     if(!own && urlProp(propByKey(key))){ const href = urlHref(row[key]); if(href) return <UrlLink href={href}>{content}</UrlLink>; }
-    return content;
+    // A stage — the Stage, or a property a pipeline follows (Type of Lead) — with its dot (board.jsx, 2026-12-23).
+    const stage = recordObject && !own ? stageTypeNamed(recordObject, key, content, row.pipeline) : null;
+    return stage ? <StageName type={stage}>{content}</StageName> : content;
   };
   const cellEmpty = (key, row) => { const c = plainContent(key, row); return c === '—' || c == null || c === ''; };
 
@@ -2077,7 +2079,7 @@ function RecordToolbar({inset = 'page', views, activeViewId:openViewId, onSelect
     <div style={{display:'flex', alignItems:'center', gap:8, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       {searchInRow && <ToolbarSearch search={search} onSearch={onSearch} placeholder={searchPlaceholder}/>}
       <div ref={pillRow} style={{display:'flex', alignItems:'center', gap:8, flex:'0 1 auto', minWidth:0, overflowX:'auto'}}>
-        {views.map(v => <button key={v.id} data-tab-on={activeViewId === v.id ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>)}
+        {views.map(v => <button key={v.id} data-tab-on={activeViewId === v.id ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(activeViewId === v.id)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && <TabCount tab={v} on={activeViewId === v.id}/>}</button>)}
       </div>
       {filterButton}
       <div style={{flex:1}}/>
@@ -2102,7 +2104,7 @@ function RecordToolbar({inset = 'page', views, activeViewId:openViewId, onSelect
     ) :
     <div style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       <FitTabs items={views} active={activeViewId} onSelect={onSelectView} look="pill" noun={moreNoun} rowRef={pillRow}
-        renderTab={(v, isActive) => <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && ` (${v.count.toLocaleString('en-US')})`}</button>}/>
+        renderTab={(v, isActive) => <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && <TabCount tab={v} on={isActive}/>}</button>}/>
       {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{viewControls}</div>}
       {controls && <div style={{display:'flex', alignItems:'center', gap:10, flexShrink:0}}>{controls}</div>}
     </div>}

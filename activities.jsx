@@ -616,18 +616,15 @@ function activityLines(a, contact, context = 'all'){
 const leadText = (l) => `${l.prefix}${l.name}${l.owner ? ' (Owner)' : ''}${l.cc ? ` ${l.cc}` : ''}`;
 
 /* Person chip (Figma, HOF CRM Redesign 6352:5948): an 18px avatar, then the name. Internal
-   people get a stable colour of their own with their initial, an underlined name that shows the
+   people get a soft tint of their own with their initial (shared.jsx avatarTint, 2026-12-23), an underlined name that shows the
    usual hover affordance (what it opens is not defined yet), and "(Owner)" when they own the
-   contact. The Customer gets a black avatar with a person icon and a plain name — not
+   contact. The Customer gets a grey avatar with a person icon and a plain name — not
    interactive. Anyone else in a thread gets a neutral avatar and a plain name. */
-const PERSON_COLORS = ['#FF0004', '#0C6FFF', '#7A3FF2', '#0E9F6E', '#D97706', '#DB2777', '#0891B2', '#4B5563'];
-const personColor = (name) => { let h = 0; for(const ch of name || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PERSON_COLORS[h % PERSON_COLORS.length]; };
-
 function PersonAvatar({kind, name}){
   const base = {width:18, height:18, borderRadius:100, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center'};
-  if(kind === 'customer') return <span style={{...base, background:'#000'}}><img src="assets/activity/customer.svg" width={12} height={12} alt="" style={{display:'block'}}/></span>;
-  const internal = kind === 'team' || kind === 'you';
-  return <span style={{...base, background: internal ? personColor(name) : T.gray400, color:'#fff', fontSize:10, fontWeight:500, lineHeight:'16px'}}>{(name || '?').charAt(0).toUpperCase()}</span>;
+  if(kind === 'customer') return <span style={{...base, background:'#8B909C'}}><img src="assets/activity/customer.svg" width={12} height={12} alt="" style={{display:'block'}}/></span>;
+  const [ground, letter] = kind === 'team' || kind === 'you' ? avatarTint(name) : ['#EEEFF2', T.gray600];
+  return <span style={{...base, background:ground, color:letter, fontSize:10, fontWeight:600, lineHeight:'16px'}}>{(name || '?').charAt(0).toUpperCase()}</span>;
 }
 
 function PersonName({kind, name}){

@@ -395,6 +395,8 @@ function ListToolPage({pageId}){
   /* Emails: one row per thread — its latest email in this folder, with how many the thread has
      (emails.jsx), threads kept apart per record. */
   const threadRows = page.type === 'email' ? threadedEmailRows(shown, (e) => e.act, (e) => `${e.object}:${e.recordId}`, (e) => (hub.activities[e.object] || {})[e.recordId] || []) : null;
+  // Bounced says how many there are, in red, while there are any (2026-12-23).
+  const feedTabs = page.type === 'email' ? withBouncedCount(page.feeds, entries.filter(e => byRecordFeed(e, scope)), (e) => e.act, (e) => `${e.object}:${e.recordId}`, (e) => (hub.activities[e.object] || {})[e.recordId] || []) : page.feeds;
   if(threadRows) shown = threadRows.map(t => ({...t.item, threadCount:t.count}));
   /* The page's whole width (2026-11-23, the stakeholder's layout): the time trail on the left, the
      picked activity's details on the right — the first one to start with. The rows carry no action
@@ -483,7 +485,7 @@ function ListToolPage({pageId}){
             types) with the switch at the right; then search and Filters. */}
         <PrimaryTabs items={(page.tabs ? page.secondary : page.feeds).map(({icon, ...it}) => it)} active={page.tabs ? scope : feed} onSelect={(id)=>{ if(page.tabs) setScope(id); else setFeed(id); setSelected(null); }}
           right={<ActivityAddButton iconOnly tabId={page.addTab} onPick={pick}/>}/>
-        <RecordToolbar inset="page" oneRow={!page.tabs} searchInRow={!page.tabs} views={page.tabs ? page.feeds : []} activeViewId={feed} onSelectView={(id)=>{ setFeed(id); setSelected(null); }}
+        <RecordToolbar inset="page" oneRow={!page.tabs} searchInRow={!page.tabs} views={page.tabs ? feedTabs : []} activeViewId={feed} onSelectView={(id)=>{ setFeed(id); setSelected(null); }}
           searchPlaceholder={`Search ${titleWord(page.noun)}s`} controls={<VisibilitySelector vis={vis} noun={sentenceCase(page.noun)}/>}
           search={search} onSearch={setSearch} filters={filters} setFilters={(f)=>setFilters(typeof f === 'function' ? f(filters) : f)}
           appliedFilterCount={countAppliedFilters(filters, schema.filterProps)}/>
@@ -716,7 +718,7 @@ function TasksBoardPage(){
   const q = search.trim().toLowerCase();
   const shown = applyFilters(rows.filter(r => byRecordFeed(r._e, feed) && (!q || r.text.toLowerCase().includes(q))), filters, schema.filterProps).map(r => r._e);
   // The table's rows are the open status tab's; each tab says how many it has.
-  const inStatus = (s) => shown.filter(e => taskState(e.act) === s), statusTabs = TASK_TABLE_TABS().map(s => ({id:s.key, name:s.label, count:inStatus(s.key).length}));
+  const inStatus = (s) => shown.filter(e => taskState(e.act) === s), statusTabs = TASK_TABLE_TABS().map(s => ({id:s.key, name:s.label, count:inStatus(s.key).length, alert: s.key === 'overdue'}));
   // The open task is looked up among all tasks: reassigned, it's still there.
   const openEntry = panel && panel.ref ? hubActivities(hub, 'task').find(e => e.act.id === panel.ref.actId) || null : null;
   const view = (r) => r && {...r, owner:userLabel(r.owner) || r.owner};

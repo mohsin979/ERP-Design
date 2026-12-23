@@ -157,7 +157,7 @@ function HighlightCard({id, item, object, ctx}){
   const spec = panelEditSpec(hub, object, ctx.record, a);
   return <KpiCard label={label} value={spec
     ? <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={text} valueStyle={KPI_EDIT_STYLE} onSave={spec.save}/>
-    : kpiText(text)}/>;
+    : text ? recordValueLook(object, a, text, ctx.record && ctx.record.pipeline) : kpiText(text)}/>;
 }
 
 /* Highlights on a record's Overview: the record type's four pinned properties. The chevron beside

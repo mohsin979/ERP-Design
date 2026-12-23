@@ -206,17 +206,19 @@ const Icon = ({name, size=18, color='currentColor', strokeWidth, style={}}) => {
 
 /* A record's avatar (2026-11-19) — the Avatar property (propertyTypes.jsx), the name of a Contact,
    Deal or Customer: its uploaded square photo, in a circle; without one, the first letter of the
-   name, white on pinkish red. In the name column, the record header and the creation form. */
-const AVATAR_RED = '#E5486A';
-/* A record's letter avatar takes one of six colours (2026-11-20; it was always the pinkish red) —
-   by its name, so a person keeps theirs everywhere: rose, blue, green, amber, violet, teal. */
-const AVATAR_COLORS = [AVATAR_RED, '#4C7CF3', '#1FA97A', '#E8912D', '#8B6CEF', '#16A3B8'];
-const avatarColor = (name) => { const s = String(name || '').trim().toLowerCase(); let h = 0; for(let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length]; };
+   name. In the name column, the record header and the creation form. */
+/* A letter avatar takes one of six soft tints with its letter in the same colour, deeper (2026-12-23,
+   Mohsin: colour "very, very subtle"; they were strong fills under white) — by the name, so a person
+   keeps theirs everywhere, a record or a colleague: rose, blue, green, amber, violet, teal. [ground, letter] */
+const AVATAR_TINTS = [['#FBE9ED','#A8324B'], ['#E8EFFE','#2F57B8'], ['#E4F5EE','#1B7553'], ['#FCF0E0','#96590F'], ['#EFEAFC','#5F43B8'], ['#E2F4F7','#0F7181']];
+const avatarTint = (name) => { const s = String(name || '').trim().toLowerCase(); let h = 0; for(let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return AVATAR_TINTS[h % AVATAR_TINTS.length]; };
+/* A tab's count, " (12)". `alert` on the tab (Overdue, Bounced — what needs someone): red while there is any. */
+const TabCount = ({tab, on}) => tab.count == null ? null : <span style={tab.alert && tab.count > 0 ? {color: on ? '#FFB4AC' : '#C4453A'} : undefined}>{` (${tab.count.toLocaleString('en-US')})`}</span>;
 function RecordAvatar({name, photo, size = 22}){
   if(photo) return <img src={photo} alt="" style={{width:size, height:size, borderRadius:9999, objectFit:'cover', flexShrink:0, display:'block'}}/>;
   const letter = (String(name || '').trim()[0] || '?').toUpperCase();
   return (
-    <span aria-hidden="true" style={{width:size, height:size, borderRadius:9999, background:avatarColor(name), color:'#fff', flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
+    <span aria-hidden="true" style={{width:size, height:size, borderRadius:9999, background:avatarTint(name)[0], color:avatarTint(name)[1], flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
       fontSize:Math.round(size * .46), fontWeight:600, lineHeight:1}}>{letter}</span>
   );
 }
@@ -1076,7 +1078,7 @@ function SpringButton({label = 'Ask Spring', onClick, disabled}){
 // HubSpot's mark (the sprocket, in its orange): notes that came from HubSpot (2026-11-23).
 const HubSpotMark = ({size = 13}) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{display:'block', flexShrink:0}}>
   <path fill="#FF7A59" d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"/></svg>;
-Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, AVATAR_RED, AVATAR_COLORS, avatarColor, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, PersonNameLines, PERSON_SUB_STYLE, StubPanel});
+Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, avatarTint, TabCount, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, PersonNameLines, PERSON_SUB_STYLE, StubPanel});
 /* Status marks (2026-11-27 — Tools → Quotes, Invoices, Documents): one small mark before a status's
    name, the same on its filled tab and on its Status tag. A status map's entry may carry `mark`:
    'check' (green, as Signed / Paid — Signed, Paid), 'grey' (a grey dot — Draft, Archived), 'red'

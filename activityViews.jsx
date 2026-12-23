@@ -185,7 +185,7 @@ function SecondaryPills({items, active:open, onSelect:onOpen, inset, right}){
   return <div ref={row} role="tablist" style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:8, padding: inset === 'page' ? '12px 20px 12px' : right ? '12px 16px 0' : '12px 16px 4px'}}>
     {items.map(it => <button key={it.id} role="tab" aria-selected={it.id === active} onClick={()=>onSelect(it.id)} style={viewPillStyle(it.id === active)}>
       {/* A Spring feature carries Spring's logo (Call Reviews). */}
-      {it.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{it.name}</button>)}
+      {it.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{it.name}<TabCount tab={it} on={it.id === active}/></button>)}
     {right && <div style={{marginLeft:'auto', display:'flex', alignItems:'center', gap:12}}>{right}</div>}
   </div>;
 }
@@ -229,6 +229,10 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
   const shown = filtered.map(r => r._act).sort((a, b) => primary && primary.soonestFirst === level ? when(a) - when(b) : new Date(b.at) - new Date(a.at));
   const recOf = React.useMemo(() => new Map(filtered.filter(r => r._rec).map(r => [r._act.id, r._rec])), [filtered]);
 
+  // Emails: how many have bounced, in red, on their tab.
+  const ownEmails = tabId === 'email' ? ((own ? sources.own : related) || []).map(r => r._act).filter(a => a.type === 'email') : null;
+  const levelTabs = ownEmails ? withBouncedCount(primary.views, ownEmails, (a) => a, () => '', () => ownEmails) : primary && primary.views;
+
   const pillsTop = !!(primary && !primary.tabs && ra);
   const actions = <div style={{display:'flex', alignItems:'center', gap:12}}>{viewSwitch}{ra && !own && <JourneyGoTo hub={hub} object={feedId} records={associatedRecords(hub, ownObject, ra.record)[feedId] || []}/>}{controls}</div>;
   return (
@@ -248,7 +252,7 @@ function ActivityViewsArea({tabId, store, sources, schema, controls, viewSwitch,
         {ra && <RecordJourney hub={hub} object={ownObject} record={ra.record} active={feedId} onSelect={setFeed}/>}
         {/* A record tab with secondary tabs (Calls, Emails, Meetings, Notes): those filled pills first, the tab's actions (Go to, Add) at their right;
             then the search and Filters (Mohsin, 2026-11-26 — it was the other way round). */}
-        {pillsTop && <SecondaryPills items={primary.views} active={level} onSelect={setLevel} right={actions}/>}
+        {pillsTop && <SecondaryPills items={levelTabs} active={level} onSelect={setLevel} right={actions}/>}
         <RecordToolbar inset="settings" views={primary && !primary.tabs && !ra ? primary.views : ra ? [] : feeds} activeViewId={primary && !primary.tabs && !ra ? level : feedId}
           onSelectView={primary && !primary.tabs && !ra ? setLevel : setFeed} oneRow={!!heading || !!ra} searchInRow={!!ra} searchPlaceholder={searchLabel}
           controls={pillsTop ? null : actions}

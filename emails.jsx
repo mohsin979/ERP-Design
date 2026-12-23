@@ -706,6 +706,11 @@ function threadedEmailRows(items, actOf, recordKeyOf, actsOf){
   });
   return out;
 }
+// The Emails folders with how many rows Bounced has — only while there are any; the others say none.
+function withBouncedCount(tabs, items, actOf, recordKeyOf, actsOf){
+  const n = threadedEmailRows(items.filter(it => emailFailed(actOf(it))), actOf, recordKeyOf, actsOf).length;
+  return n ? tabs.map(t => t.id === 'failed' ? {...t, count:n, alert:true} : t) : tabs;
+}
 /* An email's content: HTML (a template's, a workflow's) shown as written, in a sandboxed frame —
    no scripts run, links open in a new tab; plain text as plain text. */
 function EmailHtmlFrame({html}){
@@ -759,4 +764,4 @@ function EmailThreadView({thread, open: openId, contact}){
 }
 
 Object.assign(window, {usePreviewAs, SubjectField, fillSubjectTokens, withUnsubscribeLink, unsubscribeRecord, useFileView, fillEmailTokens, emailTokenHtml, withSenderSignature, FetchPropertyModal, EmailComposer, emailListValid, emailCopiesOf, EmailListInput, fillFirstName, EMAIL_FORMATS, emailFormatLabel, emailSignatureOf, signatureEmailHtml, emailHtmlOf, emailTextOf, newEmailContent,
-  switchEmailFormat, emailContentReady, emailContentToSave, templateContentOf, EmailAttachmentList, EmailContentFields, EmailPreview, EmailSplit, EMAIL_PANEL_W, emailFirstName, emailSubjectKey, emailThreadsOf, emailThreadOf, threadedEmailRows, EmailHtmlFrame, EmailBody, EmailThreadView});
+  withBouncedCount, switchEmailFormat, emailContentReady, emailContentToSave, templateContentOf, EmailAttachmentList, EmailContentFields, EmailPreview, EmailSplit, EMAIL_PANEL_W, emailFirstName, emailSubjectKey, emailThreadsOf, emailThreadOf, threadedEmailRows, EmailHtmlFrame, EmailBody, EmailThreadView});

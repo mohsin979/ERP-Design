@@ -39,7 +39,7 @@
 
    ── Lost Reason ───────────────────────────────────────────────────────────────────────────
    A lead, deal or customer a person moves into a Lost stage is asked for its Lost Reason first
-   (withLostReason, below StageTypeTag) — the board's drag, the record's Pipeline / Stage, the Edit
+   (withLostReason, below StageDot) — the board's drag, the record's Pipeline / Stage, the Edit
    form, Bulk Actions / Move to Stage. Leads have manual pipelines too since 2026-11-27 (their
    board lists them beside Type of Lead). */
 
@@ -117,13 +117,28 @@ function pipelineValueText(object, key, record){
   if(!pl) return '';
   return key === 'pipeline' ? pl.label : ((pl.stages.find(s => s.id === record.stage) || {}).label || '');
 }
-// The board column's mark for a closed stage: a dot — Won green, Lost red, Undecided grey — named on hover.
-const STAGE_TYPE_TONE = {won:'#1E7A46', lost:'#B42318', undecided:'#8E929C'};
-function StageTypeTag({stage, type}){
-  const t = type || stageTypeOf(stage), tone = STAGE_TYPE_TONE[t];
-  if(!tone) return null;
-  return <span role="img" aria-label={stageTypeLabel(t)} title={stageTypeLabel(t)} style={{width:8, height:8, borderRadius:9999, background:tone, flexShrink:0, display:'inline-block'}}/>;
+/* A stage's dot (2026-12-23, Mohsin's subtle colours; it was only on the board's closed columns): by
+   its Stage Type — Won green, Lost red, Open and Undecided grey; a closed one is named on hover.
+   Before the stage's name on the board's columns, in the tables and on a record. */
+const STAGE_TYPE_TONE = {open:'#C9CDD6', won:'#3E9A6A', lost:'#D0594F', undecided:'#A9ADB8'};
+function StageDot({type}){
+  const closed = type !== 'open', name = stageTypeLabel(type);
+  return <span role={closed ? 'img' : undefined} aria-hidden={closed ? undefined : 'true'} aria-label={closed ? name : undefined} title={closed ? name : undefined}
+    style={{width:7, height:7, borderRadius:9999, background:STAGE_TYPE_TONE[type], flexShrink:0, display:'inline-block'}}/>;
 }
+/* The Stage Type of a stage shown by its name: `key` is the Stage property (in the pipeline given, by
+   id or name, else any manual one with that stage) or a property a pipeline follows (Type of Lead).
+   Not a stage: null. */
+function stageTypeNamed(object, key, label, pipeline){
+  if(!label || typeof label !== 'string') return null;
+  const pls = STAGE_PIPELINES.filter(p => p.objectId === object && (key === 'stage' ? p.source !== 'property' : p.source === 'property' && p.propertyKey === key));
+  const own = pls.filter(p => pipeline && (p.id === pipeline || p.label === pipeline));
+  for(const p of own.length ? own : pls){ const st = p.stages.find(s => s.label === label); if(st) return stageTypeOf(st); }
+  return null;
+}
+// A stage's name after its dot; `type` from stageTypeNamed.
+const StageName = ({type, children}) => <span style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%', verticalAlign:'middle'}}>
+  <StageDot type={type}/><span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis'}}>{children}</span></span>;
 
 /* Lost Reason (2026-11-20; every record type since 2026-11-27): a lead, deal or customer a person
    moves into a Lost stage (Stage Type Lost) is asked for its Lost Reason — a built-in property of
@@ -289,7 +304,7 @@ function RelatedValue({field, contact, acts, right}){
     return (
       <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0, justifyContent: right ? 'flex-end' : 'flex-start'}}>
         <span style={{
-          width:20, height:20, borderRadius:9999, background:T.attioText, color:'#fff', flexShrink:0,
+          width:20, height:20, borderRadius:9999, background:avatarTint(v)[0], color:avatarTint(v)[1], flexShrink:0,
           fontSize:9, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center',
         }}>{initialsOf(v)}</span>
         <span style={text}>{v}</span>
@@ -500,9 +515,9 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
           <RowCheckbox checked={allSelected} indeterminate={someSelected}
             onChange={() => allSelected ? onDeselectAll(contacts.map(c => c.id)) : onSelectAll(ids)}/>
         )}
+        <StageDot type={stageTypeOf(stage)}/>
         {/* One line always: a long stage name truncates rather than wrapping the header. */}
         <span title={stage.label} style={{fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0}}>{stage.label}</span>
-        <StageTypeTag stage={stage}/>
         <span style={{
           fontSize:11.5, color:T.attioMuted, background:'#fff', borderRadius:9999,
           padding:'1px 7px', minWidth:22, textAlign:'center', flexShrink:0,
@@ -794,7 +809,7 @@ function PipelineSelector({pipelineId, onChange, pipelines = CONTACT_PIPELINES})
 Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
   CONTACT_TYPE_STAGES, PIPELINES, pipelineById, setContactPipelines, stageIdOf, withStage,
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
-  setOwnerLabels, ownerLabel, setProfileHolders, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, StageTypeTag,
+  setOwnerLabels, ownerLabel, setProfileHolders, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
   lostStageMove, LostReasonModal, askLostReason, withLostReason,
   ContactBoard, PipelineSelector, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
 });
