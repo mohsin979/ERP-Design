@@ -51,8 +51,8 @@
    and Owner changed (the previous owner), Stage changed (the previous stage), Updated (the old
    values) and Merged (Split) — for 24 hours, offered only to someone who may make that change
    (checked again as it's done) and only while the value is still what the notification says:
-   changed again since, it reads "Changed since". Not on Deleted (a deleted record can't be brought
-   back) or on activity. An Undo is a normal change by the person who undid it; the notifications
+   changed again since, it reads "Changed since". Not on Deleted (a deleted record comes back
+   from Recently Deleted) or on activity. An Undo is a normal change by the person who undid it; the notifications
    it causes carry no Undo.
 
    Permissions (Settings & Administration → Notifications): Manage notification presets, Assign
@@ -273,6 +273,7 @@ function notifFound(prev, next, mergeHistory){
       const record = (next.records[object] || []).find(r => String(r.id) === String(rid));
       if(!record) return;
       const old = new Map((pl || []).map(x => [x.id, x]));
+      if(nl.some(a => a.type === 'recordRestored' && !old.has(a.id))) return;   // back from Recently Deleted with its history: none of it is new
       nl.forEach(a => { const b = old.get(a.id);
         if(b === a || (!b && known(a.id))) return;
         notifEventsOf(a, b).forEach(e => out.push({...e, object, record, a}));
@@ -330,7 +331,8 @@ function notifText(event, f, v){
     case 'documentSent': return did(`sent the document ${what} to ${R}`, `The document ${what} was sent to ${R}`);
     case 'documentViewed': return `The document ${what} for ${R} was viewed.`.replace(/ viewed by (.+?) for /, ' for ').replace(/\.$/, '.');
     case 'documentSigned': return `The document ${String(what).replace(/ signed by .+$/, '')} for ${R} was signed.`;
-    case 'paymentPlan': return did(`changed a payment plan on ${R}: ${a.action || 'Payment plan'}`, `${a.action || 'Payment plan changed'} on ${R}`);
+    case 'paymentPlan': if(a.action === 'Payment refunded'){ const sum = String(a.detail || '').split(' · ')[0]; return did(`refunded ${sum} to ${R}`, `${sum} was refunded to ${R}`); }
+      return did(`changed a payment plan on ${R}: ${a.action || 'Payment plan'}`, `${a.action || 'Payment plan changed'} on ${R}`);
     case 'invoiceIssued': return `Invoice ${a.number || ''} for ${a.amountText || ''} was issued to ${R}.`.replace(/\s+/g, ' ');
     case 'paymentReceived': return `Payment received from ${R}${a.detail ? `: ${String(a.detail).split(' · ')[0]}` : ''}.`;
     case 'sequence': { const seq = a.sequenceName || 'a sequence';
@@ -445,6 +447,7 @@ function notifUndoState(hub, ctx, n){
   const changes = still.filter(c => notifUndoCan(hub, c));
   return changes.length ? {state:'available', changes} : {state:null};
 }
+const notifUndoing = () => { NOTIF_UNDOING = true; };   // the message's Undo too (workflowEngine.jsx withUndo)
 let NOTIF_UNDOING = false;   // the changes being written are an Undo: what they cause carries no Undo of its own
 // Puts back what can still be put back (checked again, here). → how many changes were undone.
 function notifUndo(hub, ctx, n){
@@ -1038,7 +1041,7 @@ function NotificationPanelBody({n, onClose}){
         {open && <StCta label={link} onClick={open}/>}
       </div>}
       {reassigning && target && <ChangeOwnerModal record={target.record} noun={notifNoun(target.object)} users={(hub.data.users || []).filter(u => u.status === 'Activated')} ownerName={userLabel}
-        onClose={()=>setReassigning(false)} onSave={(owner)=>{ hub.updateRecord(target.object, target.record.id, {owner}); setReassigning(false); }}/>}
+        onClose={()=>setReassigning(false)} onSave={(owner)=>{ withUndo(hub, () => hub.updateRecord(target.object, target.record.id, {owner})); setReassigning(false); }}/>}
     </ContentSidePanel>
   );
 }

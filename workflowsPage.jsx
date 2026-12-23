@@ -85,8 +85,8 @@ function WorkflowsPage({data, setData, previewOnly}){
   const pick = (ids, ok) => rows.filter(r => ids.includes(r.id) && ok(r));
   const turn = (ids, clear, on) => { const list = pick(ids, r => canWorkflow(data, r.raw, 'stop') && (on ? r.status === 'Off' && r.ready : r.status !== 'Off'));
     list.forEach(r => setWorkflowActiveIn(setData, r.id, on)); clear(); say(`${plural(list.length, 'workflow')} turned ${on ? 'on' : 'off'}`); };
-  const wfBulk = useTableBulkDelete({rows, noun:'workflow', canDelete:(r) => canWorkflow(data, r.raw, 'delete'), skipNote:'not yours to delete',
-    remove:(ids) => ids.forEach(id => deleteWorkflowIn(setData, id)), onDone:(n) => say(`${plural(n, 'workflow')} deleted`)});
+  const wfBulk = useTableBulkDelete({kept:'workflows', rows, noun:'workflow', canDelete:(r) => canWorkflow(data, r.raw, 'delete'), skipNote:'not yours to delete',
+    remove:(ids) => ids.forEach(id => deleteWorkflowIn(setData, id, true)), onDone:(n) => say(`${plural(n, 'workflow')} deleted`)});
   const schema = {
     properties:WORKFLOW_LIST_COLS, noun:'workflow', searchKeys:['name', 'pipelineName', 'stageName'], fillWidth:true, canCreateProperty:false,
     bulkActions:(ids, clear) => [{label:'Turn On', onClick:()=>turn(ids, clear, true)}, {label:'Turn Off', onClick:()=>turn(ids, clear, false)}, ...wfBulk.bulkActions(ids, clear)],
@@ -121,7 +121,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       {deleting && (
         <StModal title="Delete Workflow" primary="Delete Workflow" danger onCancel={()=>setDeleting(null)}
           onSubmit={()=>{ deleteWorkflowIn(setData, deleting.id); setDeleting(null); }}>
-          <div style={{fontSize:13, color:T.attioText}}>Delete {deleting.name || 'this workflow'}? It stops running; its run history stays. This can't be undone.</div>
+          <div style={{fontSize:13, color:T.attioText}}>Delete {deleting.name || 'this workflow'}? It stops running; its run history stays. {RD_NOTE}</div>
         </StModal>
       )}
       {wfBulk.bulkModal}

@@ -330,7 +330,7 @@ function CustomerDetailBody({customer, view, acts, contacts, deals, settings, pr
 /* The workspace tabs, as on a deal: Customer Profile is the associated contact's profile (one per
    person — without Contacts, HOF Partners, its lead's); Contacts and Deals list its associated records. */
 function CustomerDetail({mode, customer, view, acts, contact, contacts = [], deals, data, profiles, props, settings, menu, requestedTab, team, activityViews,
-                         onQuick, onOpenDeal, onOpenContact, onCreateProfile, onStub, onCopied, onClose, onExpand, onCollapse, onUpdateActivity, onAddActivity, onReassignOwner}){
+                         onQuick, onOpenDeal, onOpenContact, onCreateProfile, onStub, onCopied, onClose, onExpand, onCollapse, onUpdateActivity, onAddActivity, onReassignOwner, onStep}){
   /* Whose profile: the associated contact's — or, without Contacts (HOF Partners), its lead's (the
      customer was made from it: one person), else the customer's own (board.jsx profileHolderId). */
   const holderId = profileHolderId('customers', customer);
@@ -347,7 +347,7 @@ function CustomerDetail({mode, customer, view, acts, contact, contacts = [], dea
     return undefined;
   };
   return (
-    <ContactDetail mode={mode} contact={view} acts={acts} onClose={onClose} onExpand={onExpand} onCollapse={onCollapse} onStub={onStub}
+    <ContactDetail mode={mode} contact={view} acts={acts} onClose={onClose} onExpand={onExpand} onCollapse={onCollapse} onStub={onStub} onStep={onStep}
       backLabel={typePlural('customers', 'Customers')}
       renderName={(headerActions) => <CustomerNameRow customer={customer} subtitle={customerSubtitle(customer, view, settings)} headerActions={headerActions}/>}
       menu={menu}
@@ -496,7 +496,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
     if(form.mode === 'edit'){
       const before = byId.get(form.id) || form.initial || {}, id = form.id;
       const typed = vals.lostReason && vals.lostReason !== before.lostReason ? vals.lostReason : undefined;
-      return withLostReason(data, before, vals, (extra) => { updateCustomer(id, {...vals, ...extra, contactIds:links.contactIds, dealIds:links.dealIds}); showToast(`${typeSingular('customers', 'Customer')} saved`); setForm(null); }, typed, 'customers');
+      return withLostReason(data, before, vals, (extra) => { withUndo(hub, () => updateCustomer(id, {...vals, ...extra, contactIds:links.contactIds, dealIds:links.dealIds}), `${typeSingular('customers', 'Customer')} saved`); setForm(null); }, typed, 'customers');
     }
     // Add Customer: saved as every Add form is — its associated leads and deals, existing or new (App's recordForms, 2026-11-27).
     if(hub && hub.recordForms) hub.recordForms.saveNew('customers', vals, links);
@@ -530,13 +530,13 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
                 const c0 = customers.find(c => c.id === id);
                 if(c0 && !stageMoveCan('customers', c0, pipeline.id)) return hub && hub.toast(`You can't move this ${typeNoun('customers', 'customer')} between stages`);
                 // Into a Lost stage: its Lost Reason first (board.jsx withLostReason), as on Deals (2026-11-27).
-                withLostReason(data, c0, {pipeline:pipeline.id, stage:stageId}, (extra) => setCustomers(cs => cs.map(c => c.id === id ? {...withStage(pipeline, c, stageId), ...extra} : c)), undefined, 'customers');
+                withLostReason(data, c0, {pipeline:pipeline.id, stage:stageId}, (extra) => withUndo(hub, () => setCustomers(cs => cs.map(c => c.id === id ? {...withStage(pipeline, c, stageId), ...extra} : c))), undefined, 'customers');
               }}
               onAddToStage={recordCreateCan('customers') ? (pl, stageId)=>setForm({mode:'add', initial:withStage(pl, {}, stageId)}) : undefined}
               renderCard={(c, ui) => card(c, cardSettings, ui)}/>;
           }} : undefined}
         actions={(btn, view) => <>
-          <RecordExportMenu object="customers" style={btn} onExport={()=>{ const r = view.exportCsv(); logExport('customers', r.count, `${typePlural('customers', 'Customers')} → ${r.name}`); }}/>
+          <RecordExportMenu object="customers" style={btn} exportInfo={view.exportInfo} onExport={(columns)=>{ const r = view.exportCsv(columns); logExport('customers', r.count, `${typePlural('customers', 'Customers')} → ${r.name}`); }}/>
           {recordCreateCan('customers') && <NewButton label={`New ${typeSingular('customers', 'Customer')}`} onClick={()=>setForm({mode:'add', initial:null})}/>}
         </>}
         filterControls={(v) => <><MergeCasesButton object="customers"/><ViolationsButton object="customers" pipelines={viewPipelines(v)} active={violationMode} onClick={()=>setViolationMode(!violationMode)}/></>}
@@ -545,7 +545,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
         links={form.mode === 'edit' ? {contactIds:contactIdsOf(form.initial), dealIds:form.initial.dealIds || []} : null}
         onCancel={()=>setForm(null)} onSave={save}/>}
       {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('customers', 'Customer')} users={assignable} ownerName={userLabel} onClose={()=>setChangingOwner(null)}
-        onSave={(owner)=>{ updateCustomer(changingOwner.id, {owner}); setChangingOwner(null); }}/>}
+        onSave={(owner)=>{ withUndo(hub, () => updateCustomer(changingOwner.id, {owner})); setChangingOwner(null); }}/>}
       {customerBulk.bulkModal}
       {/* Delete Customer: its activity goes with it; its contact and deals stay as they are. */}
       {pendingDelete && <DeleteConfirmModal contactName={pendingDelete.name} noun={typeSingular('customers', 'Customer')} paid={recordHasPayments('customers', pendingDelete.id)}
@@ -563,7 +563,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
       {/* Create Deal: the Deal form, starting from the customer's name and owner, with the
           customer's contact (any that can take another deal, or none); the new deal joins the
           customer's deals when the link allows another. */}
-      {creatingDeal && <ContactFormModal mode="add" initial={{name:creatingDeal.name, owner:creatingDeal.owner}} properties={objectFormProperties(data, 'deals')} noun={typeNoun('deals', 'deal')}
+      {creatingDeal && <ContactFormModal mode="add" initial={{...carriedValues(data, 'deals', [{object:'customers', record:creatingDeal}]), name:creatingDeal.name, owner:creatingDeal.owner}} properties={objectFormProperties(data, 'deals')} noun={typeNoun('deals', 'deal')}
         optionsFor={dealFormOptions(data)} adjust={dealFormAdjust(data)} onCancel={()=>setCreatingDeal(null)}
         links={creatingDealLinks} initialLinks={linkFieldValues(creatingDealLinks, {contacts:contactIdsOf(creatingDeal).filter(id => creatingDealLinks.some(f => f.options.some(o => sameId(o.value, id)))).slice(0, 1)})}
         onSave={(vals, _assoc, l)=>{
@@ -589,7 +589,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
           sources:{own:activityFilterRows([{acts}], data)},
           schemaFor:(tabId) => activityFilterSchema(tabId, data),
         };
-        return <RecordAccessCtx.Provider value={{object:'customers', record:dc}}><CustomerDetail key={dc.id} mode={detail.mode} customer={dc} view={view} acts={acts}
+        return <RecordAccessCtx.Provider value={{object:'customers', record:dc}}><CustomerDetail key={dc.id} onStep={(id, tab)=>setDetail(x => ({id, mode:'full', tab, returnTo: x && x.returnTo}))} mode={detail.mode} customer={dc} view={view} acts={acts}
           contact={contact} contacts={ccontacts} deals={cdeals} data={data} profiles={profileStore ? profileStore.profiles[profileHolderId('customers', dc)] : undefined}
           props={props} settings={settings} menu={menu(dc, panelEd.any ? panelEd.open : undefined)} requestedTab={detail.tab}
           team={assignable.map(u => u.name)} activityViews={activityViews}
@@ -605,7 +605,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
             ? updateContactActivity(actId, patch)   // the contact's activity (Contact activity view) is saved on the contact
             : updateActivity(id, actId, patch)}
           onAddActivity={addActivity}
-          onReassignOwner={(id, name)=>{ const u = owners.find(x => x.name === name); if(u) updateCustomer(id, {owner:u.id}); }}/></RecordAccessCtx.Provider>;
+          onReassignOwner={(id, name)=>{ const u = owners.find(x => x.name === name); if(u) withUndo(hub, () => updateCustomer(id, {owner:u.id})); }}/></RecordAccessCtx.Provider>;
       })()}
       {liftToBody(panelEd.isOpen && (() => {
         const dc = (detail && byId.get(detail.id)) || customers[0];   // opened from Settings: the first customer shows

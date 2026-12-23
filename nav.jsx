@@ -85,12 +85,14 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.properties',      label:'Properties',       icon:'listBullets'},
     {id:'settings.pipelines',       label:'Pipelines',        icon:'kanbanView'},
     {id:'settings.importExport',    label:'Import & Export',  icon:'arrowsDownUp'},
+    {id:'settings.recentlyDeleted', label:'Recently Deleted', icon:'trash'},   // what was deleted in the last 90 days, and Restore (recentlyDeleted.jsx, 2026-12-23)
   ]},
   /* Templates (2026-12-10, Mohsin: "a separate thing like Data Management"): every kind of template,
      each its own page — Email Templates and Quote Templates were one Templates page with two tabs. */
   {id:'settings.templatesGroup', label:'Templates', group:true, items:[
     {id:'settings.emailTemplates',  label:'Email Templates',  icon:'envelope'},
     {id:'settings.quoteTemplates',  label:'Quote Templates',  icon:'quote'},
+    {id:'settings.documentTemplates', label:'Document Templates', icon:'files'},
     {id:'settings.emailSequences',  label:'Email Sequences',  icon:'listBullets'},
     {id:'settings.playbooks',       label:'Playbooks',        icon:'playbook'},
     {id:'settings.services',        label:'Services',         icon:'services'},
@@ -115,9 +117,10 @@ const SETTINGS_PAGE_CAN = {
   'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
   'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),
   'settings.customerProfile':() => profileFormCan('view'),   // Customer Profile templates' View (2026-12-01)
-  'settings.emailTemplates':() => anyTemplate(['emailTemplates']), 'settings.quoteTemplates':() => anyTemplate(['quoteTemplates']),
+  'settings.emailTemplates':() => anyTemplate(['emailTemplates']), 'settings.quoteTemplates':() => anyTemplate(['quoteTemplates']), 'settings.documentTemplates':() => anyTemplate(['documentTemplates']),
   'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']), 'settings.services':() => anyTemplate(['services']),
   'settings.importExport':() => typeof hubObjects !== 'function' || hubObjects().some(importExportCan) || importHistoryAllCan(),
+  'settings.recentlyDeleted':() => recentlyDeletedCan(),
 };
 const settingsPageCan = (id) => { const f = SETTINGS_PAGE_CAN[id]; return !f || !!f(); };
 const settingsPagesShown = () => CRM_SETTINGS_NAV.flatMap(g => g.items.map(x => x.id)).filter(settingsPageCan);
@@ -135,6 +138,8 @@ const navCan = (id) => id === 'settings' ? settingsAny() : id === 'dashboard' ? 
 const crmDefaultPage = (nav) => {
   const shown = (list) => (list || []).filter(x => !x.hidden).flatMap(x => x.group ? shown(x.items) : [x.id]);
   const ids = shown(nav).filter(id => id !== 'settings' && navCan(id));
+  // …except whoever has My Cases (a case manager, myCases.jsx): their to-dos first.
+  if(ACCESS_ON() && ids.includes('myDay') && myDayWidgetCan('myCases')) return 'myDay';
   return ids.includes('dashboard') ? 'dashboard' : ids[0] || settingsFirstPage();
 };
 const isSettingsPage = (id) => id === 'settings' || (typeof id === 'string' && id.startsWith('settings.'));

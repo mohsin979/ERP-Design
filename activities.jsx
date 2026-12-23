@@ -38,12 +38,14 @@ const ACTIVITY_TYPES = {
   taskReassigned: {label:'Task reassigned', icon:'userSwitch'},  // a task given to someone else
   workflow:    {label:'Workflow',     icon:'workflows'},   // a workflow run on the record (workflowEngine.jsx)
   file:        {label:'File',         icon:'paperclip'},   // a file added to the record, or received with its email (files.jsx)
+  callChange:  {label:'Call change',  icon:'call'},        // a call deleted, or a call log's outcome changed (2026-12-23) — the record keeps what it was
   fileChange:  {label:'File deleted', icon:'trash'},       // a file removed from the record — the record keeps that it was
   quote:       {label:'Quote',        icon:'quote'},       // a quotation created or sent for the record (quotes.jsx)
   document:    {label:'Document',     icon:'files'},       // a document created, sent or signed for the record (documents.jsx)
   payment:     {label:'Payment',      icon:'coins'},       // a One-Time payment marked Paid or Unpaid, its amount changed, or the payment type switched (accounting.jsx)
   recordsMerged: {label:'Records merged', icon:'merge'},   // other records merged into this one: their names and the values replaced (merge.jsx)
   recordsSplit:  {label:'Records split',  icon:'merge'},   // a merge split again: the records this one was merged with (merge.jsx)
+  recordRestored: {label:'Record restored', icon:'clock'},   // back from Recently Deleted: who deleted it and when (recentlyDeleted.jsx)
   /* The record's whole story in the Overview's trail (2026-11-18, Mohsin's list): */
   formSubmitted: {label:'Form submitted', icon:'forms'},     // a Marketing form submitted, with its answers (forms.jsx)
   recordCreated: {label:'Record created', icon:'plus'},      // the record itself was created — by a person, a form or a workflow (workflowEngine.jsx)
@@ -473,11 +475,13 @@ function activityHeadline(a){
     case 'ownerChange': return `${userLabel(a.from) || 'No owner'} → ${userLabel(a.to) || 'No owner'}`;   // user IDs (older history: names)
     case 'stageChange': return `${(a.from || {}).label || '—'} → ${(a.to || {}).label || '—'}`;
     case 'propertyChange': return `${a.label} · ${a.from || '—'} → ${a.to || '—'}`;
+    case 'callChange': return a.action === 'deleted' ? [a.from, a.callAt ? fmtActStamp(new Date(a.callAt)) : ''].filter(Boolean).join(' · ') : `${a.from || '—'} → ${a.to || '—'}`;
     case 'customerCreated': return a.customerName;
     case 'taskReassigned': return `${a.taskTitle} · ${a.from || 'No one'} → ${a.to || 'No one'}`;
     case 'payment':     return a.from || a.to ? `${a.from || '—'} → ${a.to || '—'}` : a.detail || '';
     case 'workflow':    return a.title;
     case 'recordsMerged': return (a.merged || []).map(m => m.name || 'Unnamed').join(', ');
+    case 'recordRestored': return `Deleted by ${a.deletedBy || '—'}${a.deletedAt ? ` · ${fmtActStamp(new Date(a.deletedAt))}` : ''}`;
     case 'recordsSplit': return (a.records || []).map(m => m.name || 'Unnamed').join(', ');
     case 'formSubmitted': return a.formName || 'Form';
     case 'recordCreated': return a.name || '';
@@ -594,11 +598,13 @@ function activityLines(a, contact, context = 'all'){
     case 'taskReassigned': return {lead:act('Task reassigned', 'by'), detail:activityHeadline(a), when};
     case 'payment': return {lead:act(a.action || 'Payment', 'by'), detail:activityHeadline(a), when};
     case 'recordsMerged': return {lead:act('Records merged', 'by'), detail:activityHeadline(a), when};
+    case 'recordRestored': return {lead:act('Record restored', 'by'), detail:activityHeadline(a), when};
     case 'recordsSplit': return {lead:act('Records split', 'by'), detail:activityHeadline(a), when};
     case 'workflow': return {lead:act('Workflow ran'), detail:a.title, when};
     case 'file': return a.origin === 'received'
       ? {lead:act(all ? 'File received' : 'Received', 'from'), detail:a.name, when}
       : {lead:act(all ? 'File added' : 'Added', 'by'), detail:a.name, when};
+    case 'callChange': return {lead:act(a.action === 'deleted' ? (a.logged ? 'Call log deleted' : 'Call deleted') : 'Call outcome changed', 'by'), detail:activityHeadline(a), when};
     case 'fileChange': return {lead:act('File deleted', 'by'), detail:a.fileName, when};
     case 'quote': return {lead:act(a.status === 'signed' ? 'Quote signed' : a.status === 'sent' ? 'Quote sent' : a.status === 'viewed' ? 'Quote viewed' : a.status === 'expired' ? 'Quote expired' : a.status === 'edited' ? 'Quote edited' : 'Quote created', 'by'), detail:a.title, when};
     case 'document': return {lead:act(a.status === 'signed' ? 'Document signed' : a.status === 'sent' ? 'Document sent' : a.status === 'viewed' ? 'Document viewed' : 'Document created', 'by'), detail:a.title, when};
@@ -836,6 +842,7 @@ function HistoryItem({a, last}){
     case 'ownerChange': title = `${userLabel(a.from) || 'No owner'} → ${userLabel(a.to) || 'No owner'}`; break;
     case 'stageChange': case 'propertyChange': case 'customerCreated': case 'taskReassigned': title = activityHeadline(a); break;
     case 'recordsMerged': title = `Merged ${activityHeadline(a)}`; break;
+    case 'recordRestored': title = activityHeadline(a); break;
     case 'recordsSplit': title = `Split from ${activityHeadline(a)}`; break;
     case 'payment': title = `${a.action || 'Payment'} · ${activityHeadline(a)}`; break;
     case 'workflow':    title = a.title; body = a.body; break;

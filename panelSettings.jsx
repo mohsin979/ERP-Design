@@ -259,4 +259,4 @@ function PanelSettingsModal({draft, setDraft, sample, onApply, onClose, kind = C
   );
 }
 
-Object.assign(window, {quietPanelSettings, PanelSettingsModal, DEFAULT_PANEL_SETTINGS, PANEL_PROPERTIES, DragCheckList, contactPanelProperties, withContactPanelProperties, contactPanelKind});
+Object.assign(window, {quietPanelSettings, PanelSettingsModal, DEFAULT_PANEL_SETTINGS, PANEL_PROPERTIES, DragCheckList, tickedFirstOrder, contactPanelProperties, withContactPanelProperties, contactPanelKind});

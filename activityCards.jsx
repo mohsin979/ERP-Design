@@ -48,7 +48,8 @@
    Required fields (2026-11-23): `Field required` shows the red asterisk — on the create forms, and
    on a detail only while it's being edited; Save waits for them.
    Every ⋯ menu follows one arrangement (detailMenu). Edits and new items go through onUpdate / onAdd
-   (ContactsModule) — the one activity store the Overview, cards and side panel also read. */
+   (ContactsModule) — the one activity store the Overview, cards and side panel also read.
+    Every activity form keeps what was typed when it's closed (useActivityDraft, 2026-12-23). */
 
 const actFieldLabel = {width:120, flexShrink:0, fontSize:12.5, color:T.attioMuted, paddingTop:7};
 const fieldControl = {
@@ -114,10 +115,13 @@ const emailPatch = (type, poc) => type === 'Received' ? {direction:'received', s
 /* The record owner as the default person on a new call, task or meeting (Point of contact,
    Assigned to, Organiser) — until another is picked; it follows the record while none is picked
    (a Tools page chooses the record in the form). `initial`: a value given to the form instead. */
-function useOwnerDefault(contact, team, initial){
+// `draft`, `field`: a person picked is kept with the form's typing (shared.jsx useFormDraft).
+function useOwnerDefault(contact, team, initial, draft, field){
   const owner = ownerName(contact), def = initial || (owner && team.includes(owner) ? owner : null);
-  const [v, setV] = React.useState(def), touched = React.useRef(false);
+  const kept = draft && draft.saved ? draft.saved[field] : undefined;
+  const [v, setV] = React.useState(kept !== undefined ? kept : def), touched = React.useRef(kept !== undefined);
   React.useEffect(() => { if(!touched.current) setV(def); }, [def]);
+  React.useEffect(() => { if(draft) draft.keep(field, touched.current ? v : def, def, (x) => { touched.current = false; setV(x); }); }, [v, def]);
   return [v, (x) => { touched.current = true; setV(x); }];
 }
 // Who it is on these forms: the searchable user list (Edit Owner's), the record owner marked.
@@ -255,7 +259,7 @@ function DetailMoreMenu({items}){
   return (<>
     {confirm && <StModal title={confirm.label} primary={confirm.label} danger onCancel={()=>setConfirm(null)}
       onSubmit={()=>{ const it = confirm; setConfirm(null); del(it.deleteAct); }}>
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>It will be removed from the record. This can't be undone.</div>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>It will be removed from the record. This can't be undone.{meetingStillAhead(confirm.deleteAct) ? ' Everyone in the meeting will get an email that it’s cancelled.' : ''}</div>
     </StModal>}
     <div style={{position:'relative'}}>
       {/* The ⋯ every other menu uses: a plain 28px trigger, items without icons. */}
@@ -578,7 +582,7 @@ function CallBackFields({value, onChange}){
   const set = (p) => onChange({...value, ...p});
   return (<>
     <Field label="Call Back Date" required><DateField required value={value.date} onChange={v=>set({date:v})} ariaLabel="Call back date"/></Field>
-    <Field label="Call Back Time" required><TimeField required value={value.time} onChange={v=>set({time:v})} ariaLabel="Call back time"/></Field>
+    <Field label="Call Back Time" required><TimeField required value={value.time} onChange={v=>set({time:v})} ariaLabel="Call back time"/><ClientTimeHint date={value.date} time={value.time}/></Field>
     {value.date && value.time && !callBackReady(value) && <div style={{fontSize:12, color:T.red}}>Choose a date and time that haven't passed.</div>}
   </>);
 }
@@ -608,6 +612,7 @@ const setLeadNotQualified = (hub, on, reason) => {
    the details (ActivityNotes). */
 /* `across`: {object, record} when calls from different records are shown together (Tools →
    Calls) — the record leads: "Call to [Record]", and the details add its name and type. */
+const callChangeOf = (a, action, to) => ({type:'callChange', action, at:new Date(), callId:a.id, callAt:a.at, logged:!!a.logged, callWith:a.poc || a.by || '', from:a.outcome || '', ...(to ? {to} : {}), source:'you', by:null});
 function CallDetail({a, contact, team, comments, onUpdate, onAdd, onStub, across}){
   const hub = useRecordHub(), ra = useRecordAccess();
   const blank = () => ({type:callTypeOf(a), poc:callPocValue(a, contact), outcome:a.outcome, reason:a.notQualifiedReason || null});
@@ -626,6 +631,8 @@ function CallDetail({a, contact, team, comments, onUpdate, onAdd, onStub, across
       if(notQualified ? reasonChanged : a.notQualifiedReason) patch.notQualifiedReason = notQualified ? d.reason : null;
     }
     if(Object.keys(patch).length) onUpdate(a.id, patch);
+    // A changed outcome stays on the record's history (2026-12-23): what it was, what it is now, who changed it.
+    if(patch.outcome) onAdd({id:newId('cch'), ...callChangeOf(a, 'outcome', d.outcome)});
     // …and on the lead (setLeadNotQualified).
     if(notQualified && (reasonChanged || d.outcome !== a.outcome)) setLeadNotQualified(hub, ra, d.reason);
     // Changed to Call back request: its task, for when they said (activities.jsx callBackTask).
@@ -889,7 +896,7 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
   const teamOptions = team.map(n => ({value:n, label: n === contact.owner ? `${n} (Owner)` : n}));
   /* Reschedule (2026-11-18): a scheduled meeting still to come moves to another date and
      time — "Meeting rescheduled" on the record's trail keeps where it was. */
-  const ra = useRecordAccess();
+  const ra = useRecordAccess(), hub = useRecordHub(), client = useClientZone(null, ra ? ra.record : contact);
   const canMove = !a.logged && a.status === 'scheduled' && new Date(a.scheduledFor || a.at).getTime() > Date.now() && (!ra || activityCan(ra.object, ra.record, a, 'edit'));
   const whenParts = () => { const z = zonedParts(new Date(a.scheduledFor || a.at)), p = (n) => String(n).padStart(2, '0'); return {date:`${z.y}-${p(z.m + 1)}-${p(z.d)}`, time:`${p(z.h)}:${p(z.mi)}`}; };
   const [moving, setMoving] = React.useState(null);   // {date, time} while rescheduling
@@ -899,6 +906,8 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
     const from = new Date(a.scheduledFor || a.at);
     onUpdate(a.id, {at:movedTo, scheduledFor:movedTo, completedNotified:false});
     onAdd({id:newId('resched'), type:'meetingRescheduled', meetingId:a.id, title:a.title || 'Meeting', from, to:movedTo, source:'you', by:CURRENT_USER.name});
+    const mail = meetingMovedEmail((hub && hub.data) || {}, contact, {...a, at:movedTo, scheduledFor:movedTo}, from, client && client.zone);
+    if(mail) onAdd(mail);
     setMoving(null);
   };
   return (
@@ -908,7 +917,7 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
       {!editing && !moving && a.officeRequest && <OfficeRequestBlock a={a}/>}
       {moving && stack(<>
         <Field label="Date" required><DateField required value={moving.date} onChange={v=>setMoving(m => ({...m, date:v}))} ariaLabel="New meeting date"/></Field>
-        <Field label="Time" required><TimeField required value={moving.time} onChange={v=>setMoving(m => ({...m, time:v}))} ariaLabel="New meeting time"/></Field>
+        <Field label="Time" required><TimeField required value={moving.time} onChange={v=>setMoving(m => ({...m, time:v}))} ariaLabel="New meeting time"/><ClientTimeHint date={moving.date} time={moving.time}/></Field>
       </>)}
       {!moving && stack(<>
         {!editing && recordFirst(across)}
@@ -977,6 +986,38 @@ function meetingInviteEmails(data, record, a){
   return [...new Set([String((record || {}).email || '').trim(), mail(a.organizer || a.by),
     ...(a.attendees || []).map(x => x.kind === 'external' ? x.email : mail(x.name))].filter(Boolean))];
 }
+/* A rescheduled meeting's email (2026-12-23, Mohsin: "Yes, email them"): the new time and the old
+   one, in the client's own time as the invite is (timeZones.jsx inviteWhen), to everyone the invite
+   goes to and the Office Hosts who accepted. None for a meeting on Google Calendar: Google tells
+   its guests when the event moves (booking.jsx). `a`: the meeting as moved; `from`: when it was. */
+const meetingOnGoogle = (a) => !!(a.googleEventId && a.calendarOwner && !a.googleGone);
+function meetingChangeTo(data, record, a){
+  const hosts = (a.officeRequest ? officeHostsOf(a.officeRequest) : []).filter(h => h.status === 'accepted').map(h => ((data.users || []).find(u => u.id === h.id) || {}).email);
+  return [...new Set([...meetingInviteEmails(data, record, a), ...hosts].filter(Boolean))];
+}
+const meetingInPerson = (a) => !!a.officeRequest || [IN_PERSON, 'Office'].includes(a.platform);
+function meetingMovedEmail(data, record, a, from, zone){
+  const to = meetingOnGoogle(a) ? [] : meetingChangeTo(data, record, a);
+  if(!to.length) return null;
+  const inPerson = meetingInPerson(a), title = a.title || 'Meeting';
+  const now = inviteWhen(a, zone, inPerson), was = inviteWhen({...a, at:from, scheduledFor:from}, zone, inPerson);
+  return {id:newId('email'), type:'email', direction:'sent', status:'sent', title:`Meeting rescheduled: ${title}`,
+    ...plainEmail([`${title} has a new time.`, `New time: ${now.when}${now.also ? `\n${now.also}` : ''}`, `It was: ${was.time}`,
+      ...(inPerson && a.location ? [`Address: ${a.location}`] : [])].join('\n\n')), to, source:'team', by:a.organizer || a.by, meetingId:a.id};
+}
+/* A deleted meeting's email (2026-12-23, Mohsin: "Yes, email them"): it's cancelled, and when it
+   was — to the same people, in the client's own time. Only a scheduled meeting not over yet; none
+   for one still waiting for an Office Host (nobody was invited), nor one on Google Calendar.
+   Sent by recordHub.jsx removeActivity; the delete window says so (DetailMoreMenu). */
+const meetingStillAhead = (a) => !!a && a.type === 'meeting' && !a.logged && a.status === 'scheduled'
+  && new Date(a.scheduledFor || a.at).getTime() + (a.durationMin || 30) * 60000 > Date.now();
+function meetingCancelledEmail(data, record, a, zone){
+  const to = !meetingStillAhead(a) || meetingOnGoogle(a) ? [] : meetingChangeTo(data, record, a);
+  if(!to.length) return null;
+  const title = a.title || 'Meeting', was = inviteWhen(a, zone, meetingInPerson(a));
+  return {id:newId('email'), type:'email', direction:'sent', status:'sent', title:`Meeting cancelled: ${title}`,
+    ...plainEmail(`${title} is cancelled.\n\nIt was: ${was.when}${was.also ? `\n${was.also}` : ''}`), to, source:'team', by:a.organizer || a.by};
+}
 // A scheduled meeting's attendees as shown: the record's person and the Organizer (always invited), then the ones added.
 function meetingAttendeesText(a, contact, noun){
   const extra = (a.attendees || []).filter(x => !(x.kind === 'user' && x.name === (a.organizer || a.by)));
@@ -1037,7 +1078,7 @@ function officeHostAnswer(hub, ctx, object, record, a, answer, suggestId){
     // The invite, to every attendee: the office's address, no online link.
     const to = meetingInviteEmails(hub.data, record, a);
     if(to.length) hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Meeting at our office: ${a.title || record.name}`,
-      ...plainEmail(`We look forward to meeting at our office on ${when}.\n\nAddress: ${a.location}\n\n${me.name} will host the meeting.${a.description ? `\n\n${a.description}` : ''}`),
+      ...plainEmail(`We look forward to meeting at our office on ${inviteWhen(a, null, true).when}.\n\nAddress: ${a.location}\n\n${me.name} will host the meeting.${a.description ? `\n\n${a.description}` : ''}`),
       to, source:'team', by:r.requestedBy, officeMeetingId:a.id, meetingId:a.id});
     // "The client is coming": the people Office Location names, by email (and the users in their bell).
     const office = officeMeetingsOf(hub.data);
@@ -1112,8 +1153,10 @@ function HistoryChangeDetail({a, contact}){
   const rows = a.type === 'stageChange' ? [...(isPipelineChange(a) ? [['Previous pipeline', (a.from || {}).pipelineLabel], ['New pipeline', (a.to || {}).pipelineLabel]] : []), ['Previous stage', (a.from || {}).label], ['New stage', (a.to || {}).label]]
     : a.type === 'propertyChange' ? [['Property', a.label], ['Previous value', a.from], ['New value', a.to]]
     : a.type === 'recordsMerged' ? [['Merged records', activityHeadline(a)], ...(a.changes || []).map(c => [c.label, `${c.from || '—'} → ${c.to || '—'}`])]
+    : a.type === 'recordRestored' ? [['Deleted by', a.deletedBy], ['Deleted', a.deletedAt ? fmtActStamp(new Date(a.deletedAt)) : '']]
     : a.type === 'recordsSplit' ? [['Split from', activityHeadline(a)]]
     : a.type === 'customerCreated' ? [['Customer', a.customerName]]
+    : a.type === 'callChange' ? [[a.logged ? 'Call log' : 'Call', [a.callWith, a.callAt ? fmtActStamp(new Date(a.callAt)) : ''].filter(Boolean).join(' · ')], ...(a.action === 'deleted' ? [['Call outcome', a.from]] : [['Previous outcome', a.from], ['New outcome', a.to]])]
     : a.type === 'payment' ? [['Change', a.action], ...(a.from || a.to ? [['Previous', a.from], ['New', a.to]] : [['Payment', a.detail]])]
     : [['Task', a.taskTitle], ['Previous assignee', a.from], ['New assignee', a.to]];
   return (
@@ -1188,7 +1231,7 @@ function ActivityDetail({a, contact, team, acts, onUpdate, onAdd, onStub, onReas
   if(a.type === 'task') return <TaskDetail a={a} contact={contact} team={team} comments={acts.filter(n => n.type === 'note' && n.taskId === a.id)} onUpdate={onUpdate} onAdd={onAdd} onStub={onStub} across={across && across.hideType ? across : undefined}/>;
   if(a.type === 'note') return <NoteDetail a={a} contact={contact} calls={acts.filter(x => x.type === 'call' || x.type === 'meeting' || x.type === 'task')} onUpdate={onUpdate} onStub={onStub} across={across}/>;
   if(a.type === 'ownerChange') return <OwnerChangeDetail a={a} contact={contact} team={team} onReassign={onReassign}/>;
-  if(['stageChange', 'propertyChange', 'customerCreated', 'taskReassigned', 'payment', 'recordsMerged', 'recordsSplit'].includes(a.type)) return <HistoryChangeDetail a={a} contact={contact}/>;
+  if(['stageChange', 'propertyChange', 'callChange', 'customerCreated', 'taskReassigned', 'payment', 'recordsMerged', 'recordsSplit', 'recordRestored'].includes(a.type)) return <HistoryChangeDetail a={a} contact={contact}/>;
   if(a.type === 'file') return <FileActivityDetail a={a} contact={contact} onStub={onStub}/>;
   if(a.type === 'fileChange') return <FileChangeDetail a={a} contact={contact}/>;
   if(a.type === 'quote') return <QuoteActivityDetail a={a} contact={contact}/>;
@@ -1204,7 +1247,7 @@ function TaskDueFields({date, time, onChange}){
   return (<>
     <Field label="Due Date" required><DateField value={date} onChange={(v)=>onChange(v, v ? time : '')} ariaLabel="Due date"/></Field>
     <Field label="Due Time"><div style={{opacity: date ? 1 : .5, pointerEvents: date ? 'auto' : 'none'}}>
-      <TimeField value={time} onChange={(v)=>onChange(date, v)} ariaLabel="Due time"/></div></Field>
+      <TimeField value={time} onChange={(v)=>onChange(date, v)} ariaLabel="Due time"/><ClientTimeHint date={date} time={time}/></div></Field>
   </>);
 }
 /* A task's Time Allowed (`allowedMin`, minutes; null when not set) — after Due Time on the new
@@ -1352,14 +1395,17 @@ function CreateRecordField({value, onChange}){
   );
 }
 // `busy`: while the save works (a meeting being put on Google Calendar) — the button's spinner, no second save.
-function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Save', busy}){
+// `draft`: what was typed is kept when it's closed with × or Escape (shared.jsx useFormDraft); Cancel and saving let it go.
+const useActivityDraft = (name, extra) => { const ra = useRecordAccess(); return useFormDraft([name, ra && ra.record ? `${ra.object}:${ra.record.id}` : 'new', extra ? JSON.stringify(extra) : ''].join('|')); };
+function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Save', busy, draft}){
   const ctx = React.useContext(CreatePanelCtx) || {};
   const ok = canSave && ctx.ready !== false;
   return (
-    <CreatePanelFrame width={PANEL_DETAIL} title={title} onClose={onCancel} top={ctx.record} actions={<>
-      <StSecondary label="Cancel" onClick={onCancel}/>
-      <StCta label={primary} disabled={!ok} busy={busy} onClick={()=>ok && !busy && onSave()}/>
+    <CreatePanelFrame width={PANEL_DETAIL} title={title} onClose={()=>{ if(draft) draft.leave = false; onCancel(); }} top={ctx.record} actions={<>
+      <StSecondary label="Cancel" onClick={()=>{ if(draft) draft.leave = true; onCancel(); }}/>
+      <StCta label={primary} disabled={!ok} busy={busy} onClick={()=>{ if(!ok || busy) return; if(draft) draft.leave = true; onSave(); }}/>
     </>}>
+      <DraftLine draft={draft} style={{marginBottom:16}}/>
       {stack(children)}
     </CreatePanelFrame>
   );
@@ -1370,11 +1416,12 @@ function NewItemPanel({title, children, canSave, onSave, onCancel, primary = 'Sa
 /* Note Type first (2026-11-23): General to start with, Client Request or Support — radios.
    @tags in it notify and email the people tagged (noteTools.jsx). */
 function NewNote({onAdd, onDone}){
-  const [html, setHtml] = React.useState('');
-  const [noteType, setNoteType] = React.useState('general');
+  const draft = useActivityDraft('note');
+  const [html, setHtml] = useDraftState(draft, 'html', '');
+  const [noteType, setNoteType] = useDraftState(draft, 'noteType', 'general');
   const tagged = useMentionNotify();
   return (
-    <NewItemPanel title="Add Note" primary="Add Note" canSave={!richIsEmpty(html)} onCancel={()=>onDone(null)}
+    <NewItemPanel draft={draft} title="Add Note" primary="Add Note" canSave={!richIsEmpty(html)} onCancel={()=>onDone(null)}
       onSave={()=>{ const id = newId('note'), body = sanitizeRichText(html);
         onAdd({id, type:'note', source:'you', by:null, body, ...noteTypePatch(noteType), ...withMentions(null, tagged('', body, 'a note'))}); onDone(id); }}>
       <Field label="Note Type" required><div style={{display:'flex', flexDirection:'column', gap:12}}>
@@ -1389,13 +1436,14 @@ function NewNote({onAdd, onDone}){
 
 /* `fixedPoc`: the point of contact, not asked for (Tools → Calls logs the current user's calls). */
 function NewLogCall({contact, team, onAdd, onDone, fixedPoc}){
-  const [type, setType] = React.useState(null);
+  const draft = useActivityDraft('logCall');
+  const [type, setType] = useDraftState(draft, 'type', null);
   // The point of contact (the call's responsible person): the record owner unless another is picked.
-  const [poc, setPoc] = useOwnerDefault(contact, team, fixedPoc);
-  const [outcome, setOutcome] = React.useState(null);
-  const [back, setBack] = React.useState({date:'', time:''});   // Call back request: when to call back
+  const [poc, setPoc] = useOwnerDefault(contact, team, fixedPoc, draft, 'poc');
+  const [outcome, setOutcome] = useDraftState(draft, 'outcome', null);
+  const [back, setBack] = useDraftState(draft, 'back', {date:'', time:''});   // Call back request: when to call back
   const asksBack = outcome === CALL_BACK_OUTCOME;
-  const [reason, setReason] = React.useState(null);   // Connected, not qualified: its Not Qualified Reason
+  const [reason, setReason] = useDraftState(draft, 'reason', null);   // Connected, not qualified: its Not Qualified Reason
   const hub = useRecordHub(), ra = useRecordAccess();
   const notQualified = outcome === CALL_NOT_QUALIFIED_OUTCOME && notQualifiedAsked(hub && hub.data);
   const ok = !!type && !!poc && !!outcome && (!asksBack || callBackReady(back)) && (!notQualified || !!reason);
@@ -1408,7 +1456,7 @@ function NewLogCall({contact, team, onAdd, onDone, fixedPoc}){
     onDone(id);
   };
   return (
-    <NewItemPanel title="Log Call" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
+    <NewItemPanel draft={draft} title="Log Call" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Call Type" required><Select value={type} options={CALL_TYPES} placeholder="Select call type" onChange={setType}/></Field>
       {!fixedPoc && <Field label="Point of Contact" required><PersonPicker value={poc} team={team} contact={contact} onChange={setPoc}/></Field>}
       <Field label="Call Outcome" required><Select value={outcome} options={LOG_CALL_OUTCOMES} placeholder="Select outcome" onChange={setOutcome}/></Field>
@@ -1421,10 +1469,11 @@ function NewLogCall({contact, team, onAdd, onDone, fixedPoc}){
 /* Log Email — an email sent or received outside the CRM, recorded by hand (as Log Call): its
    type, point of contact, subject and content. Its time is when it's logged. */
 function NewLogEmail({contact, team, onAdd, onDone}){
-  const [type, setType] = React.useState(null);
+  const draft = useActivityDraft('logEmail');
+  const [type, setType] = useDraftState(draft, 'type', null);
   // The point of contact (the email's internal representative): the record owner unless another is picked.
-  const [poc, setPoc] = useOwnerDefault(contact, team);
-  const [m, setM] = React.useState({title:'', body:''});
+  const [poc, setPoc] = useOwnerDefault(contact, team, null, draft, 'poc');
+  const [m, setM] = useDraftState(draft, 'm', {title:'', body:''});
   const set = (p) => setM(x => ({...x, ...p}));
   const ok = !!type && !!poc && !!m.title.trim() && !!m.body.trim();
   const save = () => {
@@ -1433,7 +1482,7 @@ function NewLogEmail({contact, team, onAdd, onDone}){
     onDone(id);
   };
   return (
-    <NewItemPanel title="Log Email" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
+    <NewItemPanel draft={draft} title="Log Email" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Email Type" required><Select value={type} options={EMAIL_TYPES} placeholder="Select email type" onChange={setType}/></Field>
       <Field label="Point of Contact" required><PersonPicker value={poc} team={team} contact={contact} onChange={setPoc}/></Field>
       <Field label="Subject" required><input value={m.title} onChange={e=>set({title:e.target.value})} placeholder="Email subject" style={fieldText}/></Field>
@@ -1443,8 +1492,9 @@ function NewLogEmail({contact, team, onAdd, onDone}){
 }
 
 function NewLogMeeting({contact, team, onAdd, onDone}){
-  const [m, setM] = React.useState({platform:null, title:'', link:'', attendees:[]});
-  const [organiser, setOrganiser] = useOwnerDefault(contact, team);
+  const draft = useActivityDraft('logMeeting');
+  const [m, setM] = useDraftState(draft, 'm', {platform:null, title:'', link:'', attendees:[]});
+  const [organiser, setOrganiser] = useOwnerDefault(contact, team, null, draft, 'organiser');
   const set = (p) => setM(x => ({...x, ...p}));
   const ok = !!organiser && !!m.platform && !!m.title.trim();
   const save = () => {
@@ -1453,7 +1503,7 @@ function NewLogMeeting({contact, team, onAdd, onDone}){
     onDone(id);
   };
   return (
-    <NewItemPanel title="Log Meeting" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
+    <NewItemPanel draft={draft} title="Log Meeting" canSave={ok} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Organizer" required><PersonPicker value={organiser} team={team} contact={contact} placeholder="Select organizer" onChange={setOrganiser}/></Field>
       <Field label="Attendees"><AttendeesField value={m.attendees} team={team} contact={contact} onChange={v=>set({attendees:v})}/></Field>
       <Field label="Where" required><Select value={m.platform} options={[...MEETING_PLATFORMS, 'In-Person']} placeholder="Select where" onChange={v=>set({platform:v})}/></Field>
@@ -1477,10 +1527,11 @@ function NewLogMeeting({contact, team, onAdd, onDone}){
 const SCHEDULE_DURATIONS = [['15 minutes', 15], ['30 minutes', 30], ['45 minutes', 45], ['1 hour', 60], ['1 hour 30 minutes', 90], ['2 hours', 120]];
 const IN_PERSON = 'In-Person';
 function NewScheduleMeeting({contact, team, onAdd, onDone}){
-  const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess();
+  const hub = useRecordHub(), engineCtx = useWorkflowEngineCtx(), ra = useRecordAccess(), client = useClientZone();
   const data = (hub && hub.data) || {}, office = officeMeetingsOf(data);
-  const [m, setM] = React.useState({title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[], location:'', hosts:[]});
-  const [organiser, setOrganiser] = useOwnerDefault(contact, team);
+  const draft = useActivityDraft('scheduleMeeting');
+  const [m, setM] = useDraftState(draft, 'm', {title:'', platform:null, date:ymdOf(new Date(Date.now() + 86400000)), time:'10:00', duration:'30 minutes', description:'', attendees:[], location:'', hosts:[]});
+  const [organiser, setOrganiser] = useOwnerDefault(contact, team, null, draft, 'organiser');
   const set = (p) => setM(x => ({...x, ...p}));
   const inPerson = m.platform === IN_PERSON;
   // A scheduled meeting is in the future (one that has happened is a Log Meeting).
@@ -1511,20 +1562,21 @@ function NewScheduleMeeting({contact, team, onAdd, onDone}){
       onAdd(a);
       // The invite, to every attendee — unless Google has sent it.
       const to = google && google.onGoogle ? [] : meetingInviteEmails(data, contact, a);
+      const {when:inviteAt, also} = inviteWhen(a, client && client.zone);   // the client's own time (timeZones.jsx)
       if(to.length) onAdd({id:newId('email'), type:'email', direction:'sent', status:'sent', title:`Meeting invite: ${a.title}`,
-        ...plainEmail(`You're invited to ${a.title} on ${officeWhen(a)}, on ${a.platform}.${a.description ? `\n\n${a.description}` : ''}`), to, source:'team', by:organiser, meetingId:id});
+        ...plainEmail(`You're invited to ${a.title} on ${inviteAt}, on ${a.platform}.${also ? `\n\n${also}` : ''}${a.description ? `\n\n${a.description}` : ''}`), to, source:'team', by:organiser, meetingId:id});
     }
     onDone(id);
   };
   return (
-    <NewItemPanel title="Schedule Meeting" canSave={ok} busy={saving} onSave={save} onCancel={()=>onDone(null)}>
+    <NewItemPanel draft={draft} title="Schedule Meeting" canSave={ok} busy={saving} onSave={save} onCancel={()=>onDone(null)}>
       <Field label="Title" required><input autoFocus value={m.title} onChange={e=>set({title:e.target.value})} placeholder="Meeting title" style={fieldText}/></Field>
       <Field label="Where" required><Select value={m.platform} options={[...MEETING_PLATFORMS, IN_PERSON]} placeholder="Select where" onChange={v=>set({platform:v, ...(v === IN_PERSON && !m.location.trim() ? {location:office.address.trim()} : {})})}/></Field>
       {inPerson && <Field label="Location" required><textarea value={m.location} onChange={e=>set({location:e.target.value})} rows={2} placeholder="Office address" aria-label="Location" style={{...fieldText, resize:'vertical', lineHeight:1.5}}/></Field>}
       {inPerson && <Field label="Office Hosts" required>
         <MultiSelectMenu value={m.hosts} options={officeHostChoices(data, me && me.id)} placeholder="Select users" onChange={v=>set({hosts:v})}/></Field>}
       <Field label="Date" required><DateField required value={m.date} onChange={v=>set({date:v})} ariaLabel="Meeting date"/></Field>
-      <Field label="Time" required><TimeField required value={m.time} onChange={v=>set({time:v})} ariaLabel="Meeting time"/>
+      <Field label="Time" required><TimeField required value={m.time} onChange={v=>set({time:v})} ariaLabel="Meeting time"/><ClientTimeHint date={m.date} time={m.time}/>
         {when && !future && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose a time in the future.</div>}</Field>
       <Field label="Duration" required><Select value={m.duration} options={SCHEDULE_DURATIONS.map(d => d[0])} onChange={v=>v && set({duration:v})}/></Field>
       <Field label="Organizer" required><PersonPicker value={organiser} team={team} contact={contact} placeholder="Select organizer" onChange={setOrganiser}/></Field>
@@ -1539,15 +1591,16 @@ function NewScheduleMeeting({contact, team, onAdd, onDone}){
 function NewTask({team, contact, onAdd, onDone, initial}){
   const hub = useRecordHub();
   // The due date and time start from the signed-in user's Settings → Tasks defaults.
-  const [t, setT] = React.useState(() => { const pipelineId = (initial && initial.pipelineId) || DEFAULT_TASK_PIPELINE_ID;
+  const draft = useActivityDraft('task', initial);
+  const [t, setT] = useDraftState(draft, 't', () => { const pipelineId = (initial && initial.pipelineId) || DEFAULT_TASK_PIPELINE_ID;
     const {assignee:_a, ...given} = initial || {};
     return {title:'', description:'', pipelineId, status:firstStageOf(pipelineId), taskType:'To-do', ...taskDueDefaults(hub && hub.data), ...given}; });
-  const [assignee, setAssignee] = useOwnerDefault(contact, team, initial && initial.assignee);
+  const [assignee, setAssignee] = useOwnerDefault(contact, team, initial && initial.assignee, draft, 'assignee');
   const set = (p) => setT(x => ({...x, ...p}));
   // No Status here (2026-11-23): a new task is Not Started — its status changes in Edit, or by dragging it on the board.
   const ok = !!t.title.trim() && !!assignee && !!t.dueDate;
   return (
-    <NewItemPanel title="Add Task" primary="Add Task" canSave={ok} onCancel={()=>onDone(null)}
+    <NewItemPanel draft={draft} title="Add Task" primary="Add Task" canSave={ok} onCancel={()=>onDone(null)}
       onSave={()=>{ const id = newId('task'); const {dueDate, dueTimeOfDay, allowedMin, ...rest} = t;
         // A task added as In Progress is started now (withTaskStart).
         onAdd(withTaskStart(null, {id, type:'task', source:'you', by:null, ...rest, assignee, ...taskDueValue(dueDate, dueTimeOfDay), ...(allowedMin ? {allowedMin} : {}), title:t.title.trim(), description:t.description.trim()})); onDone(id); }}>
@@ -1934,4 +1987,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {meetingCancelledEmail, meetingStillAhead, callChangeOf, notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

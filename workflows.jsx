@@ -379,7 +379,8 @@ const restoreWorkflowVersionIn = (setData, id, version) => setData(d => ({...d, 
 })}));
 // Turning on needs the workflow ready, as Save does (one that needs attention stays off).
 const setWorkflowActiveIn = (setData, id, v) => setData(d => ({...d, workflows:(d.workflows || []).map(w => w.id === id && (!v || workflowReady(normalizeWorkflow(w), d)) ? {...w, active:v} : w)}));
-const deleteWorkflowIn = (setData, id) => setData(d => ({...d, workflows:(d.workflows || []).filter(w => w.id !== id)}));
+// `kept`: already in Recently Deleted (the list's Bulk Actions put them there).
+const deleteWorkflowIn = (setData, id, kept) => { if(!kept) keepDeleted('workflows', [id]); setData(d => ({...d, workflows:(d.workflows || []).filter(w => w.id !== id)})); };
 
 /* Workflow types — chosen first in the builder; every action of the workflow runs the type's way:
      Enforce Rules     — its actions run automatically when the triggers are met, and Block Stage
@@ -1433,7 +1434,9 @@ function ViewEmailModal({name, email, onClose, onSave}){
   const [editing, setEditing] = React.useState(false);
   const [subject, setSubject] = React.useState(email.subject);
   const ref = React.useRef(null);
-  const html = React.useMemo(() => ({__html:email.html}), [email.html]);
+  // Preview As a record (emails.jsx usePreviewAs, 2026-12-23) — while editing, the email as written.
+  const as = usePreviewAs(), shown = editing ? email.html : as.fill(email.html);
+  const html = React.useMemo(() => ({__html:shown}), [shown]);
   React.useEffect(() => {
     if(!ref.current) return;
     ref.current.querySelectorAll(EMAIL_TEXT_SELECTOR).forEach(el => {
@@ -1451,10 +1454,11 @@ function ViewEmailModal({name, email, onClose, onSave}){
       <style>{`.hof-email-edit [contenteditable]{outline:1px dashed ${T.borderStrong};outline-offset:3px;border-radius:2px;cursor:text}
         .hof-email-edit [contenteditable]:hover{outline-color:${T.attioMuted}}
         .hof-email-edit [contenteditable]:focus{outline:1.5px solid ${T.blue}}`}</style>
+      {!editing && as.control}
       <div>
         <label style={fieldLabel}>Subject</label>
         {editing ? <SubjectField value={subject} onChange={setSubject} inputStyle={fieldInput}/>
-                 : <div style={{fontSize:14, fontWeight:500, color:T.attioText}}>{subject}</div>}
+                 : <div style={{fontSize:14, fontWeight:500, color:T.attioText}}>{as.fillSubject(subject)}</div>}
       </div>
       <div style={{background:T.headerBg, border:`1px solid ${T.border}`, borderRadius:10, padding:'28px 24px', maxHeight:'calc(100vh - 300px)', overflowY:'auto'}}>
         <div ref={ref} className={editing ? 'hof-email-edit' : ''} dangerouslySetInnerHTML={html}
@@ -2028,7 +2032,7 @@ function ActionGroupItem({group, onPick, disabled, hold}){
   if(disabled) return (
     <div aria-disabled="true" style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.gray400, cursor:'default'}}>
       <Icon name={group.icon} size={14} color={T.gray400}/><span style={{flex:1, whiteSpace:'nowrap'}}>{group.label}</span>
-      <Icon name="chevDown" size={12} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
+      <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
     </div>
   );
   return (
@@ -2036,7 +2040,7 @@ function ActionGroupItem({group, onPick, disabled, hold}){
       <div onClick={open} aria-haspopup="menu" aria-expanded={!!pos} style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6,
         fontSize:13, color:'#1A1A1A', cursor:'pointer', background: pos ? T.headerBg : 'transparent'}}>
         <Icon name={group.icon} size={14} color={T.gray600}/><span style={{flex:1, whiteSpace:'nowrap'}}>{group.label}</span>
-        <Icon name="chevDown" size={12} color={T.gray600} style={{transform:'rotate(-90deg)'}}/>
+        <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:'rotate(-90deg)'}}/>
       </div>
       {pos && ReactDOM.createPortal(
         <div ref={subRef} role="menu" onMouseDown={e=>e.stopPropagation()} onMouseEnter={keep} onMouseLeave={()=>{ closeSoon(); if(hold) hold.release(); }}
@@ -2814,7 +2818,7 @@ function WorkflowEditorHost({data, setData, workflow, onClose, onStub}){
     {/* Delete asks first, as it does from the Workflows list. */}
     {confirmDelete && <StModal title="Delete Workflow" primary="Delete Workflow" danger onCancel={()=>setConfirmDelete(false)}
       onSubmit={()=>{ setConfirmDelete(false); deleteWorkflowIn(setData, workflow.id); onClose(); }}>
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Delete "{(live || workflow).name || 'this workflow'}"? It stops running; its run history stays. This can't be undone.</div>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Delete "{(live || workflow).name || 'this workflow'}"? It stops running; its run history stays. {RD_NOTE}</div>
     </StModal>}
   </>;
 }

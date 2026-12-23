@@ -45,7 +45,8 @@
    Customer property (`disabled:true` when off — not `archived`); off, objectProperties leaves it out,
    so every form, table, filter, card, panel, Highlight and workflow drops it, and it isn't asked for
    (propertyOn: Lost Reason, Not Qualified Reason). Name, owner, pipeline and stage stay on
-   (ALWAYS_ENABLED_KEYS). withReachFrom: a record created from another takes its email and phone. */
+   (ALWAYS_ENABLED_KEYS). withReachFrom: a record created from another takes its email and phone;
+   carriedValues (2026-12-23): and the values of the properties both types keep under the same name. */
 
 /* The property types (propertyTypes.jsx — each type's input, value, display, validation and
    operators): the ones a property can be created with, the ones with options to configure, and
@@ -606,6 +607,30 @@ const withReachFrom = (vals, from, person) => {
   const pick = (k) => [v[k], from && from[k], person && person[k]].find(x => has(k, x)) || v[k] || '';
   return {...v, email:pick('email'), phone:pick('phone')};
 };
+/* …and what both record types keep under the same name (2026-12-23): a property of the new record
+   takes the value of the source's property with the same name and type ("Immigration Program" on a
+   lead and on its deal), so it isn't typed twice. A choice only when it is one of the new property's
+   options. Never what is the record's own: its name, pipeline, stage, status, owner, source, dates and
+   reasons, nor what the system works out. `from`: [{object, record}], the first with a value wins
+   (the record it's created from, then its person). → {key: value} */
+const NOT_CARRIED = ['name', 'pipeline', 'stage', 'status', 'leadStatus', 'contactType', 'owner', 'source', 'email', 'phone', 'amount', 'closeDate', 'lostReason', 'notQualifiedReason', 'referrer'];
+const carriedValues = (data, object, from) => {
+  const own = (p) => !p.auto && !p.derived && !SYSTEM_PROPERTY_TYPES.includes(p.type) && propertyTypeId(p.type) !== 'User' && !NOT_CARRIED.includes(p.key);
+  const nameOf = (p) => String(p.label || '').trim().toLowerCase(), out = {};
+  const sources = (from || []).filter(x => x && x.record && x.object && x.object !== object).map(x => ({record:x.record, props:objectProperties(data, x.object).filter(own)}));
+  if(sources.length) objectProperties(data, object).filter(own).forEach(p => {
+    for(const s of sources){
+      const q = s.props.find(x => nameOf(x) === nameOf(p) && propertyTypeId(x.type) === propertyTypeId(p.type)), v = q ? s.record[q.key] : undefined;
+      if(v == null || v === '' || (Array.isArray(v) && !v.length)) continue;
+      const options = (p.options || []).map(o => o && typeof o === 'object' ? o.value ?? o.label : o);
+      if(options.length && !(Array.isArray(v) ? v : [v]).every(x => options.includes(x))) continue;
+      out[p.key] = v; break;
+    }
+  });
+  return out;
+};
+// The new record's values with the carried ones under them: a field the person saw on the form, even left empty, is theirs.
+const withCarried = (data, object, vals, from) => ({...carriedValues(data, object, from), ...(vals || {})});
 // What a creation form reads: the Object's properties, required = available && mandatory.
 const objectFormProperties = (data, objectId) => objectProperties(data, objectId).map(p => ({...p, required:p.onCreate && p.mandatory}));
 // Users hold properties too (not an Object: no pipelines, no records of their own here).
@@ -1600,5 +1625,5 @@ function PipelinesSettings({data, setData, records = {}, updateRecords, onWorkfl
   );
 }
 
-Object.assign(window, {withPropertyStages, ALWAYS_ENABLED_KEYS, propertyEnabled, propertyOn, withReachFrom, SHARED_PROPERTY_KEYS, CUSTOMER_STATUSES, recordEntryStage, inRecordPipeline, referrerOf, referralsOf, referrerRecordProperty, REFERRAL_OBJECTS, LINK_STORE, linkStoreOf, setLinkAssociations, sameId, contactIdsOf, personIdOf, linkRule, linkRuleLimit, isLinked, linkedOf, canLink, withLinkId, withoutLinkId, linkPatch, withContactIds, linkBreaks, NEW_RECORD, mergeReportingOn, propertyShown, StageTypeSelect, CUSTOMER_PIPELINE_FOR_DEAL, REMOVED_PIPELINE_IDS, PipelinesSettings, DEFAULT_PIPELINES, objectPipelines, recordPipelines, recordInPipeline, DEAL_TYPES, LOST_REASONS, NOT_QUALIFIED_REASONS, PROPERTY_SET_VERSION, SYSTEM_PROPERTY_TYPES, PROPERTY_TYPES, RELATIONSHIP_TYPES, OBJECT_GROUPS, DEFAULT_DATA_MODEL, PropertyInput, storePropertyValue, inputPropertyValue,
+Object.assign(window, {withPropertyStages, ALWAYS_ENABLED_KEYS, propertyEnabled, propertyOn, withReachFrom, carriedValues, withCarried, SHARED_PROPERTY_KEYS, CUSTOMER_STATUSES, recordEntryStage, inRecordPipeline, referrerOf, referralsOf, referrerRecordProperty, REFERRAL_OBJECTS, LINK_STORE, linkStoreOf, setLinkAssociations, sameId, contactIdsOf, personIdOf, linkRule, linkRuleLimit, isLinked, linkedOf, canLink, withLinkId, withoutLinkId, linkPatch, withContactIds, linkBreaks, NEW_RECORD, mergeReportingOn, propertyShown, StageTypeSelect, CUSTOMER_PIPELINE_FOR_DEAL, REMOVED_PIPELINE_IDS, PipelinesSettings, DEFAULT_PIPELINES, objectPipelines, recordPipelines, recordInPipeline, DEAL_TYPES, LOST_REASONS, NOT_QUALIFIED_REASONS, PROPERTY_SET_VERSION, SYSTEM_PROPERTY_TYPES, PROPERTY_TYPES, RELATIONSHIP_TYPES, OBJECT_GROUPS, DEFAULT_DATA_MODEL, PropertyInput, storePropertyValue, inputPropertyValue,
   isEmptyValue, migrateDataModel, leadTokenLabel, withLeadTokens, propertyFilterMeta, PROPERTY_HOLDERS, userDefaultProperties, customerDefaultProperties, customContactSchema, propertyFilterType, creationAssociations, RECORD_OBJECTS, objectFormProperties, ObjectsSettings, PropertiesSettings, inverseRelationship});

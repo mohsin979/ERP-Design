@@ -37,6 +37,14 @@
    the signing, "From DOC-…"); a document without a record makes none. Documents saved before (sections of blocks) open as one body
    (upgradeDocument); their Assignable recipient and Signable flag are no longer used. Permissions:
    the record type's Tools → Documents (Users & Teams).
+   Document Templates (2026-12-23; Settings → Templates → Document Templates, templates.jsx): a
+   document kept to start others from — code (DT-001), name, body, elements. The same builder makes and
+   edits one (`template`): in place of Add Record Info it has Fetch Property (emails.jsx — chips,
+   filled in from the record), and a signature may be left without a signer: the record's person signs
+   it. Use Template, on a new document or a draft, picks the template and — on a document with no
+   record yet — its record; Save as Template keeps a document as one, its record's name, email
+   and phone turned back into chips and its person's signature left open. A document isn't sent while a signature
+   has no signer.
    Tools → Documents' head (2026-11-27), as Tools → Quotes' (quotes.jsx ToolStatusHead): the record
    types as main tabs (All Documents, Lead Documents …) with New Document at their right, then the
    statuses as filled tabs — Sent (to start with), Signed, Draft; no All, and no Expired (a
@@ -61,6 +69,8 @@ const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt
 const bodyEmbeds = (html) => { const box = document.createElement('div'); box.innerHTML = html || '';
   return [...box.querySelectorAll('[data-embed]')].map(n => ({kind:n.getAttribute('data-embed'), id:n.getAttribute('data-id')})); };
 // Its signers, in the order their signature blocks appear: [{id, name, email, signedAt?, signedName?}].
+// Its signature blocks still without a signer (a template's, 2026-12-23).
+const openSignatures = (d) => bodyEmbeds(d.body).filter(e => e.kind === 'signature' && (d.embeds || {})[e.id] && !d.embeds[e.id].name);
 const documentSigners = (d) => bodyEmbeds(d.body).filter(e => e.kind === 'signature').map(e => ({id:e.id, ...((d.embeds || {})[e.id] || {})})).filter(s => s.name);
 const signProgress = (d) => { const all = documentSigners(d); return `${all.filter(s => s.signedAt).length} of ${all.length} signed`; };
 /* A payment term as the document shows it: "Payment Terms" and its type, then its payments
@@ -254,7 +264,7 @@ function documentActionsAll(hub, d, {onDelete, onEdit, onSend} = {}){
   return [
     ...waiting.map(s => ({label:`Copy Link for ${s.name}`, onClick:()=>copyText(signLink(d, s.id)).then(ok => hub.toast(ok ? 'Signing link copied' : 'Copy failed'))})),
     ...(d.status === 'draft' ? [{label:'Edit Document', onClick:()=>onEdit && onEdit(d.id)}] : []),
-    ...(d.status === 'draft' && onSend ? [{label:'Send Document', onClick:()=>onSend(d)}] : []),
+    ...(d.status === 'draft' && onSend && !openSignatures(d).length ? [{label:'Send Document', onClick:()=>onSend(d)}] : []),
     ...(d.status !== 'signed' ? [{label:'Delete Document', danger:true, onClick:()=>onDelete && onDelete(d)}] : []),
   ];
 }
@@ -262,22 +272,23 @@ function DeleteDocumentModal({doc, onCancel, onDeleted}){
   const hub = useRecordHub();
   return (
     <StModal title="Delete Document" primary="Delete Document" danger onCancel={onCancel}
-      onSubmit={()=>{ hub.setDocuments(ds => ds.filter(x => x.id !== doc.id)); hub.toast(`Document ${doc.number} deleted`); onDeleted && onDeleted(); }}>
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{doc.number} · {doc.title} will be deleted. The record's activity keeps that it was {doc.status === 'sent' ? 'sent' : 'created'}. This can't be undone.</div>
+      onSubmit={()=>{ keepDeleted('documents', [doc.id]); hub.setDocuments(ds => ds.filter(x => x.id !== doc.id)); hub.toast(`Document ${doc.number} deleted`); onDeleted && onDeleted(); }}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{doc.number} · {doc.title} will be deleted. The record's activity keeps that it was {doc.status === 'sent' ? 'sent' : 'created'}. {RD_NOTE}</div>
     </StModal>
   );
 }
 
-/* ── Add Signature ── the signer's name and email. */
-function SignatureModal({initial, isNew, onCancel, onSave}){
+/* ── Add Signature ── the signer's name and email. `open` (a template): both may stay empty — the
+   record's person signs. */
+function SignatureModal({initial, isNew, open, onCancel, onSave}){
   const [name, setName] = React.useState(initial.name || '');
   const [email, setEmail] = React.useState(initial.email || '');
-  const ok = !!name.trim() && docEmailOk(email);
+  const ok = (!!name.trim() && docEmailOk(email)) || (!!open && !name.trim() && !email.trim());
   return ReactDOM.createPortal(
     <StModal title={isNew ? 'Add Signature' : 'Edit Signature'} primary={isNew ? 'Add Signature' : 'Save Changes'} canSubmit={ok} onCancel={onCancel}
       onSubmit={()=>ok && onSave({name:name.trim(), email:email.trim()})}>
-      <div><label style={fieldLabel}>Signer Name<Req/></label><input autoFocus value={name} onChange={e=>setName(e.target.value)} style={fieldInput}/></div>
-      <div><label style={fieldLabel}>Signer Email<Req/></label><input value={email} onChange={e=>setEmail(e.target.value)}
+      <div><label style={fieldLabel}>Signer Name{!open && <Req/>}</label><input autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder={open ? "The record's person" : undefined} style={fieldInput}/></div>
+      <div><label style={fieldLabel}>Signer Email{!open && <Req/>}</label><input value={email} onChange={e=>setEmail(e.target.value)} placeholder={open ? "The record's person" : undefined}
         style={{...fieldInput, borderColor: email && !docEmailOk(email) ? T.red : T.borderStrong}}/></div>
     </StModal>, document.body);
 }
@@ -326,19 +337,93 @@ function RecordInfoModal({defaultRecord, onCancel, onSave}){
     </StModal>, document.body);
 }
 
+/* ── Document Templates (2026-12-23) ── kept in the settings data, `documentTemplates` [{id, code,
+   name, body, embeds, createdBy, createdAt, …who it's for}]; the sample CRM starts with two. */
+const docChip = (key, label) => emailTokenHtml(key, label);
+const SAMPLE_DOCUMENT_TEMPLATES = () => {
+  const at = new Date(2026, 9, 5), base = {createdBy:'Waleed bin Zaman', createdAt:at};
+  return [
+    {id:'dt-1', code:'DT-001', name:'Service Agreement', ...base,
+      body:`<p><span data-size="18"><b>Service Agreement</b></span></p><p>This agreement is between HOF Migration and ${docChip('contacts:name', 'Lead · Full Name')}.</p><p>We will prepare and file your application, keep you informed at each stage and answer the authority's questions with you. You will send us complete and correct documents when we ask for them.</p><div data-embed="payment" data-id="dt1-pay"></div><p><br></p><div data-embed="signature" data-id="dt1-sg"></div><p><br></p>`,
+      embeds:{'dt1-pay':{kind:'payment', ...newPaymentPlan({issue:{type:'signed'}}), amount:'3000'}, 'dt1-sg':{kind:'signature', name:'', email:''}}},
+    {id:'dt-2', code:'DT-002', name:'Document Request', ...base,
+      body:`<p>Dear ${docChip('contacts:name', 'Lead · Full Name')},</p><p>To move your application forward, please send us:</p><ul><li>Passport copy, all pages</li><li>Educational certificates and transcripts</li><li>Employment letters for the last five years</li></ul><p>Please send clear scans in colour.</p>`, embeds:{}},
+  ];
+};
+const documentTemplatesOf = (data) => (data || {}).documentTemplates || (SEED ? SAMPLE_DOCUMENT_TEMPLATES() : []);
+const docHasChips = (html) => /data-token="/.test(html || '');
+/* A document made from a template for a record: its chips filled in, its first open signature the
+   record's person's, every element an id of its own. `target` {object, id} or nothing. */
+function documentFromTemplate(hub, t, target){
+  const rec = target && hubRecord(hub, target.object, target.id), person = rec && (hubRecordPerson(hub, target.object, target.id) || rec);
+  let body = t.body || '', first = true;
+  const embeds = {};
+  bodyEmbeds(body).forEach(({kind, id}) => {
+    const e = (t.embeds || {})[id]; if(!e) return;
+    const nid = docId({payment:'pt', signature:'sg'}[kind] || 'em'); body = body.split(`data-id="${id}"`).join(`data-id="${nid}"`);
+    embeds[nid] = JSON.parse(JSON.stringify(e));
+    if(kind === 'signature' && !e.name && first && person){ first = false; embeds[nid] = {...e, name:person.name || '', email:person.email || ''}; }
+  });
+  if(rec) body = fillEmailTokens(body, {object:target.object, record:rec, records:hubSeen(hub), data:hub.data});
+  return {body, embeds};
+}
+/* A document kept as a template: its record's name, email and phone back to chips wherever they're written,
+   its person's signature open, nothing signed. */
+function templateFromDocument(hub, d, target){
+  const rec = target && hubRecord(hub, target.object, target.id), person = rec && (hubRecordPerson(hub, target.object, target.id) || rec);
+  const box = document.createElement('div'); box.innerHTML = d.body || '';
+  const noun = target ? (HUB_NOUN[target.object] || '') : '', label = (k, l) => docChip(`${target.object}:${k}`, `${noun} · ${l}`);
+  const swaps = !rec ? [] : [[rec.email, 'email', 'Email'], [rec.phone, 'phone', 'Phone'], [rec.name, 'name', propLabelOf(hub, target.object, 'name')]].map(([v, k, l]) => [String(v || '').trim(), k, l]).filter(([v]) => v.length > 3);
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), nodes = [];
+  while(walk.nextNode()) nodes.push(walk.currentNode);
+  nodes.forEach(n => { if(n.parentElement.closest('[data-token]')) return;
+    let html = escHtml(n.nodeValue), hit = false;
+    swaps.forEach(([v, k, l], i) => { const e = escHtml(v); if(html.includes(e)){ hit = true; html = html.split(e).join(`\u0001${i}\u0001`); } });
+    if(!hit) return;
+    swaps.forEach(([, k, l], i) => { html = html.split(`\u0001${i}\u0001`).join(label(k, l)); });
+    const span = document.createElement('span'); span.innerHTML = html; n.replaceWith(...span.childNodes); });
+  const embeds = Object.fromEntries(Object.entries(d.embeds || {}).map(([k, e]) => [k, e.kind !== 'signature' ? e
+    : {kind:'signature', ...(person && sameEmail(e.email, person.email) ? {name:'', email:''} : {name:e.name || '', email:e.email || ''})}]));
+  return {body:box.innerHTML, embeds};
+}
+const propLabelOf = (hub, object, key) => (objectProperties(hub.data, object).find(p => p.key === key) || {}).label || 'Name';
+/* Use Template: the template, and — on a document with no record yet — the record it's for (required
+   when the template has properties to fill in). */
+function UseDocumentTemplateModal({target, replaces, onCancel, onUse}){
+  const hub = useRecordHub();
+  const list = documentTemplatesOf(hub.data).filter(t => templateCan('documentTemplates', 'use', t));
+  const [tid, setTid] = React.useState(''), [rid, setRid] = React.useState('');
+  const t = list.find(x => x.id === tid);
+  const options = React.useMemo(() => target ? [] : hubObjects().filter(recordTypeCan).flatMap(o => (hubSeen(hub)[o] || []).map(r => recordOption(r, {value:`${o}~${r.id}`, section:typePlural(o, DOC_PLURAL[o]), rec:{object:o, id:r.id}}))), [hub.records]);
+  const rec = target || (options.find(o => o.value === rid) || {}).rec || null, needs = !!t && docHasChips(t.body);
+  return ReactDOM.createPortal(
+    <StModal title="Use Template" primary="Use Template" canSubmit={!!t && (!needs || !!rec)} onCancel={onCancel} onSubmit={()=>onUse(t, rec)}>
+      <div><label style={fieldLabel}>Document Template<Req/></label>
+        <SearchableSelect value={tid} options={list.map(x => ({value:x.id, label:`${x.code} · ${x.name}`}))} placeholder={list.length ? 'Select document template' : 'No document templates yet'} searchPlaceholder="Search document templates" onChange={setTid}/></div>
+      {!target && <div><label style={fieldLabel}>Record{needs && <Req/>}</label>
+        <SearchableSelect value={rid} options={options} placeholder="Select record" searchPlaceholder="Search records" onChange={setRid}/></div>}
+      {replaces && <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>What's written in this document will be replaced.</div>}
+    </StModal>, document.body);
+}
+
 /* ── The builder (new, or editing a draft) ── the page, written in place: the name and the toolbar
    above it. `mode` 'new' (`object` / `id`: the record it's for, when started from one) or 'edit'
    (`id`: the document). `onClose(saved)`: the saved document, or nothing (cancelled). Send Document
-   saves it, then asks whom to send it to. */
+   saves it, then asks whom to send it to. `template` {initial?, templates, onSave(values)}: the same
+   builder makes or edits a Document Template (2026-12-23), its one action Publish Template. */
 const DOC_PAGE_W = 880, DOC_PANEL_W = panelWidth(1360);   // the page and its tools beside it (2026-12-10, as before 2026-11-27); the page narrows within it
-function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
+function DocumentBuilder({mode, id, object, template, onClose, placement = 'fixed'}){
   const hub = useRecordHub();
   const existing = mode === 'edit' ? hub.documents.find(d => d.id === id) : null;
   const recordId0 = mode === 'new' && object && id != null ? id : null;
   // Its record: the one it was started from (or saved with), else that of its first Record Info.
   const base = existing ? (existing.recordId != null && existing.object ? {object:existing.object, id:existing.recordId} : null) : (object && recordId0 != null ? {object, id:recordId0} : null);
   const personOf = (t) => { const p = t && t.id != null ? hubRecordPerson(hub, t.object, t.id) : null; return {name:(p && p.name) || '', email:(p && p.email) || ''}; };
-  const [d, setD] = React.useState(() => existing ? {title:existing.title || '', body:existing.body || '', embeds:{...(existing.embeds || {})}} : {title:'', body:'', embeds:{}});
+  const isTpl = !!template, tpl0 = isTpl ? template.initial : null;
+  const [picking, setPicking] = React.useState(false);     // Use Template
+  const [templating, setTemplating] = React.useState(null);  // Save as Template: its name
+  const [publishDt, publishDtModal] = usePublishTemplate('documentTemplates', 'Template');
+  const [d, setD] = React.useState(() => tpl0 ? {title:tpl0.name || '', body:tpl0.body || '', embeds:{...(tpl0.embeds || {})}} : existing ? {title:existing.title || '', body:existing.body || '', embeds:{...(existing.embeds || {})}} : {title:'', body:'', embeds:{}});
   const [toolbarEl, setToolbarEl] = React.useState(null);
   const [editing, setEditing] = React.useState(null);   // {kind, id, isNew}: an element's panel
   const [sending, setSending] = React.useState(false);  // Send Document: whom to send it to
@@ -349,7 +434,7 @@ function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
   const signers = bodyEmbeds(d.body).filter(e => e.kind === 'signature' && d.embeds[e.id]);
   const [linked, setLinked] = React.useState(null);   // the record of its first Record Info (without one of its own)
   const target = base || linked;
-  const ok = true;
+  const ok = !isTpl || !!d.title.trim(), canSend = !openSignatures(d).length;
   const draft = () => { const used = new Set(bodyEmbeds(d.body).map(e => e.id));
     return {title:d.title.trim() || 'Untitled document', object:target ? target.object : null, recordId:target ? target.id : null, body:d.body,
       embeds:Object.fromEntries(Object.entries(d.embeds).filter(([k]) => used.has(k)))}; };
@@ -368,6 +453,16 @@ function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
     if(recipients) sendDocumentVia(hub, saved, recipients); else hub.toast(existing ? 'Document saved' : `Document ${saved.number} saved as draft`);
     onClose(saved);
   };
+  // A template's values; Save as Template, named, then published (Publish For).
+  const saveTpl = () => { const x = draft(); template.onSave({name:d.title.trim(), body:x.body, embeds:x.embeds}); };
+  const saveAsTemplate = (name) => publishDt(null, (where) => {
+    const all = documentTemplatesOf(hub.data), t = {id:`dt-${Date.now().toString(36)}`, code:nextTemplateCode(all, 'DT'), name, ...templateFromDocument(hub, draft(), target), createdBy:CURRENT_USER.name, createdAt:new Date(), ...where};
+    hub.setData(x => ({...x, documentTemplates:[...documentTemplatesOf(x), t]}));
+    setTemplating(null); hub.toast(`Template ${t.code} published`);
+  });
+  const applyTemplate = (t, rec) => { setPicking(false); if(!target && rec) setLinked(rec);
+    setD(x => ({title:x.title.trim() ? x.title : t.name, ...documentFromTemplate(hub, t, rec)})); };
+  const fetched = (key, label) => { const insert = insertRef.current; setEditing(null); if(insert) setTimeout(() => insert(`${emailTokenHtml(key, label)}&nbsp;`), 0); };
   // An element configured in its panel: kept by id; a new one goes where the cursor was (once its data is in).
   const saveEmbed = (data) => {
     const {id:eid, kind, isNew} = editing;
@@ -381,26 +476,29 @@ function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
     if(!target) setLinked({object:o, id:recordId});
     if(insert) setTimeout(() => insert(recordInfoText(fields)), 0);
   };
-  const tools = ({insert, keep}) => [['record', 'Add Record Info', 'contacts'], ['payment', 'Add Payment Plan', 'coins'], ['signature', 'Add Signature', 'edit']].map(([kind, label, icon]) => (
-    <button key={kind} type="button" onMouseDown={e=>{ e.preventDefault(); keep(); }} onClick={()=>{ insertRef.current = insert; setEditing({kind, id:docId({record:'ri', payment:'pt', signature:'sg'}[kind]), isNew:true}); }}
+  const tools = ({insert, keep}) => [isTpl ? ['token', 'Fetch Property', 'contacts'] : ['record', 'Add Record Info', 'contacts'], ['payment', 'Add Payment Plan', 'coins'], ['signature', 'Add Signature', 'edit']].map(([kind, label, icon]) => (
+    <button key={kind} type="button" onMouseDown={e=>{ e.preventDefault(); keep(); }} onClick={()=>{ insertRef.current = insert; setEditing({kind, id:docId({record:'ri', token:'tk', payment:'pt', signature:'sg'}[kind]), isNew:true}); }}
       style={{...btnSecondarySm, height:26, padding:'0 10px'}}><Icon name={icon} size={12} color={T.gray600}/> {label}</button>
   ));
-  const preview = {...draft(), number: existing ? existing.number : documentNumber(hub.documents, true), createdAt: existing ? existing.createdAt : new Date(), status:'draft'};
+  const preview = {...draft(), number: isTpl ? `DOC-${new Date().getFullYear()}-0000` : existing ? existing.number : documentNumber(hub.documents, true), createdAt: existing ? existing.createdAt : new Date(), status:'draft'};
   const editingData = editing && d.embeds[editing.id];
   // A new signature starts with the record's person — the first one only.
   const firstSigner = signers.length ? {name:'', email:''} : personOf(target);
   return (
-    <CreatePanelFrame title={existing ? 'Edit Document' : 'Add Document'} onClose={()=>onClose()} placement={placement} width={DOC_PANEL_W} flush
+    <CreatePanelFrame title={isTpl ? (tpl0 ? 'Edit Document Template' : 'Add Document Template') : existing ? 'Edit Document' : 'Add Document'} onClose={()=>onClose()} placement={placement} width={DOC_PANEL_W} flush
       actions={<>
         <StSecondary label="Cancel" onClick={()=>onClose()}/>
-        <StSecondary label={existing ? 'Save Changes' : 'Save as Draft'} disabled={!ok} onClick={()=>ok && save()}/>
-        <StCta label="Send Document" disabled={!ok} onClick={()=>ok && setSending(true)}/>
+        {isTpl ? <StCta label="Publish Template" disabled={!ok} onClick={()=>ok && saveTpl()}/> : <>
+          {templateCan('documentTemplates', 'create') && <StSecondary label="Save as Template" disabled={richIsEmpty(d.body)} onClick={()=>setTemplating(d.title.trim())}/>}
+          <StSecondary label={existing ? 'Save Changes' : 'Save as Draft'} disabled={!ok} onClick={()=>ok && save()}/>
+          <StCta label="Send Document" disabled={!ok || !canSend} onClick={()=>ok && canSend && setSending(true)}/></>}
       </>}>
       <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column'}}>
         {/* The document's name (the file's, not on the page). */}
-        <div style={{padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
-          <input autoFocus value={d.title} onChange={e=>setD(x => ({...x, title:e.target.value}))} placeholder="Document name" aria-label="Document name"
-            style={{...fieldText, fontSize:14, fontWeight:600}}/>
+        <div style={{padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0, display:'flex', alignItems:'center', gap:12}}>
+          <input autoFocus value={d.title} onChange={e=>setD(x => ({...x, title:e.target.value}))} placeholder={isTpl ? 'Template name' : 'Document name'} aria-label={isTpl ? 'Template name' : 'Document name'}
+            style={{...fieldText, flex:1, minWidth:0, fontSize:14, fontWeight:600}}/>
+          {!isTpl && templateCan('documentTemplates', 'use') && <StSecondary label="Use Template" onClick={()=>setPicking(true)}/>}
         </div>
         {/* The toolbar, above the page (the editor's). */}
         <div ref={setToolbarEl} style={{padding:'4px 16px', borderBottom:`1px solid ${T.border}`, background:'#fff', flexShrink:0, minHeight:34, display:'flex', alignItems:'center'}}/>
@@ -416,8 +514,15 @@ function DocumentBuilder({mode, id, object, onClose, placement = 'fixed'}){
       {editing && editing.kind === 'payment' && <PaymentStructurePanel zIndex={95} heading={editing.isNew ? 'Add Payment Plan' : 'Edit Payment Plan'} signedLabel="Document Signed"
         initial={editingData ? planOf((({kind, ...p}) => p)(editingData)) : newPaymentPlan({issue:{type:'signed'}})}
         onCancel={()=>setEditing(null)} onSave={(def)=>saveEmbed(def)}/>}
+      {editing && editing.kind === 'token' && <FetchPropertyModal data={hub.data} onCancel={()=>setEditing(null)} onPick={fetched}/>}
+      {picking && <UseDocumentTemplateModal target={target} replaces={!richIsEmpty(d.body)} onCancel={()=>setPicking(false)} onUse={applyTemplate}/>}
+      {publishDtModal && ReactDOM.createPortal(publishDtModal, document.body)}
+      {templating != null && ReactDOM.createPortal(
+        <StModal title="Save as Template" primary="Save as Template" canSubmit={!!templating.trim()} onCancel={()=>setTemplating(null)} onSubmit={()=>saveAsTemplate(templating.trim())}>
+          <div><label style={fieldLabel}>Template Name<Req/></label><input autoFocus value={templating} onChange={e=>setTemplating(e.target.value)} style={fieldInput}/></div>
+        </StModal>, document.body)}
       {editing && editing.kind === 'record' && <RecordInfoModal defaultRecord={target} onCancel={()=>setEditing(null)} onSave={addRecordInfo}/>}
-      {editing && editing.kind === 'signature' && <SignatureModal isNew={editing.isNew} initial={editingData || firstSigner} onCancel={()=>setEditing(null)} onSave={saveEmbed}/>}
+      {editing && editing.kind === 'signature' && <SignatureModal isNew={editing.isNew} open={isTpl} initial={editingData || (isTpl ? {} : firstSigner)} onCancel={()=>setEditing(null)} onSave={saveEmbed}/>}
       {sending && <SendDocumentModal doc={preview} initial={personOf(target)} onCancel={()=>setSending(false)} onSend={(recipients)=>{ setSending(false); save(recipients); }}/>}
     </CreatePanelFrame>
   );
@@ -512,7 +617,7 @@ function DocumentsPage(){
   const [sending, setSending] = React.useState(null);   // the draft being sent (Send Document)
   // Only the documents they may view: Tools → Documents → View on the document's record (2026-12-01).
   const docs = React.useMemo(() => (hub.documents || []).filter(d => documentCan(hub, d, 'view')), [hub.documents, hub.records, hub.visible]);
-  const [scope, setScope] = React.useState('all');      // the record type (main tabs)
+  const [scope, setScope] = React.useState(() => mainRecordType('documents'));   // the record type (main tabs): the one the person has the most access to, else All
   const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Signed, Draft
   // A document saved from the builder: its status's tab, so it's in the list beside its panel.
   const [follow, setFollow] = React.useState(null);
@@ -522,7 +627,7 @@ function DocumentsPage(){
   const open = docs.find(d => d.id === openId) || null;
   const edit = (did) => { setOpenId(null); setBuilder({mode:'edit', id:did}); };
   // Bulk Actions: Delete (as a document's Delete).
-  const docBulk = useTableBulkDelete({rows:docs, noun:'document', canDelete:(d) => d.status !== 'signed' && documentCan(hub, d, 'delete'), skipNote:'already signed or not yours to delete',
+  const docBulk = useTableBulkDelete({rows:docs, kept:'documents', noun:'document', canDelete:(d) => d.status !== 'signed' && documentCan(hub, d, 'delete'), skipNote:'already signed or not yours to delete',
     remove:(ids) => { hub.setDocuments(ds => ds.filter(d => !ids.includes(d.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'document')} deleted`)});
   const schema = {
     emptyTitle: docs.length ? `No ${DOCUMENT_STATUS[status].label.toLowerCase()} documents` : undefined,   // an empty status tab: "No signed documents"
@@ -675,5 +780,5 @@ function DocumentSignInbox(){
   return null;
 }
 
-Object.assign(window, {DOCUMENT_STATUS, documentNumber, upgradeDocument, DocumentView, DocumentBuilder, RecordDocumentsTab, DocumentActivityDetail, DocumentsPage, sendDocumentVia,
+Object.assign(window, {documentTemplatesOf, DOCUMENT_STATUS, documentNumber, upgradeDocument, DocumentView, DocumentBuilder, RecordDocumentsTab, DocumentActivityDetail, DocumentsPage, sendDocumentVia,
   documentSignRoute, PublicSignPage, DocumentSignInbox, plansFromDocument});

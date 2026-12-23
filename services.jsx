@@ -221,7 +221,7 @@ function ServicesPage({flushTop}){
   const open = shown.find(s => s.id === openId) || null;
   const quotedIn = (id) => hub.quotes.filter(q => (q.items || []).some(it => it.serviceId === id)).length;
   // Bulk Actions: Delete (as a service's Delete).
-  const serviceBulk = useTableBulkDelete({rows:shown, noun:'service', canDelete:(s) => can('delete', s), skipNote:'not yours to delete',
+  const serviceBulk = useTableBulkDelete({rows:shown, kept:'services', noun:'service', canDelete:(s) => can('delete', s), skipNote:'not yours to delete',
     remove:(ids) => { setServices(ss => ss.filter(s => !ids.includes(s.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'service')} deleted`)});
   const schema = {
     properties:SERVICE_COLUMNS, noun:'service', searchKeys:['name', 'description'], canCreateProperty:false, bulkActions:serviceBulk.bulkActions,
@@ -257,9 +257,9 @@ function ServicesPage({flushTop}){
         </DetailPanel>}/>
       {serviceBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Service" primary="Delete Service" danger onCancel={()=>setDeleting(null)}
-        onSubmit={()=>{ setServices(ss => ss.filter(s => s.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); hub.toast('Service deleted'); }}>
+        onSubmit={()=>{ keepDeleted('services', [deleting.id]); setServices(ss => ss.filter(s => s.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); hub.toast('Service deleted'); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-          {deleting.name} will be removed from the catalog.{quotedIn(deleting.id) ? ` ${plural(quotedIn(deleting.id), 'quote')} that include it keep it as it was quoted.` : ''} This can't be undone.
+          {deleting.name} will be removed from the catalog.{quotedIn(deleting.id) ? ` ${plural(quotedIn(deleting.id), 'quote')} that include it keep it as it was quoted.` : ''} {RD_NOTE}
         </div>
       </StModal>}
     </div>

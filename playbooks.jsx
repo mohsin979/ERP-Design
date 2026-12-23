@@ -128,7 +128,7 @@ function PlaybooksTab({data, setData, say, flushTop}){
   const actions = (p) => [{label:'View Playbook', onClick:()=>setOpenId(p.id)}, ...(can('edit', p) ? [{label:'Edit Playbook', onClick:()=>setEditing({playbook:p})}] : []),
     ...(can('delete', p) ? [{label:'Delete Playbook', danger:true, onClick:()=>setDeleting(p)}] : [])];
   // Bulk Actions → Delete, as the row's (the ones the person may delete).
-  const pbBulk = useTableBulkDelete({rows, noun:'playbook', canDelete:(r) => can('delete', list.find(p => p.id === r.id)), skipNote:'not yours to delete',
+  const pbBulk = useTableBulkDelete({rows, kept:'playbooks', noun:'playbook', canDelete:(r) => can('delete', list.find(p => p.id === r.id)), skipNote:'not yours to delete',
     remove:(ids) => { setList(ps => ps.filter(p => !ids.includes(p.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, 'playbook')} deleted`)});
   const schema = {
     properties:cols, noun:'playbook', searchKeys:['name', 'sections'], canCreateProperty:false, boards:false, bulkActions:pbBulk.bulkActions,
@@ -160,8 +160,8 @@ function PlaybooksTab({data, setData, say, flushTop}){
       {editing && <PlaybookEditorPanel playbook={editing.playbook} onCancel={()=>setEditing(null)} onSave={save}/>}
       {pbBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Playbook" primary="Delete Playbook" danger onCancel={()=>setDeleting(null)}
-        onSubmit={()=>{ setList(ps => ps.filter(p => p.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Playbook deleted'); }}>
-        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.name} will be deleted. It won't be offered on calls any more. This can't be undone.</div>
+        onSubmit={()=>{ keepDeleted('playbooks', [deleting.id]); setList(ps => ps.filter(p => p.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Playbook deleted'); }}>
+        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.name} will be deleted. It won't be offered on calls any more. {RD_NOTE}</div>
       </StModal>}
     </div>
   );

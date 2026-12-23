@@ -20,7 +20,8 @@
    Customer Profile is offered one. Go to <Type> (contactActions.jsx goToLinked, event `hof-go-to`):
    one record opens, several open a menu of them where the click was.
    `hub.removeActivity` (Delete on an activity, from wherever it's shown) also takes a meeting that
-   is a real Google Calendar event off that calendar (2026-11-30, booking.jsx googleMeetingDeleted). */
+   is a real Google Calendar event off that calendar (2026-11-30, booking.jsx googleMeetingDeleted), and
+   emails everyone in a meeting still to come that it's cancelled (2026-12-23). */
 
 const RecordHubCtx = React.createContext(null);
 const useRecordHub = () => React.useContext(RecordHubCtx);
@@ -160,7 +161,9 @@ function RecordHubProvider({value, children}){
   const [quote, setQuote] = React.useState(null);         // {mode:'new', object, id} | {mode:'edit', id}
   const [toast, setToast] = React.useState(null);
   const toastTimer = React.useRef(null);
-  const showToast = (m) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(()=>setToast(null), TOAST_MS); };
+  // `action` ({label, onClick}): a link after the message — Undo (workflowEngine.jsx withUndo) stays longer.
+  const showToast = (message, action) => { setToast(message ? {message, action} : null); clearTimeout(toastTimer.current);
+    if(message) toastTimer.current = setTimeout(()=>setToast(null), !action ? TOAST_MS : action.label === 'Undo' ? TOAST_UNDO_MS : TOAST_ACTION_MS); };
   const hub = {...value,
     // The composer opens on a record only for someone whose Tools → Emails → Create covers it (2026-12-01, decision 3) — every way to write an email (a record's email address, quick action, trail, My Day, Spring).
     composeEmail:(opts) => { const o = opts || {}; if(o.object && o.id != null && !o.edit){ const rec = (value.records[o.object] || []).find(r => String(r.id) === String(o.id));
@@ -191,7 +194,14 @@ function RecordHubProvider({value, children}){
       googleMeetingDeleted(((value.activities[f.object] || {})[f.recordId] || []).find(x => x.id === actId));
       ((value.activities[f.object] || {})[f.recordId] || []).filter(n => n.type === 'note' && (n.callId === actId || n.meetingId === actId || n.taskId === actId))
         .forEach(n => value.update(f.object, f.recordId, n.id, n.callId === actId ? {callId:null} : n.meetingId === actId ? {meetingId:null} : {taskId:null}));
-      value.remove(f.object, f.recordId, actId); },
+      value.remove(f.object, f.recordId, actId);
+      // A deleted call leaves its trace (2026-12-23), as a deleted file does: its outcome, its time, who deleted it.
+      const gone = ((value.activities[f.object] || {})[f.recordId] || []).find(x => x.id === actId);
+      if(gone && gone.type === 'call') value.add(f.object, f.recordId, callChangeOf(gone, 'deleted'));
+      // A deleted meeting still to come: everyone it invited is told (2026-12-23, activityCards.jsx meetingCancelledEmail).
+      if(gone && gone.type === 'meeting'){ const z = clientZoneOf(value, f.object, hubRecord(value, f.object, f.recordId));
+        const mail = meetingCancelledEmail(value.data || {}, hubRecordPerson(value, f.object, f.recordId), gone, z && z.zone);
+        if(mail) value.add(f.object, f.recordId, mail); } },
   };
   const callPerson = call && hubRecordPerson(hub, call.object, call.id);
   const callHolder = call && hubProfileHolder(hub, call.object, call.id);
@@ -205,7 +215,7 @@ function RecordHubProvider({value, children}){
       <ActivityDeleteCtx.Provider value={(a)=>hub.removeActivity(a.id)}>{children}</ActivityDeleteCtx.Provider>
       {/* Opened from a list's quick actions: the creation panel at the CRM's right edge. */}
       {composer && <EmailComposer {...composer} placement="fixed" onClose={()=>setComposer(null)}/>}
-      {call && callPerson && <CallPanel contact={{id:call.id, ...callPerson}} onClose={()=>setCall(null)}
+      {call && callPerson && <CallPanel contact={{id:call.id, ...callPerson}} time={<ClientTimeNow object={call.object} record={hubRecord(hub, call.object, call.id)}/>} onClose={()=>setCall(null)}
         onEnded={({startedAt, durationMs, segments, lang, notes = ''})=>{
           const a = hub.add(call.object, call.id, {type:'call', at:startedAt, source:'you', by:CURRENT_USER.name, direction:'outbound', outcome:'Connected', logged:false,
             durationMin:Math.max(1, Math.round(durationMs / 60000)), body: segments.length ? `Live transcript · ${segments.length} lines` : 'No transcript captured',
@@ -226,7 +236,7 @@ function RecordHubProvider({value, children}){
           {goTo.records.map(r => <MenuItem key={r.id} label={r.name || '—'} onClick={()=>{ setGoTo(null); value.openRecord(goTo.object, r.id, 'full'); }}/>)}
         </MenuShell>
       </div>}
-      <CopyToast message={toast}/>
+      <CopyToast {...(toast || {})}/>
     </RecordHubCtx.Provider>
   );
 }

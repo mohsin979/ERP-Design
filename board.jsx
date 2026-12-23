@@ -589,6 +589,15 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
   );
 }
 
+/* The records a board shows, in its order: down each stage, left to right, then the ones in no stage —
+   for a record's Previous / Next. `records`: the records themselves where `rows` are a list's rows. */
+function boardOrder(rows, search, pipeline, records){
+  if(!pipeline) return [];
+  const byId = records && new Map(records.map(r => [String(r.id), r])), q = (search || '').trim().toLowerCase();
+  const list = rows.map(r => byId ? byId.get(String(r.id)) : r).filter(r => r && recordInPipeline(pipeline, r) && (!q || RECORD_SEARCH_KEYS.some(k => boardSearchText(r, k).includes(q))));
+  const place = new Map(pipeline.stages.map((s, i) => [s.id, i])), of = (r) => place.get(stageIdOf(pipeline, r)) ?? pipeline.stages.length;
+  return list.map((r, i) => ({r, i, s:of(r)})).sort((a, b) => a.s - b.s || a.i - b.i).map(x => x.r);
+}
 function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddToStage, activities, onOpenContact, cardSettings, cardProperties,
                        pipeline: pipelineProp, renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk}){
   const pipeline = pipelineProp || pipelineById(pipelineId);
@@ -782,7 +791,7 @@ function PipelineSelector({pipelineId, onChange, pipelines = CONTACT_PIPELINES})
   );
 }
 
-Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
+Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
   CONTACT_TYPE_STAGES, PIPELINES, pipelineById, setContactPipelines, stageIdOf, withStage,
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
   setOwnerLabels, ownerLabel, setProfileHolders, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, StageTypeTag,

@@ -72,28 +72,16 @@ const TASK_REMINDERS = [
 ];
 const REMINDER_UNITS = ['Minutes', 'Hours', 'Days', 'Weeks', 'Months'];
 
-const TIME_ZONES = [
-  '(GMT+05:00) Pakistan — Karachi', '(GMT+04:00) UAE — Dubai', '(GMT+03:00) Saudi Arabia — Riyadh',
-  '(GMT+05:30) India — Kolkata', '(GMT+00:00) United Kingdom — London', '(GMT+01:00) Central Europe — Berlin',
-  '(GMT−05:00) Canada — Toronto', '(GMT−08:00) Canada — Vancouver', '(GMT−05:00) US — New York',
-  '(GMT−08:00) US — Los Angeles', '(GMT+10:00) Australia — Sydney', '(GMT+08:00) Australia — Perth',
-];
-// Each time zone's IANA name (what the browser formats times in).
-const TIME_ZONE_IDS = {
-  '(GMT+05:00) Pakistan — Karachi':'Asia/Karachi', '(GMT+04:00) UAE — Dubai':'Asia/Dubai', '(GMT+03:00) Saudi Arabia — Riyadh':'Asia/Riyadh',
-  '(GMT+05:30) India — Kolkata':'Asia/Kolkata', '(GMT+00:00) United Kingdom — London':'Europe/London', '(GMT+01:00) Central Europe — Berlin':'Europe/Berlin',
-  '(GMT−05:00) Canada — Toronto':'America/Toronto', '(GMT−08:00) Canada — Vancouver':'America/Vancouver', '(GMT−05:00) US — New York':'America/New_York',
-  '(GMT−08:00) US — Los Angeles':'America/Los_Angeles', '(GMT+10:00) Australia — Sydney':'Australia/Sydney', '(GMT+08:00) Australia — Perth':'Australia/Perth',
-};
-/* The time zone a person works in (shared.jsx): their pick in the profile menu (kept in this
-   browser, by email), else Settings → Defaults'. Picking the Settings one clears the pick, so it
+/* The time zone a person works in (shared.jsx): their pick in the profile menu (kept with
+   the Organization, by email — the same on every computer since 2026-12-23), else Settings → Defaults'. Picking the Settings one clears the pick, so it
    follows Settings again. */
-let DEFAULT_TIME_ZONE = TIME_ZONES[0];
+const FIRST_TIME_ZONE = 'Asia/Karachi';
+let DEFAULT_TIME_ZONE = FIRST_TIME_ZONE;   // IANA names (timeZones.jsx zoneIdOf reads what was saved before)
 const myTimeZoneKey = () => String((ORG_REGISTRY.session && ORG_REGISTRY.session.email) || '').toLowerCase();
-const myTimeZone = () => (ORG_REGISTRY.timeZones || {})[myTimeZoneKey()] || DEFAULT_TIME_ZONE;
+const myTimeZone = () => zoneIdOf((ORG_REGISTRY.timeZones || {})[myTimeZoneKey()]) || DEFAULT_TIME_ZONE;
 function applyTimeZone(defaults){
-  DEFAULT_TIME_ZONE = (defaults && TIME_ZONE_IDS[defaults.timeZone]) ? defaults.timeZone : TIME_ZONES[0];
-  setAppTimeZone(TIME_ZONE_IDS[myTimeZone()]);
+  DEFAULT_TIME_ZONE = zoneIdOf(defaults && defaults.timeZone) || FIRST_TIME_ZONE;
+  setAppTimeZone(myTimeZone());
 }
 function chooseTimeZone(label, inCrm){
   if(label === myTimeZone()) return;
@@ -104,7 +92,7 @@ function chooseTimeZone(label, inCrm){
 const LANGUAGES  = ['English'];
 
 const DEFAULT_SETTINGS_DATA = () => ({
-  defaults: {timeZone:TIME_ZONES[0], language:LANGUAGES[0], currency:'AED'},
+  defaults: {timeZone:FIRST_TIME_ZONE, language:LANGUAGES[0], currency:'AED'},
   ...SAMPLE_PEOPLE_DATA(),   // users, seats, teams, presets (usersTeams.jsx)
   ...DEFAULT_DATA_MODEL(),   // objects, associations, properties (dataModel.jsx)
 });
@@ -833,7 +821,7 @@ function DefaultsSettings({data, setData}){
       {head((can || canRates) && actions)}
       {tab === 'region' && <ReadOnlySettings on={can}>
       <div style={{display:'flex', flexDirection:'column', gap:20}}>
-        <StField label="Time Zone" required><StSelect value={d.timeZone} options={TIME_ZONES} onChange={v=>set({timeZone:v})}/></StField>
+        <StField label="Time Zone" required><StSelect value={zoneIdOf(d.timeZone)} options={timeZoneOptions()} onChange={v=>set({timeZone:v})}/></StField>
         <StField label="Language" required><StSelect value={d.language} options={LANGUAGES} onChange={v=>set({language:v})}/></StField>
         {/* Working Days (2026-12-21, Mohsin; goals.jsx workingDaysOf): the weekdays a Calls target counts — at least one. */}
         <StField label="Working Days" required width="auto">
@@ -909,6 +897,6 @@ function CrmSettingsPage({pageId, data, setData, navigate, records, updateRecord
     target={target && target.page === pageId ? target : null} onTargetDone={onTargetDone}/>;
 }
 
-Object.assign(window, {openSettingsPage, companyTaskDefaults, officeMeetingsOf, TIME_ZONES, applyTimeZone, myTimeZone, chooseTimeZone, taskDueDefaults, personalSettingsOf, SearchableSelect, SETTINGS_PAGES, CrmSettingsPage, DEFAULT_SETTINGS_DATA, SettingsPage, SettingsTabsRow, StCta, StSecondary, StTextAction,
+Object.assign(window, {openSettingsPage, companyTaskDefaults, officeMeetingsOf, applyTimeZone, myTimeZone, chooseTimeZone, taskDueDefaults, personalSettingsOf, SearchableSelect, SETTINGS_PAGES, CrmSettingsPage, DEFAULT_SETTINGS_DATA, SettingsPage, SettingsTabsRow, StCta, StSecondary, StTextAction,
   StField, StSelect, StRadioCard, StModal, stTextB, stControl,
   useToolsPage, ToolHistoryTable, HistoryTable, toolEntry, withToolHistory, withPersonalHistory, toolProviderLabel, historyWhen});

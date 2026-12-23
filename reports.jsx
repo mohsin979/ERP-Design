@@ -4,7 +4,7 @@
    asked for was dropped the same day): "Ask Spring to generate reports" — the dashboard's Ask
    Spring box; a request opens the existing report closest to its words (reportForRequest; none
    close: it says so) — and, under it, See Existing Reports: a window (ReportPickerModal) with a
-   search and every report by group — Leads, Deals, Activities — then Shared with Me. A report
+   search and every report by group — Leads, Deals, Customers, Accounting (both 2026-12-23), Activities — then Shared with Me. A report
    opens as its headline figure, a chart and a grouped table (ReportPage): search and filters
    suited to its records (a lead report filters by Created Date, Owner, Lead Source, Type of Lead,
    Lead Status; a deal report by its dates, Owner, Pipeline, Deal Stage, Lost Reason; an activity
@@ -29,7 +29,12 @@
    or note for 30 days or more (by how long). Emails: sent only (opens and clicks aren't tracked
    yet). Deals Created vs Goal reads Settings → Goals' Deals Created targets (goals.jsx) for the
    goal period now running. Lost Reasons read the deal's Lost Reason. "Leads by Contact Type" was
-   dropped (it's Type of Lead, the lead's stage). */
+   dropped (it's Type of Lead, the lead's stage).
+   2026-12-23: Customers (by Stage, Owner, Pipeline, Month, without an owner), Accounting (Cash Received
+   by Owner and by Month — each payment recorded, by its payment date, the record's owner now, as the
+   dashboard's Cash Received; Unpaid Invoices by Owner — Sent and Outstanding) and Average Call
+   Duration by Rep (calls with a duration). Accounting counts only plans and invoices the viewer may
+   see (Payment Plans → View, Invoices → View), in the default currency. */
 
 /* ── Rows: one per record or activity, with the values reports group and filter by ─────────── */
 
@@ -59,8 +64,29 @@ function rptRecordRows(hub, object){
         open:!type || type === 'open', amount:toDefaultCurrency(r.amount, r.currency), lostReason:r.lostReason || '',
         closedAt:closed, closed:rptDay(closed), closeAt:close, close:rptDay(close)};
     }
+    if(object === 'customers'){ const pl = (data.pipelines || []).find(p => p.id === r.pipeline);
+      return {...base, pipeline:(pl && pl.label) || '', stage:stageLabelOf(data, r.pipeline, r.stage) || '', status:r.status || ''}; }
     return base;
   });
+}
+// Every payment recorded, and every unpaid invoice (Sent, Outstanding), on records whose Payment Plans / Invoices the viewer may see.
+const rptMoneyRow = (hub, object, record) => ({_rec:{object, record}, recordName:record.name || '—', object:HUB_NOUN[object], owner:rptOwner(record)});
+function rptPaymentRows(hub){
+  return (hub.accounting || []).flatMap(s => { const rec = s.recordId != null && hubRecord(hub, s.object, s.recordId);
+    if(!rec || !recordSeen(s.object, rec.id) || !paymentTermsCan('view', s.object, rec)) return [];
+    const cur = scheduleCurrency(s), base = rptMoneyRow(hub, s.object, rec);
+    // A refund is a row of its own, taken off on its own day (2026-12-23); it isn't counted as a payment.
+    const refunds = (s.refunds || []).map(x => { const at = rptDate(`${String(x.refundedOn).slice(0, 10)}T12:00:00`), i = (s.installments || []).find(y => y.id === x.instId) || {};
+      return {...base, id:x.id, name:`Refund · ${i.description || 'Payment'}`, plan:s.number || '', amount:-toDefaultCurrency(Number(x.amount) || 0, cur), paidAt:at, paid:rptDay(at), refund:true}; });
+    return (s.installments || []).flatMap(i => (i.payments || []).map(p => { const at = rptDate(`${String(p.paidOn).slice(0, 10)}T12:00:00`);
+      return {...base, id:p.id || `${s.id}-${i.id}`, name:i.description || 'Payment', plan:s.number || '', amount:toDefaultCurrency(Number(p.amount) || 0, cur), paidAt:at, paid:rptDay(at)}; })).concat(refunds); });
+}
+function rptInvoiceRows(hub){
+  const today = ymdOf(new Date());
+  return (hub.invoices || []).flatMap(v => { const st = invoiceStatusOf(v, today), rec = hubRecord(hub, v.object, v.recordId);
+    if(!['sent', 'outstanding'].includes(st) || !rec || !recordSeen(v.object, rec.id) || !toolCan(v.object, rec, 'invoices', 'view')) return [];
+    const issued = rptDate(`${v.issueDate}T12:00:00`), due = v.dueDate ? rptDate(`${v.dueDate}T12:00:00`) : null;
+    return [{...rptMoneyRow(hub, v.object, rec), id:v.id, name:v.number, plan:v.planNumber || '', amount:toDefaultCurrency(v.amount, v.currency), status:INVOICE_STATUS[st].label, issued:rptDay(issued), dueAt:due, due:rptDay(due)}]; });
 }
 // Every call, email, meeting, task and note the viewer may see, with the record it's on and who did it.
 function rptActivityRows(hub){
@@ -72,7 +98,7 @@ function rptActivityRows(hub){
     const due = a.type === 'task' ? rptDate(a.due) : null;
     return {id:a.id, _act:{object:e.object, record:e.record, act:a}, name:a.title || RPT_TYPE_LABEL[a.type], type:RPT_TYPE_LABEL[a.type], rep,
       recordName:e.record.name || '—', object:HUB_NOUN[e.object], at, date:rptDay(at),
-      outcome:a.type === 'call' ? (a.outcome || 'No outcome') : '', direction:a.direction || '',
+      outcome:a.type === 'call' ? (a.outcome || 'No outcome') : '', minutes:a.type === 'call' ? Number(a.durationMin) || 0 : 0, direction:a.direction || '',
       sent:a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !a.logged,
       dueAt:due, due:rptDay(due), completed:a.type === 'task' && !isTaskOpen(a), overdue:a.type === 'task' && isOverdue(a),
       held:a.type === 'meeting' && a.status !== 'cancelled' && a.status !== 'requested'};
@@ -88,7 +114,9 @@ const RPT_FILTERS = {
   contacts:() => [rptDateProp('created', 'Created Date'), rptSelect('owner', `${HUB_NOUN.contacts} Owner`), rptSelect('source', 'Lead Source'), rptSelect('stage', 'Type of Lead'), rptSelect('status', 'Lead Status')],
   deals:() => [rptDateProp('created', 'Created Date'), rptDateProp('close', 'Expected Close Date'), rptDateProp('closed', 'Actual Close Date'), rptSelect('owner', 'Deal Owner'),
     rptSelect('pipeline', 'Deal Pipeline'), rptSelect('stage', 'Deal Stage'), rptSelect('lostReason', 'Lost Reason')],
-  customers:() => [rptDateProp('created', 'Created Date'), rptSelect('owner', 'Customer Owner')],
+  customers:() => [rptDateProp('created', 'Created Date'), rptSelect('owner', 'Customer Owner'), rptSelect('pipeline', 'Customer Pipeline'), rptSelect('stage', 'Customer Stage')],
+  payments:() => [rptDateProp('paid', 'Payment Date'), rptSelect('owner', 'Owner'), rptSelect('object', 'Record Type')],
+  invoices:() => [rptDateProp('issued', 'Invoice Issue Date'), rptDateProp('due', 'Due Date'), rptSelect('owner', 'Owner'), rptSelect('status', 'Status'), rptSelect('object', 'Record Type')],
   activities:() => [rptDateProp('date', 'Activity Date'), rptSelect('rep', 'Rep'), rptSelect('type', 'Activity Type'), rptSelect('object', 'Record Type')],
   tasks:() => [rptDateProp('due', 'Due Date'), rptSelect('rep', 'Assigned To')],
 };
@@ -109,11 +137,11 @@ const rptAgeBucket = (r) => { if(!r.lastAt) return {key:'9', label:'No activity 
   const days = Math.floor((Date.now() - r.lastAt.getTime()) / RPT_DAY); const b = RPT_AGE_BUCKETS.find(x => days >= x.min && days <= x.max); return b ? {key:b.key, label:b.label} : null; };
 
 /* ── The reports ──────────────────────────────────────────────────────────────────────────────
-   source: 'contacts' | 'deals' | 'customers' | 'activities' | 'tasks'; where: which rows count;
+   source: 'contacts' | 'deals' | 'customers' | 'payments' | 'invoices' | 'activities' | 'tasks'; where: which rows count;
    by: the group of a row ('time' — by its `time` date, in the unit chosen); kind: 'count' (default),
-   'amount', 'rate' ({num, den, numLabel, denLabel}), 'goal', 'pivot' ({colOf}), 'list' (the
+   'amount', 'average' (of `minutes`), 'rate' ({num, den, numLabel, denLabel}), 'goal', 'pivot' ({colOf}), 'list' (the
    records themselves); headline: the figure above the chart. */
-const REPORT_GROUPS = [{id:'leads', icon:'leads', get label(){ return typePlural('contacts', 'Leads'); }}, {id:'deals', icon:'deals', label:'Deals'}, {id:'activities', icon:'activity', label:'Activities'}];
+const REPORT_GROUPS = [{id:'leads', icon:'leads', get label(){ return typePlural('contacts', 'Leads'); }}, {id:'deals', icon:'deals', label:'Deals'}, {id:'customers', icon:'customers', get label(){ return typePlural('customers', 'Customers'); }}, {id:'accounting', icon:'coins', label:'Accounting'}, {id:'activities', icon:'activity', label:'Activities'}];
 const won = (r) => r.stageType === 'won', lost = (r) => r.stageType === 'lost';
 const REPORTS = [
   // Leads
@@ -144,11 +172,22 @@ const REPORTS = [
   {id:'dealsOpenByPipeline', group:'deals', name:'Open Deals by Pipeline', source:'deals', where:(r) => r.open, by:(r) => r.pipeline || 'No Pipeline'},
   {id:'dealsByOwner', group:'deals', name:'Deals by Owner', source:'deals', by:(r) => r.owner || 'No Owner'},
   {id:'dealsNoClose', group:'deals', name:'Open Deals Without an Expected Close Date', source:'deals', where:(r) => r.open && !r.closeAt, kind:'list', headline:'total'},
+  // Customers
+  {id:'customersByStage', group:'customers', name:'Customers by Stage', source:'customers', by:(r) => r.pipeline ? `${r.pipeline} · ${r.stage || 'No stage'}` : (r.stage || 'No stage')},
+  {id:'customersByOwner', group:'customers', name:'Customers by Owner', source:'customers', by:(r) => r.owner || 'No Owner'},
+  {id:'customersByPipeline', group:'customers', name:'Customers by Pipeline', source:'customers', by:(r) => r.pipeline || 'No Pipeline'},
+  {id:'customersByMonth', group:'customers', name:'Customers Created by Month', source:'customers', by:'time', time:'createdAt', unit:'month'},
+  {id:'customersNoOwner', group:'customers', name:'Customers Without an Owner', source:'customers', where:(r) => !r.owner, kind:'list', headline:'total'},
+  // Accounting
+  {id:'cashByOwner', group:'accounting', name:'Cash Received by Owner', source:'payments', by:(r) => r.owner || 'No Owner', kind:'amount', headline:'amount'},
+  {id:'cashByMonth', group:'accounting', name:'Cash Received by Month', source:'payments', by:'time', time:'paidAt', unit:'month', kind:'amount', headline:'amount'},
+  {id:'invoicesUnpaid', group:'accounting', name:'Unpaid Invoices by Owner', source:'invoices', by:(r) => r.owner || 'No Owner', kind:'amount', headline:'amount'},
   // Activities
   {id:'actByDate', group:'activities', name:'Team Activities by Activity Date', source:'activities', where:(r) => !!r.rep, by:'time', time:'at', unit:'day'},
   {id:'actByRep', group:'activities', name:'Activities by Rep', source:'activities', where:(r) => !!r.rep, by:(r) => r.rep},
   {id:'callsByRep', group:'activities', name:'Calls by Rep', source:'activities', where:(r) => r.type === 'Call' && !!r.rep, by:(r) => r.rep},
   {id:'callOutcomes', group:'activities', name:'Call Outcomes by Rep', source:'activities', where:(r) => r.type === 'Call' && !!r.rep, by:(r) => r.rep, kind:'pivot', colOf:(r) => r.outcome},
+  {id:'callDuration', group:'activities', name:'Average Call Duration by Rep', source:'activities', where:(r) => r.type === 'Call' && !!r.rep && r.minutes > 0, by:(r) => r.rep, kind:'average', headline:'average'},
   {id:'tasksCompleted', group:'activities', name:'Tasks Completed', source:'tasks', where:(r) => r.completed, by:(r) => r.rep || 'Unassigned'},
   {id:'tasksOverdue', group:'activities', name:'Overdue Tasks', source:'tasks', where:(r) => r.overdue, by:(r) => r.rep || 'Unassigned'},
   {id:'meetingsByRep', group:'activities', name:'Meetings by Rep', source:'activities', where:(r) => r.type === 'Meeting' && !!r.rep, by:(r) => r.rep},
@@ -164,12 +203,13 @@ const reportById = (id) => REPORTS.find(r => r.id === id) || null;
 // "1,089 leads", "1 lead".
 const rptCount = (n, def) => `${n.toLocaleString('en-US')} ${rptNoun(def, n === 1 ? 1 : 2)}`;
 const isReportsPage = (id) => id === 'reports' || (typeof id === 'string' && id.startsWith('reports.'));
-const rptSourceObject = (src) => src === 'activities' || src === 'tasks' ? null : src;
+const rptSourceObject = (src) => ['contacts', 'deals', 'customers'].includes(src) ? src : null;
 
 /* Runs a report for the viewer: {rows (after search and filters), groups [{key, label, rows, …}],
    columns, headline}. `opt`: {search, filters, unit}. */
 function runReport(def, hub, opt = {}){
-  const src = def.source, raw = src === 'activities' ? rptActivityRows(hub) : src === 'tasks' ? rptActivityRows(hub).filter(r => r.type === 'Task') : rptRecordRows(hub, src);
+  const src = def.source, raw = src === 'activities' ? rptActivityRows(hub) : src === 'tasks' ? rptActivityRows(hub).filter(r => r.type === 'Task')
+    : src === 'payments' ? rptPaymentRows(hub) : src === 'invoices' ? rptInvoiceRows(hub) : rptRecordRows(hub, src);
   const filterProps = RPT_FILTERS[src]();
   let rows = raw.filter(r => !def.where || def.where(r));
   if(def.recent) rows = rows.filter(r => r.createdAt && Date.now() - r.createdAt.getTime() <= def.recent * RPT_DAY);
@@ -196,10 +236,16 @@ function runReport(def, hub, opt = {}){
   else groups.sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label));
   const noun = rptNoun(def, 2);
   if(def.kind === 'amount'){
-    groups = groups.map(g => ({...g, count:g.rows.length, value:g.rows.reduce((s, r) => s + (r.amount || 0), 0)}));
+    groups = groups.map(g => ({...g, count:g.rows.filter(r => !r.refund).length, value:g.rows.reduce((s, r) => s + (r.amount || 0), 0)}));
+    if(def.group === 'accounting' && def.by !== 'time') groups.sort((a, b) => b.value - a.value);   // the largest amount first
     const total = groups.reduce((s, g) => s + g.value, 0);
-    return {...result, groups, columns:[{key:'count', label:'Deals'}, {key:'value', label:`Amount (${defaultCurrency()})`, money:true}], chart:'value',
-      headline:{label:moneyText(total, defaultCurrency()), sub:`from ${bulkPlural(rows.length, 'deal')}`}};
+    return {...result, groups, columns:[{key:'count', label:noun.charAt(0).toUpperCase() + noun.slice(1)}, {key:'value', label:`Amount (${defaultCurrency()})`, money:true}], chart:'value',
+      headline:{label:moneyText(total, defaultCurrency()), sub:`from ${rptCount(rows.filter(r => !r.refund).length, def)}${rows.some(r => r.refund) ? `, less ${bulkPlural(rows.filter(r => r.refund).length, 'refund')}` : ''}`}};
+  }
+  if(def.kind === 'average'){
+    const avg = (l) => l.length ? Math.round(l.reduce((s, r) => s + r.minutes, 0) / l.length * 10) / 10 : 0;
+    groups = groups.map(g => ({...g, count:g.rows.length, value:avg(g.rows)})).sort((a, b) => b.value - a.value);
+    return {...result, groups, columns:[{key:'count', label:'Calls'}, {key:'value', label:'Average (min)'}], chart:'value', suffix:' min', headline:{label:`${avg(rows)} min`, sub:`from ${rptCount(rows.length, def)}`}};
   }
   if(def.kind === 'rate'){
     const rate = (n, d) => d ? Math.round(n / d * 1000) / 10 : 0;
@@ -220,8 +266,8 @@ function runReport(def, hub, opt = {}){
 }
 // What a report counts: "lead" / "leads", "deal", "activity", "task", "customer".
 function rptNoun(def, n){
-  const one = def.source === 'activities' ? (def.id === 'callsByRep' || def.id === 'callOutcomes' ? 'call' : def.id === 'meetingsByRep' ? 'meeting' : def.id === 'emailsSent' ? 'email' : 'activity')
-    : def.source === 'tasks' ? 'task' : String(HUB_NOUN[def.source] || def.source).toLowerCase();
+  const one = def.source === 'activities' ? (['callsByRep', 'callOutcomes', 'callDuration'].includes(def.id) ? 'call' : def.id === 'meetingsByRep' ? 'meeting' : def.id === 'emailsSent' ? 'email' : 'activity')
+    : {tasks:'task', payments:'payment', invoices:'invoice'}[def.source] ? {tasks:'task', payments:'payment', invoices:'invoice'}[def.source] : String(HUB_NOUN[def.source] || def.source).toLowerCase();
   return n === 1 ? one : one === 'activity' ? 'activities' : `${one}s`;
 }
 // Deals Created vs Goal: the goal period now running (Settings → Goals); each user's created deals against their target.
@@ -254,12 +300,12 @@ function rptLines(def, res, drill){
 }
 const rptGroupLabel = (def, res) => def.kind === 'goal' ? 'Rep' : def.by === 'time' ? ({day:'Day', week:'Week', month:'Month'})[res.unit] : def.source === 'activities' || def.source === 'tasks' ? (def.id === 'actByType' ? 'Activity Type' : 'Rep')
   : ({leadsBySource:'Lead Source', leadsByStage:'Type of Lead', leadsByJobTitle:'Job Title', leadsAssigned:'Owner', leadsByStatus:'Lead Status', dealsOpenByStage:'Deal Stage',
-      dealsLostReasons:'Lost Reason', dealsOpenByPipeline:'Deal Pipeline', leadsQuiet:'Last Activity', dealsQuiet:'Last Activity', customersQuiet:'Last Activity'})[def.id] || 'Owner';
+      dealsLostReasons:'Lost Reason', dealsOpenByPipeline:'Deal Pipeline', leadsQuiet:'Last Activity', dealsQuiet:'Last Activity', customersQuiet:'Last Activity', customersByStage:'Customer Stage', customersByPipeline:'Customer Pipeline'})[def.id] || 'Owner';
 // The columns of a report's records (drilled in, or a list report).
 function rptRecordColumns(def){
   const src = def.source;
   if(src === 'activities' || src === 'tasks') return [{key:'name', label:src === 'tasks' ? 'Task' : 'Activity', width:240}, {key:'type', label:'Type', width:110}, {key:'rep', label:src === 'tasks' ? 'Assigned To' : 'Rep', width:170},
-    {key:src === 'tasks' ? 'due' : 'date', label:src === 'tasks' ? 'Due Date' : 'Activity Date', width:150}, ...(def.id === 'callOutcomes' ? [{key:'outcome', label:'Outcome', width:150}] : []),
+    {key:src === 'tasks' ? 'due' : 'date', label:src === 'tasks' ? 'Due Date' : 'Activity Date', width:150}, ...(def.id === 'callOutcomes' ? [{key:'outcome', label:'Outcome', width:150}] : []), ...(def.id === 'callDuration' ? [{key:'minutes', label:'Duration (min)', width:140}] : []),
     {key:'recordName', label:'Record', width:200}, {key:'object', label:'Record Type', width:130}];
   const last = {key:'last', label:'Last Activity', width:150, text:(r) => r.lastAt ? rptDay(r.lastAt) : ''};
   if(src === 'contacts') return [{key:'name', label:'Full Name', width:220}, {key:'owner', label:`${HUB_NOUN.contacts} Owner`, width:180}, {key:'source', label:'Lead Source', width:140},
@@ -267,7 +313,9 @@ function rptRecordColumns(def){
   if(src === 'deals') return [{key:'name', label:'Deal Name', width:220}, {key:'owner', label:'Deal Owner', width:170}, {key:'pipeline', label:'Deal Pipeline', width:160}, {key:'stage', label:'Deal Stage', width:160},
     {key:'amount', label:`Deal Amount (${defaultCurrency()})`, width:170, money:true}, {key:'close', label:'Expected Close Date', width:170}, {key:'created', label:'Created Date', width:140},
     ...(def.id === 'dealsLostReasons' || def.id === 'dealsLostByRep' ? [{key:'lostReason', label:'Lost Reason', width:180}] : []), last];
-  return [{key:'name', label:'Customer Name', width:220}, {key:'owner', label:'Customer Owner', width:180}, {key:'created', label:'Created Date', width:140}, last];
+  if(src === 'payments' || src === 'invoices') return [{key:'name', label:src === 'invoices' ? 'Invoice' : 'Payment', width:170}, {key:'recordName', label:'Record', width:200}, {key:'object', label:'Record Type', width:130}, {key:'owner', label:'Owner', width:170},
+    {key:'amount', label:`Amount (${defaultCurrency()})`, width:150, money:true}, ...(src === 'invoices' ? [{key:'status', label:'Status', width:120}, {key:'issued', label:'Invoice Issue Date', width:160}, {key:'due', label:'Due Date', width:140}] : [{key:'paid', label:'Payment Date', width:150}]), {key:'plan', label:'Payment Plan', width:150}];
+  return [{key:'name', label:'Customer Name', width:220}, {key:'owner', label:'Customer Owner', width:180}, {key:'pipeline', label:'Customer Pipeline', width:180}, {key:'stage', label:'Customer Stage', width:170}, {key:'created', label:'Created Date', width:140}, last];
 }
 
 /* ── PDF: the report as a document (title, headline, chart, table) ─────────────────────────── */
@@ -316,7 +364,7 @@ async function reportAttachments(def, res, drill, {csv, pdf}, filtersText){
 function ReportChart({def, res, still}){
   const key = res.chart || 'count', groups = res.groups || [];
   if(!groups.length) return null;
-  const val = (g) => Number(g[key]) || 0, fmt = (g) => res.pct ? `${val(g)}%` : key === 'value' && !res.pct && def.kind === 'amount' ? moneyText(val(g), defaultCurrency()) : val(g).toLocaleString('en-US');
+  const val = (g) => Number(g[key]) || 0, fmt = (g) => res.pct ? `${val(g)}%` : key === 'value' && !res.pct && def.kind === 'amount' ? moneyText(val(g), defaultCurrency()) : `${val(g).toLocaleString('en-US')}${res.suffix || ''}`;
   const max = Math.max(1, ...groups.map(g => Math.max(val(g), def.kind === 'goal' ? (g.goal || 0) : 0)));
   if(def.by === 'time'){
     const shown = groups.slice(-24);
@@ -365,7 +413,7 @@ function sharedWithMe(data){
    then by how few of its own words the request left out. */
 const RPT_STOP = ['a', 'an', 'the', 'of', 'for', 'to', 'in', 'on', 'and', 'or', 'me', 'my', 'our', 'show', 'give', 'get', 'see', 'generate', 'create', 'make', 'report', 'each', 'every', 'all',
   'by', 'with', 'that', 'have', 'has', 'is', 'are', 'how', 'many', 'much', 'what', 'which', 'i', 'want', 'need', 'please', 'total', 'number', 'count', 'list', 'vs'];
-const RPT_ALIAS = {contact:'lead', representative:'rep', salesperson:'rep', sale:'rep', agent:'rep', consultant:'rep', user:'rep', owner:'rep', won:'win', closed:'close', lost:'loss', lose:'loss',
+const RPT_ALIAS = {contact:'lead', representative:'rep', salesperson:'rep', sale:'rep', agent:'rep', consultant:'rep', manager:'rep', case:'customer', outstanding:'unpaid', user:'rep', owner:'rep', won:'win', closed:'close', lost:'loss', lose:'loss',
   monthly:'month', weekly:'week', daily:'day', date:'day', unassigned:'assigned', target:'goal', revenue:'amount', value:'amount', inactive:'recent', stale:'recent', source:'source', reason:'reason',
   completed:'complete', completion:'complete', done:'complete', late:'overdue', conversion:'conversion', convert:'conversion', converted:'conversion', mail:'email', call:'call', meeting:'meeting'};
 const rptWords = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean)
@@ -470,7 +518,7 @@ function ReportPage({pageId, navigate}){
   const [picking, setPicking] = React.useState(false);
   const [pdfBusy, setPdfBusy] = React.useState(false);
   React.useEffect(() => { setSearch(share ? share.search || '' : ''); setFilters(share && share.filters ? share.filters : EMPTY_FILTERS()); setUnit(share && share.unit || def.unit || 'month'); setDrillKey(null); }, [pageId]);
-  const res = React.useMemo(() => runReport(def, hub, {search, filters, unit}), [def, hub.records, hub.activities, hub.data, search, filters, unit]);
+  const res = React.useMemo(() => runReport(def, hub, {search, filters, unit}), [def, hub.records, hub.activities, hub.accounting, hub.invoices, hub.data, search, filters, unit]);
   const drill = drillKey != null && res.groups ? res.groups.find(g => g.key === drillKey) || null : null;
   const filtersText = rptFiltersText(filters, res.filterProps);
   /* A report that lists records exports, downloads and sends only with that record type's Export tick

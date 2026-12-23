@@ -49,7 +49,8 @@
    connected with Send Real Emails on (2026-11-30, gmail.jsx): then every sent email goes out
    through it, keeps how that went (`delivery`, said under its content — EmailBody) and mail that
    comes in is added as received emails (`gmailId`, `threadId`; a reply joins its email by
-   `replyToId`). */
+   `replyToId`).
+    The composer keeps what was typed when it's closed (shared.jsx useFormDraft, 2026-12-23). */
 
 const emailFirstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 // {{first_name}} filled in for the person an email goes to.
@@ -418,9 +419,33 @@ function unsubscribeRecord(hub, object, id){
   if(hub.add) hub.add(object, rec.id, {type:'sequence', action:'unsubscribed', source:'client', by:'', sequenceName:names.join(', ') || 'Every sequence', reason:'Unsubscribe link'});
   return pending.length;
 }
-function EmailPreview({content, subject, unsubscribe}){
-  const html = unsubscribe ? withUnsubscribeLink(emailHtmlOf(content)) : emailHtmlOf(content);
+/* Preview As (2026-12-23): a template, a sequence's email or a workflow's, read as one of the records
+   the person may see would get it — the first name and every fetched property filled in from it,
+   blank where it has no value. No Record (to start with): the properties as chips. The pick stays for
+   the next preview while the page is open. → {fill(html), fillSubject(text), record, control}. */
+let PREVIEW_AS = '';
+function usePreviewAs(){
+  const hub = useRecordHub();
+  const [value, setValue] = React.useState(PREVIEW_AS);
+  const options = React.useMemo(() => !hub ? [] : [{value:'', label:'No Record'}, ...hubObjects().filter(recordTypeCan).flatMap(o => (hubSeen(hub)[o] || []).map(r => recordOption(r, {value:`${o}~${r.id}`, section:typePlural(o, o), at:{object:o, id:r.id}})))], [hub && hub.records]);
+  // The option carries its record's own id (a lead's is a number).
+  const at = value ? (options.find(o => o.value === value) || {}).at : null, object = at && at.object, record = at ? hubRecord(hub, at.object, at.id) : null;
+  const ctx = record ? {object, record, records:hubSeen(hub), data:hub.data} : null, person = record && (hubRecordPerson(hub, object, record.id) || record);
+  const named = (v) => record ? fillFirstName(v, person) : v;
+  return {record, fill:(html) => fillEmailTokens(named(html), ctx), fillSubject:(text) => fillSubjectTokens(named(text), ctx),
+    control:!hub ? null : <div style={{display:'flex', alignItems:'center', gap:12}}>
+      <span style={{fontSize:12.5, color:T.gray600, whiteSpace:'nowrap'}}>Preview As</span>
+      <div style={{flex:1, minWidth:0}}><SearchableSelect value={record ? value : ''} options={options} placeholder="No Record" searchPlaceholder="Search leads, deals and customers" onChange={(v)=>{ PREVIEW_AS = v || ''; setValue(v || ''); }}/></div>
+    </div>};
+}
+// `previewAs`: with Preview As above it (templates, sequences); the composer's email already has its record.
+function EmailPreview({content, subject, unsubscribe, previewAs}){
+  const as = usePreviewAs(), own = previewAs ? as : null;
+  const plain = unsubscribe ? withUnsubscribeLink(emailHtmlOf(content)) : emailHtmlOf(content);
+  const html = own && plain ? own.fill(plain) : plain;
+  if(own && subject) subject = own.fillSubject(subject);
   return <>
+    {own && own.control}
     {subject !== undefined && <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}><span style={{color:T.attioMuted}}>Subject&nbsp;&nbsp;</span>{subject || '—'}</div>}
     {html ? <EmailHtmlFrame html={html}/> : <div style={{fontSize:13, color:T.attioMuted, padding:'8px 0'}}>No HTML file yet</div>}
     {content.format === 'simple' && <EmailAttachmentList list={content.attachments}/>}
@@ -520,28 +545,30 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
   /* A reply goes back to whoever wrote: an email the team sent is answered to its recipients (and
      its Cc), one received to the record's address; a forward starts with no one. */
   const replyAddress = replyTo && replyTo.direction === 'sent' && (replyTo.to || []).find(x => EMAIL_ADDRESS.test(String(x).trim()));
+  // Typed and closed: kept (shared.jsx useFormDraft) — per record and what it answers or changes; not an email to many.
+  const kept = useFormDraft(many ? null : ['email', object || '', id ?? '', (replyTo || {}).id || '', forward ? `fw${forward.id}` : '', edit ? `ed${edit.id}` : '', resend ? `rs${resend.id}` : '', draft ? JSON.stringify(draft) : ''].join('|'));
   const src = edit || resend;   // the email being changed: a scheduled one, or a failed one to resend
-  const [to, setTo] = React.useState(() => src ? (src.to || [])[0] || '' : forward ? '' : replyAddress || (person && person.email) || '');
-  const [cc, setCc] = React.useState(() => src ? (src.cc || []).join(', ') : replyTo && (replyTo.cc || []).length ? replyTo.cc.join(', ') : ''), [bcc, setBcc] = React.useState(() => src ? (src.bcc || []).join(', ') : '');
-  const [templateId, setTemplateId] = React.useState(() => (src && src.templateId) || '');
+  const [to, setTo] = useDraftState(kept, 'to', () => src ? (src.to || [])[0] || '' : forward ? '' : replyAddress || (person && person.email) || '');
+  const [cc, setCc] = useDraftState(kept, 'cc', () => src ? (src.cc || []).join(', ') : replyTo && (replyTo.cc || []).length ? replyTo.cc.join(', ') : ''), [bcc, setBcc] = useDraftState(kept, 'bcc', () => src ? (src.bcc || []).join(', ') : '');
+  const [templateId, setTemplateId] = useDraftState(kept, 'templateId', () => (src && src.templateId) || '');
   // `draft` ({subject, body}): an email started for the person — Spring's draft from My Day (myDay.jsx) — theirs to change before it goes.
-  const [subject, setSubject] = React.useState(() => src ? src.title || '' : draft && draft.subject && !base ? draft.subject : base ? `${forward ? 'Fwd' : 'Re'}: ${String(base.title || '').replace(/^(Re|Fwd):\s*/i, '')}` : '');
+  const [subject, setSubject] = useDraftState(kept, 'subject', () => src ? src.title || '' : draft && draft.subject && !base ? draft.subject : base ? `${forward ? 'Fwd' : 'Re'}: ${String(base.title || '').replace(/^(Re|Fwd):\s*/i, '')}` : '');
   /* A new email (Simple Text Body); a forward carries the message under it —
      who sent it, when, its subject, the message as written and its attachments. */
   const forwarded = React.useMemo(() => !forward ? '' : sanitizeRichText(`<p>---------- Forwarded message ----------</p>`
     + `<p>From: ${forward.direction === 'received' ? (person && (person.name || person.email)) || 'Client' : forward.by || CURRENT_USER.name}<br>`
     + `Date: ${fmtActStamp(new Date(forward.at))}<br>Subject: ${String(forward.title || '').replace(/[<>]/g, '')}</p>`
     + (forward.html ? forward.html : richHtmlOf(forward.body || ''))), []);
-  const [content, setContent] = React.useState(() => {
+  const [content, setContent] = useDraftState(kept, 'content', () => {
     // An email being edited: its content as written (`content`, kept since 2026-11-18), else rebuilt from what it keeps.
     if(src) return editContentOf(src, hub.data);
     const c = draft && draft.body ? {...newEmailContent(), body:draft.body} : newEmailContent();
     return forward ? {...c, body:c.body + forwarded, attachments:[...(c.attachments || []), ...(forward.attachments || [])]} : c;
   });
-  const [scheduling, setScheduling] = React.useState(!!edit);
+  const [scheduling, setScheduling] = useDraftState(kept, 'scheduling', !!edit);
   const editWhen = edit && zonedParts(new Date(edit.scheduledFor || edit.at)), pad2 = (n) => String(n).padStart(2, '0');
-  const [date, setDate] = React.useState(() => editWhen ? `${editWhen.y}-${pad2(editWhen.m + 1)}-${pad2(editWhen.d)}` : ymdOf(new Date(Date.now() + 86400000)));
-  const [time, setTime] = React.useState(() => editWhen ? `${pad2(editWhen.h)}:${pad2(editWhen.mi)}` : '09:00');
+  const [date, setDate] = useDraftState(kept, 'date', () => editWhen ? `${editWhen.y}-${pad2(editWhen.m + 1)}-${pad2(editWhen.d)}` : ymdOf(new Date(Date.now() + 86400000)));
+  const [time, setTime] = useDraftState(kept, 'time', () => editWhen ? `${pad2(editWhen.h)}:${pad2(editWhen.mi)}` : '09:00');
   const [error, setError] = React.useState('');
   // A record picked here fills in its email.
   const firstTarget = React.useRef(true);
@@ -563,6 +590,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
   const named = (v) => target.id != null ? filledFor(v, target, person) : v;
   const validTo = EMAIL_ADDRESS.test(to.trim());
   const ready = (many ? reach.length > 0 : target.id != null && validTo) && emailListValid(cc) && emailListValid(bcc) && !!subject.trim() && emailContentReady(content);
+  const closeSent = (...a) => { if(kept) kept.leave = true; onClose(...a); };
   const send = (later) => {
     if(!ready) return;
     if(!many){ const rec = target.id != null ? (hub.records[target.object] || []).find(x => String(x.id) === String(target.id)) : null;
@@ -588,7 +616,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
       const skipped = many.length - reach.length;
       hub.toast(`Email ${later ? 'scheduled for' : 'sent to'} ${bulkPlural(reach.length, manyNoun)}${skipped ? ` · ${skipped} skipped` : ''}`);
       if(onSent) onSent();
-      return onClose(later ? 'scheduled' : 'sent');
+      return closeSent(later ? 'scheduled' : 'sent');
     }
     if(resend){
       // The failed email itself, sent again as it now reads — its failure kept, the record following it.
@@ -599,7 +627,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
       hub.update(target.object, target.id, resend.id, {...changed, at:sentAt, scheduledFor:null, delivery:null, deliveryTry:(resend.deliveryTry || 0) + 1, failures:[...(resend.failures || []), failure]});
       const {released} = resendFollowUps(hub, target.object, target.id, resend, to.trim(), sentAt);
       hub.toast(released ? `Email resent · ${bulkPlural(released, 'held email')} scheduled again` : 'Email resent');
-      return onClose('sent', resend.id, target);
+      return closeSent('sent', resend.id, target);
     }
     if(edit){
       // The scheduled email itself, changed — still scheduled, or sent now.
@@ -609,21 +637,22 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
       if(seq && seq.unsubscribe) changed.html = withUnsubscribeLink(changed.html, target);
       hub.update(target.object, target.id, edit.id, {...changed, ...(later ? {} : {at:new Date(), scheduledFor:null})});
       hub.toast(later ? 'Email updated' : 'Email sent');
-      return onClose(later ? 'scheduled' : 'sent', edit.id, target);
+      return closeSent(later ? 'scheduled' : 'sent', edit.id, target);
     }
     hub.add(target.object, target.id, emailOf(newIdOf, to.trim(), person, target));
     hub.toast(later ? 'Email scheduled' : 'Email sent');
-    onClose(later ? 'scheduled' : 'sent', newIdOf, target);
+    closeSent(later ? 'scheduled' : 'sent', newIdOf, target);
   };
   return (
-    <CreatePanelFrame title={title || (replyTo ? 'Reply' : forward ? 'Forward' : 'Add Email')} onClose={()=>onClose()} placement={placement} width={EMAIL_PANEL_W} flush zIndex={zIndex}
+    <CreatePanelFrame title={title || (replyTo ? 'Reply' : forward ? 'Forward' : 'Add Email')} onClose={()=>{ if(kept) kept.leave = false; onClose(); }} placement={placement} width={EMAIL_PANEL_W} flush zIndex={zIndex}
       top={!fixed && !many && <CreateRecordField value={target} onChange={setTarget}/>}
       actions={<>
-        <StSecondary label="Cancel" onClick={()=>onClose()}/>
+        <StSecondary label="Cancel" onClick={()=>{ if(kept) kept.leave = true; onClose(); }}/>
         {!resend && <StSecondary label={scheduling ? 'Send Now Instead' : 'Schedule'} onClick={()=>{ setScheduling(s => !s); setError(''); }}/>}
         <StCta label={resend ? 'Resend' : scheduling ? (edit ? 'Save Changes' : 'Schedule Send') : 'Send'} disabled={!ready} onClick={()=>send(!resend && scheduling)}/>
       </>}>
       <EmailSplit form={<>
+        <DraftLine draft={kept}/>
         <Field label="To" required>{many
           ? <div aria-label="To" style={{...fieldText, background:T.pageBg, color:T.gray600, cursor:'default'}}>
               {bulkPlural(reach.length, manyNoun)}{many.length - reach.length ? ` · ${many.length - reach.length} skipped` : ''}</div>
@@ -729,5 +758,5 @@ function EmailThreadView({thread, open: openId, contact}){
   );
 }
 
-Object.assign(window, {SubjectField, fillSubjectTokens, withUnsubscribeLink, unsubscribeRecord, useFileView, fillEmailTokens, emailTokenHtml, withSenderSignature, FetchPropertyModal, EmailComposer, emailListValid, emailCopiesOf, EmailListInput, fillFirstName, EMAIL_FORMATS, emailFormatLabel, emailSignatureOf, signatureEmailHtml, emailHtmlOf, emailTextOf, newEmailContent,
+Object.assign(window, {usePreviewAs, SubjectField, fillSubjectTokens, withUnsubscribeLink, unsubscribeRecord, useFileView, fillEmailTokens, emailTokenHtml, withSenderSignature, FetchPropertyModal, EmailComposer, emailListValid, emailCopiesOf, EmailListInput, fillFirstName, EMAIL_FORMATS, emailFormatLabel, emailSignatureOf, signatureEmailHtml, emailHtmlOf, emailTextOf, newEmailContent,
   switchEmailFormat, emailContentReady, emailContentToSave, templateContentOf, EmailAttachmentList, EmailContentFields, EmailPreview, EmailSplit, EMAIL_PANEL_W, emailFirstName, emailSubjectKey, emailThreadsOf, emailThreadOf, threadedEmailRows, EmailHtmlFrame, EmailBody, EmailThreadView});

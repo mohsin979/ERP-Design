@@ -12,10 +12,11 @@
                    under them. One quiet line says why ("Strong fit · UAE, Operations Manager",
                    "Form incomplete"). Last, under "Not answered": leads called twice or more with
                    no answer — the lowest priority.
-     Follow-ups  — their tasks due today, then the overdue ones (latest first), then Spring's reminders: a contacted lead or
-                   an open deal of theirs with nothing since for 3 days or more (up to 30 — older
-                   isn't today's work) and no open task. A reminder has Call and Add Task (a task
-                   "Follow up with …", due today — then it's a task, not a reminder).
+     Follow-ups  — their tasks due today (with their time), then the overdue ones (the longest overdue
+                   first — 2026-12-23), then No next task: a contacted lead still open or an open deal
+                   with nothing to come — no open task, meeting or scheduled email — from the day
+                   after they were last in touch. It has Call and Add Task (a task "Follow up with …",
+                   due today — then it's a task).
      Contacted   — every contacted lead and open deal they own, latest contact first; a person
                    shows once — as their deal when they have one, else as the lead.
 
@@ -39,7 +40,7 @@
    the page's own Layout Settings (myDayConfig), Today — the daily calendar (MyDayCalendar) — and No
    Response (myDayNoResponse); each widget has its coloured mark (MYDAY_ICONS). */
 
-const MYDAY_TRIES = 2, MYDAY_QUIET_DAYS = 3, MYDAY_STALE_DAYS = 30, MYDAY_DAY = 86400000;
+const MYDAY_TRIES = 2, MYDAY_STALE_DAYS = 30, MYDAY_DAY = 86400000;
 const MYDAY_UNANSWERED = /no answer|voicemail|disconnected/i;
 const MYDAY_SIGNAL_DAYS = 7, MYDAY_REPLY_DAYS = 3;   // a signal's window; a reply is fresh for three days
 const leadTries = (acts) => (acts || []).filter(a => a.type === 'call' && MYDAY_UNANSWERED.test(a.outcome || '')).length;
@@ -127,13 +128,16 @@ function myDayLists(hub, me){
   const leads = (R.contacts || []).filter(mine), deals = (R.deals || []).filter(mine);
   const linked = (list, lead) => (list || []).some(x => contactIdsOf(x).some(i => sameId(i, lead.id)));
   const stageOf = (d) => stageLabelOf(hub.data, d.pipeline, d.stage) || '';
+  const openLead = (x) => { if(x.object !== 'contacts') return true; const t = recordStageType('contacts', x.record); return !t || t === 'open'; };
   const openDeal = (d) => { const t = recordStageType('deals', d); return !t || t === 'open'; };
   const now = Date.now(), days = (t) => Math.floor((now - t) / MYDAY_DAY);
-  const hasOpenTask = (acts) => acts.some(a => a.type === 'task' && isTaskOpen(a));
+  // Something still to come with them: an open task, a meeting or an email already scheduled.
+  const hasNext = (acts) => (acts || []).some(a => (a.type === 'task' && isTaskOpen(a)) || (a.type === 'email' && a.status === 'scheduled')
+    || (a.type === 'meeting' && a.status !== 'cancelled' && a.status !== 'declined' && new Date(a.scheduledFor || a.at).getTime() > now));
 
   /* Spring's order, its "Strong fit" reasons, its reminders and signals are Spring features (2026-12-01,
      decision 16): with Spring off for the person, To Contact is newest first with no reasons, and
-     Follow-ups is their tasks only. */
+     Follow-ups is their tasks and who has no next task (a fact, not Spring's). */
   const spring = springCan();
   // To Contact
   const profile = spring ? springProfile(R.contacts, R.customers) : null;
@@ -166,15 +170,19 @@ function myDayLists(hub, me){
   const contacted = [...dealRows, ...leadRows].sort((a, b) => b.at - a.at)
     .map(x => ({...x, sub:[happened(x.acts, x.touch), x.at ? myDayDate(x.at) : ''].filter(Boolean).join(' · ')}));
 
-  // Follow-ups: my tasks due by the end of today, then Spring's reminders.
+  // Follow-ups: my tasks due by the end of today, then everyone with no next task.
   const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999);
   const tasks = hubActivities(hub, 'task').filter(e => e.act.assignee === me.name && isTaskOpen(e.act) && e.act.due && new Date(e.act.due) <= endOfToday)
-    // Today's first, then the overdue ones — the latest first.
-    .sort((x, y) => (isOverdue(x.act) - isOverdue(y.act)) || (isOverdue(x.act) ? new Date(y.act.due) - new Date(x.act.due) : new Date(x.act.due) - new Date(y.act.due)))
-    .map(e => ({key:`t${e.act.id}`, kind:'task', entry:e, name:e.act.title || 'Task', overdue:isOverdue(e.act),
-      lead:isOverdue(e.act) ? `Overdue · ${myDayDate(e.act.due)}` : 'Due today', sub:e.record.name || ''}));
+    // Today's first, at their time (one with no time after them), then the overdue ones — the longest overdue first (2026-12-23), with the time they were due.
+    .sort((x, y) => (isOverdue(x.act) - isOverdue(y.act)) || (isOverdue(x.act) ? 0 : !!y.act.dueTime - !!x.act.dueTime) || new Date(x.act.due) - new Date(y.act.due))
+    .map(e => { const time = e.act.dueTime ? `, ${fmtActTime(new Date(e.act.due))}` : '';
+      return {key:`t${e.act.id}`, kind:'task', entry:e, name:e.act.title || 'Task', overdue:isOverdue(e.act),
+        lead:isOverdue(e.act) ? `Overdue · ${myDayDate(e.act.due)}${time}` : `Due today${time}`, sub:e.record.name || ''}; });
+  /* No next task (2026-12-23; it was a reminder after 3 to 30 quiet days with no open task): a contacted
+     lead still open, or an open deal, with nothing scheduled — from the day after they were last in
+     touch, so today's calls don't come straight back. The most recent first. */
   const reminders = contacted.map(x => { const last = myDayLast(x.acts) || x.at, quiet = last ? days(last) : 0;
-    return quiet >= MYDAY_QUIET_DAYS && quiet <= MYDAY_STALE_DAYS && !hasOpenTask(x.acts) ? {key:`r${x.key}`, kind:'reminder', object:x.object, record:x.record, quiet, sub:`No contact for ${quiet} days`} : null; })
+    return quiet >= 1 && !hasNext(x.acts) && openLead(x) ? {key:`r${x.key}`, kind:'reminder', object:x.object, record:x.record, quiet, lead:'No next task', sub:`Last activity ${quiet === 1 ? 'yesterday' : `${quiet.toLocaleString('en-US')} days ago`}`} : null; })
     .filter(Boolean).sort((a, b) => a.quiet - b.quiet);
   /* Spring's signals — something happened, or didn't, on one of my records that today's work should
      answer (not on a lead still in To Contact: it's there already). One per record, the first found:
@@ -202,7 +210,7 @@ function myDayLists(hub, me){
     if(r && d >= MYDAY_SIGNAL_DAYS && d <= MYDAY_STALE_DAYS && (myDayLast(actsOf(q.object, r.id)) || 0) <= t + 3600000) signal(q.object, r, {signal:'quoteQuiet', lead:'Quote not answered', sub:`Sent ${d} days ago`, quote:q, at:t}); });
   const signalRows = [...signals.values()].sort((a, b) => b.at - a.at);
   // Today's tasks, then the signals (they're about now), then the overdue tasks, then the reminders.
-  if(!spring) return {toContact, followUps:[...tasks.filter(x => !x.overdue), ...tasks.filter(x => x.overdue)], contacted};
+  if(!spring) return {toContact, followUps:[...tasks.filter(x => !x.overdue), ...tasks.filter(x => x.overdue), ...reminders], contacted};
   return {toContact, followUps:[...tasks.filter(x => !x.overdue), ...signalRows, ...tasks.filter(x => x.overdue), ...reminders.filter(x => !signals.has(`${x.object}:${x.record.id}`))], contacted};
 }
 
@@ -419,7 +427,7 @@ function MyDayWidget({hub, title = 'My Day'}){
         {MYDAY_TABS.map(t => { const on = t.id === tab;
           return <button key={t.id} type="button" role="radio" aria-checked={on} onClick={()=>setTab(t.id)}
             style={{height:30, padding:'0 12px', borderRadius:9, border:'none', background: on ? '#fff' : 'transparent', boxShadow: on ? '0 1px 2px rgba(16,24,40,.10)' : 'none', color: on ? T.attioText : T.gray600,
-              fontSize:12.5, fontWeight: on ? 600 : 500, fontFamily:'inherit', cursor:'pointer', display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap', transition:'background var(--hof-fast) var(--hof-out)'}}>
+              fontSize:12.5, fontWeight:500, fontFamily:'inherit', cursor:'pointer', display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap', transition:'background var(--hof-fast) var(--hof-out)'}}>
             {t.label}<span style={{fontVariantNumeric:'tabular-nums', fontWeight:500, color: on ? T.attioMuted : T.attioFaint}}>{lists[t.id].length.toLocaleString('en-US')}</span></button>; })}
       </div>
       {page.long && <DashSearch value={page.query} onChange={page.setQuery} placeholder="Search"/>}
@@ -451,7 +459,7 @@ function MyDayList({title, items, textOf, empty, row, icon, children}){
   );
 }
 // Each widget's mark (dashboard.jsx DashWidgetCard `icon`): its icon, in its own colour.
-const MYDAY_ICONS = {taggedNotes:{name:'notepad', color:'#E8912D'}, myDay:{name:'home', color:'#7C5CFC'}, commission:{name:'coins', color:'#12A150'}, calendar:{name:'calendar', color:'#2F6BFF'}, meetings:{name:'videoCamera', color:'#2F6BFF'},
+const MYDAY_ICONS = {myCases:{name:'customers', color:'#2F6BFF'}, taggedNotes:{name:'notepad', color:'#E8912D'}, myDay:{name:'home', color:'#7C5CFC'}, commission:{name:'coins', color:'#12A150'}, calendar:{name:'calendar', color:'#2F6BFF'}, meetings:{name:'videoCamera', color:'#2F6BFF'},
   payments:{name:'quote', color:'#E8912D'}, noResponse:{name:'envelope', color:'#E5486A'}};
 // The person's meetings today: the ones they set up, and the ones on records they own — earliest first.
 function MyDayMeetings({hub, me}){
@@ -728,9 +736,11 @@ function MyDayCallNext({hub}){
   );
 }
 
+/* My Cases (2026-12-23; myCases.jsx) is the case manager's, in the place My Day has for a sales
+   professional: each has only theirs (Edit Permissions → My Day → Widgets). */
 /* ── My Day's own widgets (2026-11-20) ── in Layout Settings with Work Trail and the Personal dashboard
    widgets (myDayWidgetCatalog). My Calendar lists the meetings, so Meetings Today starts hidden. */
-const MYDAY_WIDGETS = [{id:'timeClock', label:'Time Clock', width:1}, {id:'myDay', label:'My Day', width:2}, {id:'calendar', label:'My Calendar', width:1}, {id:'commission', label:'Commission', width:1, money:true},
+const MYDAY_WIDGETS = [{id:'timeClock', label:'Time Clock', width:1}, {id:'myCases', label:'My Cases', width:2}, {id:'myDay', label:'My Day', width:2}, {id:'calendar', label:'My Calendar', width:1}, {id:'commission', label:'Commission', width:1, money:true},
   {id:'noResponse', label:'No Response', width:1}, {id:'payments', label:'Payments Due', width:1, money:true}, {id:'meetings', label:'Meetings Today', width:1, hidden:true},
   {id:'taggedNotes', label:'Tagged Notes', width:1, hidden:true}];   // Tagged Notes shows itself while there's a tag to open (MyDayPage)
 /* ── My Day's layout (2026-11-26, Mohsin) ── My Day stays as it was, and its Layout Settings also offer
@@ -759,6 +769,8 @@ function myDayConfig(raw, kpiOffer, widgetOffer){
   const savedW = ((raw && raw.widgets) || []).filter(w => widgetOffer.some(d => d.id === w.id)).map(w => ({id:w.id, hidden:!!w.hidden, ...(w.hiddenAt ? {hiddenAt:w.hiddenAt} : {})}));
   // Work Trail: first, shown — unless a layout from before had none of the day's numbers.
   const trail = savedW.some(w => w.id === MYDAY_WORK_TRAIL.id) ? [] : widgetOffer.some(d => d.id === MYDAY_WORK_TRAIL.id) ? [{id:MYDAY_WORK_TRAIL.id, hidden: !!old && !old.some(id => id.startsWith('day:'))}] : [];
+  // My Cases (2026-12-23), on a layout saved before it: beside the Time Clock, not at the end.
+  if(savedW.length && widgetOffer.some(d => d.id === 'myCases') && !savedW.some(w => w.id === 'myCases')) savedW.splice(savedW.findIndex(w => w.id === 'timeClock') + 1, 0, {id:'myCases', hidden:false});
   const rest = widgetOffer.filter(d => d.id !== MYDAY_WORK_TRAIL.id && !savedW.some(w => w.id === d.id)).map(d => ({id:d.id, hidden:!!d.hidden}));
   return {v:2, kpis, widgets:[...trail, ...savedW, ...rest]};
 }
@@ -796,29 +808,39 @@ function MyDaySettingsModal({config, kpiOffer, widgetOffer, widgetOk, onApply, o
     </SettingsModalShell>
   );
 }
-/* ── Tagged Notes (2026-11-23) ── the notes and replies that tag the person and that they haven't
-   opened yet (`openedAt` on their own mention), newest first. Opening one (the record, on its
-   Notes) takes it off. The widget is hidden to start with and shows itself while there's something
+/* ── Tagged Notes (2026-11-23) ── the notes and replies that tag the person, newest first (today's
+   on top), each until they answer it — a reply of theirs on that note since — or mark it done
+   (`doneAt` on their own mention; since 2026-12-23: it left as soon as it was opened, answered or
+   not; ones opened before then stay off). `openedAt` is still kept. The widget is hidden to start with and shows itself while there's something
    in it; hidden in Layout Settings, it stays away until someone tags them again. */
+const TAGGED_UNTIL_ANSWERED = '2026-12-23';
 function myTaggedNotes(hub, me){
-  const out = [], mine = (list) => (list || []).find(m => m.userId === me.id && !m.openedAt), time = (m, a) => new Date(m.at || a.at).getTime() || 0;
+  const time = (m, a) => new Date(m.at || a.at).getTime() || 0, today = ymdOf(new Date());
+  const out = [], mine = (list) => (list || []).find(m => m.userId === me.id && !m.doneAt && !(m.openedAt && m.openedAt < TAGGED_UNTIL_ANSWERED));
+  const answered = (a, t) => (a.replies || []).some(r => r.by === me.name && (new Date(r.at).getTime() || 0) > t);
+  const whenOf = (t) => ymdOf(new Date(t)) === today ? `Today, ${fmtActTime(new Date(t))}` : myDayDate(t);
   hubActivities(hub, 'note').forEach(({object, record, act:a}) => {
     if(!toolCan(object, record, 'notes', 'view')) return;
     const m = mine(a.mentions);
-    if(m) out.push({key:a.id, object, record, note:a, by:m.by || a.by || '', at:time(m, a), text:richTextPlain(a.body)});
-    (a.replies || []).forEach(r => { const rm = mine(r.mentions); if(rm) out.push({key:`${a.id}:${r.id}`, object, record, note:a, reply:r, by:rm.by || r.by || '', at:time(rm, r), text:richTextPlain(r.body)}); });
+    if(m && !answered(a, time(m, a))) out.push({key:a.id, object, record, note:a, by:m.by || a.by || '', at:time(m, a), when:whenOf(time(m, a)), opened:!!m.openedAt, text:richTextPlain(a.body)});
+    (a.replies || []).forEach(r => { const rm = mine(r.mentions); if(rm && !answered(a, time(rm, r))) out.push({key:`${a.id}:${r.id}`, object, record, note:a, reply:r, by:rm.by || r.by || '', at:time(rm, r), when:whenOf(time(rm, r)), opened:!!rm.openedAt, text:richTextPlain(r.body)}); });
   });
   return out.sort((x, y) => y.at - x.at);
 }
-function openTaggedNote(hub, me, x){
-  const stamp = (list) => (list || []).map(m => m.userId === me.id && !m.openedAt ? {...m, openedAt:new Date().toISOString()} : m);
+// `key`: 'openedAt' (seen) or 'doneAt' (off the list) on the person's own mention.
+function stampTaggedNote(hub, me, x, key){
+  const stamp = (list) => (list || []).map(m => m.userId === me.id && !m[key] ? {...m, [key]:new Date().toISOString()} : m);
   hub.update(x.object, x.record.id, x.note.id, x.reply ? {replies:(x.note.replies || []).map(r => r.id === x.reply.id ? {...r, mentions:stamp(r.mentions)} : r)} : {mentions:stamp(x.note.mentions)});
+}
+function openTaggedNote(hub, me, x){
+  stampTaggedNote(hub, me, x, 'openedAt');
   hub.openRecord(x.object, x.record.id, undefined, 'notes');
 }
 function MyDayTaggedNotes({hub, me, items}){
   return <MyDayList title="Tagged Notes" icon={MYDAY_ICONS.taggedNotes} items={items} textOf={(x) => `${x.record.name} ${x.by} ${x.text}`} empty="No tagged notes"
     row={(x) => <MyDayRow key={x.key} avatar={<RecordAvatar name={x.by || x.record.name} size={34}/>} name={x.record.name} onOpen={()=>openTaggedNote(hub, me, x)}
-      lead={`${x.by || 'Someone'} tagged you${x.reply ? ' in a reply' : ''}`} sub={x.text} actions={[{icon:'notepad', label:'Open', onClick:()=>openTaggedNote(hub, me, x)}]}/>}/>;
+      lead={`${x.by || 'Someone'} tagged you${x.reply ? ' in a reply' : ''}`} leadTone={x.opened ? T.attioMuted : undefined} sub={`${x.when} · ${x.text}`}
+      actions={[{icon:'reply', label:'Reply', onClick:()=>openTaggedNote(hub, me, x)}, {icon:'check', label:'Mark as Done', onClick:()=>stampTaggedNote(hub, me, x, 'doneAt')}]}/>}/>;
 }
 /* My Day's shared layouts, published from Settings → Layout Settings → My Day (2026-12-21, Mohsin; for
    a few hours the same day from a My Day Layout button in the Dashboard's Layout Settings): the
@@ -874,7 +896,7 @@ function MyDayPage({hub, renderKpis, renderDashWidget, preview}){
   // Layout Settings edits the layout picked in it: their own, the one for Everyone or one for Teams & People.
   const layoutEd = useLayoutEditor({place:'myDayLayout', part:'myDay', startOwn:true, own:{get:() => ownLayout, set:saveOwn}, keep:(next, stored) => myDayKeepUnseen(next, stored, kpiOffer, widgetOffer),
     prep:(v) => { const c = myDayConfig(v, kpiOffer, widgetOffer); return {...c, widgets:c.widgets.map(w => w.id === 'taggedNotes' ? {...w, hidden:!tagShown} : w)}; }});
-  const render = {timeClock:() => <DashTimeClock hub={hub}/>, myDay:() => <MyDayWidget hub={hub}/>, calendar:() => <MyDayCalendar hub={hub} me={me}/>, commission:() => <MyDayCommission hub={hub} me={me}/>,
+  const render = {timeClock:() => <DashTimeClock hub={hub}/>, myCases:() => <MyCasesWidget hub={hub} me={me}/>, myDay:() => <MyDayWidget hub={hub}/>, calendar:() => <MyDayCalendar hub={hub} me={me}/>, commission:() => <MyDayCommission hub={hub} me={me}/>,
     noResponse:() => <MyDayNoResponse hub={hub} me={me}/>, payments:() => <MyDayPayments hub={hub} me={me}/>, meetings:() => <MyDayMeetings hub={hub} me={me}/>,
     taggedNotes:() => <MyDayTaggedNotes hub={hub} me={me} items={tagged}/>,
     // Work Trail: the day's five numbers, together (they were My Day's top row).

@@ -230,6 +230,7 @@ function RecordDetailBody({object, record, view, acts, email, phone, settings, d
         </div>
         {sections.quickActions()}
       </PanelHeroCard>
+      <ClientTimeStrip/>
       {ps.order.filter(id => id !== 'quickActions').map(id => { const el = sections[id] && sections[id](); return el ? <React.Fragment key={id}>{el}</React.Fragment> : null; })}
     </div>
   );
@@ -292,7 +293,7 @@ const ASSOCIATED_CONTACT_COLUMNS = [
 /* ── Deal Detail ───────────────────────────────────────────────────────────────────────── */
 
 function DealDetail({mode, deal, view, acts, contact, contacts = contact ? [contact] : [], profiles, props, settings, menu, requestedTab, team, activityViews, customers = [], onOpenCustomer,
-                     onQuick, onOpenContact, onCreateProfile, onStub, onCopied, onClose, onExpand, onCollapse, onUpdateActivity, onAddActivity, onReassignOwner}){
+                     onQuick, onOpenContact, onCreateProfile, onStub, onCopied, onClose, onExpand, onCollapse, onUpdateActivity, onAddActivity, onReassignOwner, onStep}){
   // One Customer Profile per person: the deal shows (and creates) its contact's — without Contacts (HOF Partners), the lead's own.
   const holder = contact || (!workspaceHasType('contacts') ? deal : null);
   const renderTab = (tab, openTab, q) => {
@@ -308,7 +309,7 @@ function DealDetail({mode, deal, view, acts, contact, contacts = contact ? [cont
     return undefined;
   };
   return (
-    <ContactDetail mode={mode} contact={view} acts={acts} onClose={onClose} onExpand={onExpand} onCollapse={onCollapse} onStub={onStub}
+    <ContactDetail mode={mode} contact={view} acts={acts} onClose={onClose} onExpand={onExpand} onCollapse={onCollapse} onStub={onStub} onStep={onStep}
       backLabel={typePlural('deals', 'Deals')}
       renderName={(headerActions) => <DealNameRow deal={deal} subtitle={dealSubtitle(deal, view, contacts, settings)} headerActions={headerActions}/>}
       menu={menu}
@@ -349,7 +350,8 @@ function CreateDealModal({contact, data, onCancel, onSave}){
   // The contact's owner (a user ID; a name on rows built for display).
   const contactOwner = users.find(u => u.id === contact.ownerId || u.id === contact.owner || u.name === contact.owner);
   // Starts from the contact: its name, email, phone and owner — every one editable.
-  const initial = {name:contact.name || '', email:contact.email || '', phone:contact.phone || '', owner:contactOwner ? contactOwner.id : '',
+  // …and the properties both keep under the same name (dataModel.jsx carriedValues, 2026-12-23).
+  const initial = {...carriedValues(data, 'deals', [{object:'contacts', record:contact}]), name:contact.name || '', email:contact.email || '', phone:contact.phone || '', owner:contactOwner ? contactOwner.id : '',
     ...(pipelines.length === 1 ? {pipeline:pipelines[0].id} : {})};
   return <ContactFormModal mode="add" initial={initial} properties={objectFormProperties(data, 'deals')} noun={typeNoun('deals', 'deal')}
     optionsFor={pipelineFormOptions(data, 'deals')} adjust={pipelineFormAdjust(data, 'deals')} onCancel={onCancel} onSave={(vals)=>onSave(vals)}/>;

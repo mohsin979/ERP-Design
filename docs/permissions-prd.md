@@ -129,6 +129,8 @@ Rules:
 
 **Create · View · Edit · Delete**, each with a Type; **View** also has **+ View Associated Records**, as a tool's. A plan is shown on the record it was added to and on the records above and below it (Lead → Deal → Customer). It is always **judged on the record it was added to**.
 
+**Refund Payments** is its own permission, with a Type (and + Unassigned, Permission Life), apart from Edit: recording money given back on a payment. A Super Admin starts with All; every other preset starts without it. A View Seat never has it. Anyone who may view the plan sees its refunds.
+
 ### 4.4 Customer Profile Properties
 
 **All Properties**, or **Specific**: each profile property has a **View** and an **Edit** tick. Ticking Edit ticks View; unticking View unticks Edit.
@@ -138,7 +140,7 @@ Rules:
 
 ### 4.5 Templates
 
-Per template type (Email Templates, Email Sequences, Quote Templates, Playbooks, Services), four sections:
+Per template type (Email Templates, Email Sequences, Quote Templates, Document Templates, Playbooks, Services), four sections (permissions saved before Document Templates existed give the same there as on Quote Templates):
 
 | Section | Ticks |
 |---|---|
@@ -190,9 +192,10 @@ Four sections, like templates, with **Revert** in place of Use:
 
 ### 4.8 Reports
 
-Per report: **View · Download & Export · Send · Share**, grouped as Leads, Deals and Activities; a group's header ticks the whole column.
+Per report: **View · Download & Export · Send · Share**, grouped as Leads, Deals, Customers, Accounting and Activities; a group's header ticks the whole column.
 - A report shared with someone opens for them whatever their View.
 - Activity reports count only records the person may view.
+- Accounting reports count only what Payment Plans → View (cash received) and Invoices → View (unpaid invoices) cover.
 - Export also needs the record type's Export (4.1).
 - With nothing ticked and nothing shared, there is no Reports nav item.
 
@@ -202,8 +205,9 @@ Per report: **View · Download & Export · Send · Share**, grouped as Leads, De
   - Figures follow the level.
   - Names and click-through appear only for records the person may view; the rest show as "n deals you can't view".
   - A colleague's statistics need the Team or Company level.
-- **My Day:** a toggle, then ticks for the KPIs and widgets it may show.
-- **Home page:** the Dashboard, else My Day.
+- **My Day:** a toggle, then ticks for the KPIs and widgets it may show. **My Cases** (a case manager's to-dos and the customers that need them) is off unless it was ticked; only the Case Manager preset has it.
+- **Home page:** My Day for whoever has My Cases; else the Dashboard, else My Day.
+- **Tools pages** (Calls, Tasks, Emails, Meetings, Notes, Quotes, Invoices, Documents) open on the record type the person has the most access to: the widest View, Create, Edit and Delete on the records themselves. A Case Manager and Head CM: Customers. Two or more types alike (every other preset): All.
 
 ### 4.10 Spring (the AI assistant)
 
@@ -225,6 +229,7 @@ A master toggle, then one tick per place: Dashboard (the Ask Spring box and full
 |---|---|
 | Records / Properties / Pipelines | toggle, then Create · View · Edit · Delete. Properties and Pipelines are per record type. Edit or Delete ticks View. |
 | Import & Export | View All History (everyone sees their own) |
+| Recently Deleted | Restore Deleted Items: Their Items (they own it, or they deleted it), Their Team Items, All Items. Without it the page doesn't show; with it, it lists only what the person may restore, of record types they have. Super Admin: All; every other preset: off; never on a View Seat |
 | General | Edit General Settings (time zone, language, working days, currency, task defaults, office location); Edit Exchange Rates |
 | Users | Add User; Deactivate / Reactivate / Delete User (Their Team Users or All Users); **Edit User** (Their Team Users or All Users, with its property values — see 4.14); **Edit Own Profile** (with its property values — see 4.14); Edit Permissions (Their Team or All); **Act As User** |
 | Seats | View Seats; Assign Seats (Their Team or All) |
@@ -385,7 +390,7 @@ A user's properties: **Full Name**, **Country**, **Language**, **Designation**, 
 - **Leads and Deals:** View Their + View Associated Records (the leads and deals of their customers); nothing created, edited, moved or deleted. Tools and plans view only, every tool's and Payment Plans' View with View Associated Records.
 - **Templates:** as Sales Professional.
 - **Workflows:** none. **Customer Profile:** all.
-- **Dashboard:** Personal and Team. **My Day:** off.
+- **Dashboard:** Personal and Team. **My Day:** on, with My Cases and without the sales widgets (Work Trail, My Day, Commission, No Response, My Deal Won, My Deal Lost). They open on My Day.
 - **Forms**, **Reports** and **Spring:** on.
 
 #### Head CM (head of case management)

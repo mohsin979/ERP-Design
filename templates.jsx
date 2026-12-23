@@ -41,6 +41,7 @@
        tab — the ones that fit, the rest under "<n> More" with a search; the table has a Folder
        column. Only an empty folder can be deleted: its templates are moved or deleted first. Kept in the settings data, `emailTemplateFolders` ({id, name, createdBy, createdAt});
        a template's `folderId`.
+     Document Templates — a document to start others from (2026-12-23; documents.jsx), on the same page as Quote Templates'.
      Quote Templates — a configured quote (quotes.jsx): its title and description, services and
        milestones, payment terms, discount and VAT, terms and e-signature; each has a code
        (QT-001…). Created and edited here in the quote builder's own six steps (Basics without
@@ -61,7 +62,7 @@
    team's, company-wide, another user's). Every editor saves through Publish (Publish For), and every
    list has Published For, Owner, Created By and Can Use. */
 const TEMPLATE_TABS = [{id:'templates', label:'Email Templates', icon:'envelope', kind:'emailTemplates'}, {id:'sequences', label:'Email Sequences', icon:'listBullets', kind:'emailSequences'},
-  {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'},
+  {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'documentTemplates', label:'Document Templates', icon:'files', kind:'documentTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'},
   {id:'services', label:'Services', icon:'services', kind:'services'}];
 // Email template folders (2026-12-10): shared, kept in the settings data.
 const emailTemplateFoldersOf = (data) => data.emailTemplateFolders || [];
@@ -434,7 +435,7 @@ function SequenceInstancePanel({instance, templates, onClose, onExitAll, onExitO
     <CreatePanelFrame title={instance.seq.name} onClose={onClose} width={PANEL_BUILDER} flush
       actions={<><StSecondary label="Cancel" onClick={onClose}/>{canAll && <><StSecondary label="Exit Sequence" onClick={onExitAll}/><StCta label="Save Changes" disabled={!dirty} onClick={()=>onSave({removed, edits})}/></>}</>}>
       <SequenceColumns onClosePreview={()=>setShown(null)}
-        preview={shown && (edits[shown.key] ? <EmailPreview content={templateContentOf(edits[shown.key])} subject={edits[shown.key].subject}/> : sentEmailPreview(shown.emails[0].email))}
+        preview={shown && (edits[shown.key] ? <EmailPreview content={templateContentOf(edits[shown.key])} subject={edits[shown.key].subject} previewAs/> : sentEmailPreview(shown.emails[0].email))}
         emails={<div style={{display:'flex', flexDirection:'column', gap:8}}>
           <span style={SEQ_LABEL}>Emails</span>
           {sent.map(x => <div key={x.key} aria-disabled="true" style={{...seqCard(false), background:T.headerBg, opacity:.6}}>{text(x, 'Sent')}</div>)}
@@ -651,7 +652,7 @@ function TemplateFormPanel({initial, onCancel, onSave, folders = [], defaultFold
           options={[{value:'none', label:'No Folder'}, ...folders.map(f => ({value:f.id, label:f.name}))]}/></Field>}
         <Field label="Subject" required><SubjectField value={subject} onChange={setSubject}/></Field>
         <EmailContentFields value={content} setValue={setContent}/>
-      </>} preview={<EmailPreview content={content} subject={subject}/>}/>
+      </>} preview={<EmailPreview content={content} subject={subject} previewAs/>}/>
     </CreatePanelFrame>
   );
 }
@@ -670,7 +671,7 @@ function SequenceEmailPanel({initial, onCancel, onSave, unsubscribe}){
       <EmailSplit fileView={fileView} form={<>
         <Field label="Subject" required><SubjectField autoFocus value={subject} onChange={setSubject}/></Field>
         <EmailContentFields value={content} setValue={setContent}/>
-      </>} preview={<EmailPreview content={content} subject={subject} unsubscribe={unsubscribe}/>}/>
+      </>} preview={<EmailPreview content={content} subject={subject} unsubscribe={unsubscribe} previewAs/>}/>
     </CreatePanelFrame>
   );
 }
@@ -771,31 +772,33 @@ function SequenceFormPanel({initial, templates, onCancel, onSave}){
 }
 
 /* Quote Templates: code, name, what it holds; Add and Edit (the quote builder's six steps, quotes.jsx QuoteBuilder `template`), View (the quotation it makes, with sample details), Rename, Delete. */
-function QuoteTemplatesTab({data, setData, say, flushTop}){
-  const can = (action, t) => templateCan('quoteTemplates', action, t);
-  const all = quoteTemplatesOf(data), list = all.filter(t => can('view', t));
-  const setList = (fn) => setData(d => ({...d, quoteTemplates:fn(quoteTemplatesOf(d))}));
+// The same page is Document Templates' (2026-12-23): `kit` says what's different — BUILT_TEMPLATES below.
+function BuiltTemplatesTab({kit, data, setData, say, flushTop}){
+  const kind = kit.kind;
+  const can = (action, t) => templateCan(kind, action, t);
+  const all = kit.of(data), list = all.filter(t => can('view', t));
+  const setList = (fn) => setData(d => ({...d, [kind]:fn(kit.of(d))}));
   const [openId, setOpenId] = React.useState(null);
   const [creating, setCreating] = React.useState(false);
   const [editing, setEditing] = React.useState(null);     // the template being edited (its id)
   const [renaming, setRenaming] = React.useState(null);   // {id, name}
   const [deleting, setDeleting] = React.useState(null);
   const open = list.find(t => t.id === openId) || null, edited = list.find(t => t.id === editing) || null;
-  const [publish, publishModal] = usePublishTemplate('quoteTemplates', 'Template');
-  const [canUseCell, canUseModal] = useCanUse('quoteTemplates');
-  const cols = [{key:'code', label:'Code', width:110}, {key:'name', label:'Template Name', width:240}, {key:'services', label:'Services', width:280},
-    {key:'payment', label:'Payment Plan', width:180}, ...TEMPLATE_ACCESS_COLS, {key:'created', label:'Created', width:150}];
+  const [publish, publishModal] = usePublishTemplate(kind, 'Template');
+  const [canUseCell, canUseModal] = useCanUse(kind);
+  const cols = [{key:'code', label:'Code', width:110}, {key:'name', label:'Template Name', width:240}, ...kit.cols,
+    ...TEMPLATE_ACCESS_COLS, {key:'created', label:'Created', width:150}];
   const [scope, setScope] = React.useState('all');   // All / My / Team / Company-wide (2026-11-27)
-  const rows = list.filter(t => inTemplateScope(scope, t)).map(t => ({id:t.id, code:t.code, name:t.name, services:(t.items || []).map(it => it.name).join(', '), payment:PAYMENT_TYPE_LABEL[quotePlanOf(t).paymentType],
-    ...templateAccessRow('quoteTemplates', t, data), created:fmtQuoteDate(t.createdAt)}));
+  const rows = list.filter(t => inTemplateScope(scope, t)).map(t => ({id:t.id, code:t.code, name:t.name, ...kit.row(t),
+    ...templateAccessRow(kind, t, data), created:fmtQuoteDate(t.createdAt)}));
   const actions = (t) => [{label:'View Template', onClick:()=>setOpenId(t.id)},
     ...(can('edit', t) ? [{label:'Edit Template', onClick:()=>{ setOpenId(null); setEditing(t.id); }}, {label:'Rename Template', onClick:()=>setRenaming({id:t.id, name:t.name})}] : []),
     ...(can('delete', t) ? [{label:'Delete Template', danger:true, onClick:()=>setDeleting(t)}] : [])];
   // Bulk Actions → Delete, as the row's (the ones the person may delete).
-  const qtBulk = useTableBulkDelete({rows, noun:'template', canDelete:(r) => can('delete', list.find(t => t.id === r.id)), skipNote:'not yours to delete',
+  const qtBulk = useTableBulkDelete({rows, kept:kind, noun:'template', canDelete:(r) => can('delete', list.find(t => t.id === r.id)), skipNote:'not yours to delete',
     remove:(ids) => { setList(ts => ts.filter(t => !ids.includes(t.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, 'template')} deleted`)});
   const schema = {
-    properties:cols, noun:'template', searchKeys:['code', 'name', 'services'], canCreateProperty:false, boards:false, bulkActions:qtBulk.bulkActions,
+    properties:cols, noun:'template', searchKeys:['code', 'name', ...kit.cols.map(c => c.key)], canCreateProperty:false, boards:false, bulkActions:qtBulk.bulkActions,
     filterProps:[{key:'name', label:'Name', type:'text'}, {key:'publishedFor', label:'Published For', type:'select'}, {key:'owner', label:'Owner', type:'select'}, {key:'createdBy', label:'Created By', type:'select'}],
     selectValues:{createdBy:[...new Set(rows.map(t => t.createdBy).filter(Boolean))], owner:[...new Set(rows.map(t => t.owner).filter(Boolean))], publishedFor:[...new Set(rows.map(t => t.publishedFor))]},
     // Its name opens it for editing straight away, the quotation beside it (a person who can't edit it sees its details).
@@ -805,23 +808,23 @@ function QuoteTemplatesTab({data, setData, say, flushTop}){
       : undefined,
     renderActions:(r) => <RowActionsMenu title="Template Actions" width={MENU_W} items={actions(list.find(t => t.id === r.id))}/>,
   };
-  const totals = open ? quoteTotals(open) : null;
+  const Builder = kit.Builder;
   const create = (vals) => publish(null, (where) => {
-    const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(all), createdBy:CURRENT_USER.name, createdAt:new Date(), ...vals, ...where};
+    const t = {id:`${kit.prefix.toLowerCase()}-${Date.now().toString(36)}`, code:nextTemplateCode(all, kit.prefix), createdBy:CURRENT_USER.name, createdAt:new Date(), ...vals, ...where};
     setList(ts => [...ts, t]); setCreating(false); say(`Template ${t.code} published`);
   });
   return (
     <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-      <RecordViewsModule flushTop={flushTop} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:templates-quoteTemplates"
-        defaultViews={[{id:'tv-quoteTemplates', name:'All Quote Templates', sort:{key:'code', dir:'asc'}}]}
-        scopeTabs={{items:templateScopeTabs('quoteTemplates', 'Quote Templates'), active:scope, onSelect:setScope}}
-        actions={() => can('create') && <NewButton label="New Quote Template" onClick={()=>{ setOpenId(null); setCreating(true); }}/>}
-        overlay={creating ? <QuoteBuilder template={{templates:all, onSave:create}} onClose={()=>setCreating(false)}/>
-          : edited ? <QuoteBuilder key={edited.id} onClose={()=>setEditing(null)} template={{initial:edited, templates:all,
+      <RecordViewsModule flushTop={flushTop} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey={`views:templates-${kind}`}
+        defaultViews={[{id:`tv-${kind}`, name:`All ${kit.plural}`, sort:{key:'code', dir:'asc'}}]}
+        scopeTabs={{items:templateScopeTabs(kind, kit.plural), active:scope, onSelect:setScope}}
+        actions={() => can('create') && <NewButton label={`New ${kit.noun}`} onClick={()=>{ setOpenId(null); setCreating(true); }}/>}
+        overlay={creating ? <Builder template={{templates:all, onSave:create}} onClose={()=>setCreating(false)}/>
+          : edited ? <Builder key={edited.id} onClose={()=>setEditing(null)} template={{initial:edited, templates:all,
               onSave:(vals)=>publish(edited, (where) => { setList(ts => ts.map(t => t.id === edited.id ? {...t, ...vals, ...where, installments:undefined} : t)); setEditing(null); say('Template published'); })}}/>
           : open && <DetailPanel title={open.name} width={PANEL_DOC} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
-          fields={[['Code', open.code], ['Services', String((open.items || []).length)], ['Total', fmtMoney(totals.total, quoteCurrency(open))], ['Published For', publishedForLabel(open, data)], ['Created', fmtQuoteDate(open.createdAt)], ['Created By', creatorOf(open)]]}>
-            <QuoteDocument quote={sampleQuoteOf(open)}/>
+          fields={[['Code', open.code], ...kit.fields(open), ['Published For', publishedForLabel(open, data)], ['Created', fmtQuoteDate(open.createdAt)], ['Created By', creatorOf(open)]]}>
+            {kit.preview(open)}
         </DetailPanel>}/>
       {renaming && <StModal title="Rename Template" primary="Rename Template" canSubmit={!!renaming.name.trim()} onCancel={()=>setRenaming(null)}
         onSubmit={()=>{ setList(ts => ts.map(t => t.id === renaming.id ? {...t, name:renaming.name.trim()} : t)); setRenaming(null); say('Template renamed'); }}>
@@ -829,12 +832,27 @@ function QuoteTemplatesTab({data, setData, say, flushTop}){
       </StModal>}
       {qtBulk.bulkModal}{canUseModal}{publishModal && ReactDOM.createPortal(publishModal, document.body)}
       {deleting && <StModal title="Delete Template" primary="Delete Template" danger onCancel={()=>setDeleting(null)}
-        onSubmit={()=>{ setList(ts => ts.filter(t => t.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Template deleted'); }}>
-        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.code} · {deleting.name} will be deleted. Quotes made from it keep what they were given. This can't be undone.</div>
+        onSubmit={()=>{ keepDeleted(kind, [deleting.id]); setList(ts => ts.filter(t => t.id !== deleting.id)); if(openId === deleting.id) setOpenId(null); setDeleting(null); say('Template deleted'); }}>
+        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deleting.code} · {deleting.name} will be deleted. {kit.deleteNote} {RD_NOTE}</div>
       </StModal>}
     </div>
   );
 }
+
+const BUILT_TEMPLATES = {
+  quoteTemplates:{kind:'quoteTemplates', prefix:'QT', noun:'Quote Template', plural:'Quote Templates', of:(d) => quoteTemplatesOf(d), get Builder(){ return QuoteBuilder; },
+    cols:[{key:'services', label:'Services', width:280}, {key:'payment', label:'Payment Plan', width:180}],
+    row:(t) => ({services:(t.items || []).map(it => it.name).join(', '), payment:PAYMENT_TYPE_LABEL[quotePlanOf(t).paymentType]}),
+    fields:(t) => [['Services', String((t.items || []).length)], ['Total', fmtMoney(quoteTotals(t).total, quoteCurrency(t))]],
+    preview:(t) => <QuoteDocument quote={sampleQuoteOf(t)}/>, deleteNote:'Quotes made from it keep what they were given.'},
+  // What a document template holds: its payment plan's type and how many signatures.
+  documentTemplates:{kind:'documentTemplates', prefix:'DT', noun:'Document Template', plural:'Document Templates', of:(d) => documentTemplatesOf(d), get Builder(){ return DocumentBuilder; },
+    cols:[{key:'payment', label:'Payment Plan', width:180}, {key:'signatures', label:'Signatures', width:120}],
+    row:(t) => { const es = Object.values(t.embeds || {}), p = es.find(e => e.kind === 'payment');
+      return {payment:p ? PAYMENT_TYPE_LABEL[planOf(p).paymentType] : '', signatures:es.filter(e => e.kind === 'signature').length || ''}; },
+    fields:(t) => [['Signatures', String(Object.values(t.embeds || {}).filter(e => e.kind === 'signature').length)]],
+    preview:(t) => <DocumentView doc={{...t, title:t.name, number:`DOC-${new Date().getFullYear()}-0000`, createdAt:new Date(), status:'draft'}}/>, deleteNote:'Documents made from it keep what they were given.'},
+};
 
 /* `only`: the tabs this Settings page holds (2026-11-18) — Templates: Email Templates and Quote
    Templates; Email Sequences, Playbooks and Services are Settings pages of their own (one tab, no tab row). */
@@ -897,7 +915,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
     : {id:x.id, name:x.name, enrolled:enrolledIn(x.id), usedBy:usage('sequences', x.id).length, ...templateAccessRow('emailSequences', x, data)});
   const noun = isT ? 'template' : 'sequence', Noun = isT ? 'Template' : 'Sequence';
   // Bulk Actions: Delete — one in use (by a sequence or a workflow) is skipped, as its Delete refuses.
-  const listBulk = useTableBulkDelete({rows:list, noun, canDelete:(x) => can('delete', x) && !usage(tab, x.id).length, skipNote:'in use or not yours to delete',
+  const listBulk = useTableBulkDelete({rows:list, kept:isT ? 'emailTemplates' : 'emailSequences', noun, canDelete:(x) => can('delete', x) && !usage(tab, x.id).length, skipNote:'in use or not yours to delete',
     remove:(ids) => { (isT ? setTemplates : setSequences)(xs => xs.filter(x => !ids.includes(x.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => say(`${bulkPlural(n, noun)} deleted`)});
   const schema = {
     properties:cols, noun, searchKeys:['name', 'subject'], fillWidth:true, canCreateProperty:false, boards:false, ...(folder === 'none' ? {emptyTitle:'No templates without a folder'} : folder !== 'all' ? {emptyTitle:'No templates in this folder'} : {}),
@@ -960,7 +978,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
         </div>}
         {!tab ? <div style={{...stTextB, padding:'24px 0'}}>You don't have access to {only.length > 1 ? 'any templates' : `${(TEMPLATE_TABS.find(t => t.id === only[0]) || {}).label || 'this page'}`}.</div> :
         /* A page with no tabs row (Email Sequences, Playbooks, Services on their own): the view row starts at the top, as on every Settings page (2026-11-30). */
-        tab === 'quoteTemplates' ? <QuoteTemplatesTab data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
+        BUILT_TEMPLATES[tab] ? <BuiltTemplatesTab key={tab} kit={BUILT_TEMPLATES[tab]} data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
         tab === 'playbooks' ? <PlaybooksTab data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
         tab === 'services' ? <ServicesPage flushTop={only.length <= 1}/> :
         <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
@@ -988,8 +1006,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
               fields={[...(isT ? [['Subject', open.subject], ['Email Format', emailFormatLabel(templateContentOf(open).format)], ['Published For', publishedForLabel(open, data)]] : [['Emails', String(open.emails.length)], ['Published For', publishedForLabel(open, data)]]),
                 ...(isT && folders.length ? [['Folder', folderName(open.folderId) || '—']] : []),
                 ['Used By', usage(tab, open.id).length ? usage(tab, open.id).join(', ') : 'Not used'], ['Created By', creatorOf(open)]]}>
-                {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailHtmlFrame html={emailHtmlOf(templateContentOf(open))}/>
-                    {templateContentOf(open).format === 'simple' && <EmailAttachmentList list={templateContentOf(open).attachments}/>}</div>
+                {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailPreview content={templateContentOf(open)} previewAs/></div>
                   : <ol style={{margin:0, padding:0, listStyle:'none', display:'flex', flexDirection:'column', gap:10}}>
                       {open.emails.map((e, i) => (
                         <li key={i} style={{display:'flex', gap:10, alignItems:'baseline'}}>
@@ -1037,9 +1054,9 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{exiting.record.name || 'This record'} leaves {exiting.seq.name}. {bulkPlural(exiting.left, 'scheduled email')} won't be sent.</div>
       </StModal>}
       {deleting && <StModal title={`Delete ${deleting.kind === 'templates' ? 'template' : 'sequence'}`} primary={used.length ? null : 'Delete'} danger onCancel={()=>setDeleting(null)}
-        onSubmit={()=>{ (deleting.kind === 'templates' ? setTemplates : setSequences)(xs => xs.filter(x => x.id !== deleting.item.id)); if(openId === deleting.item.id) setOpenId(null); setDeleting(null); say(deleting.kind === 'templates' ? 'Email template deleted' : 'Sequence deleted'); }}>
+        onSubmit={()=>{ keepDeleted(deleting.kind === 'templates' ? 'emailTemplates' : 'emailSequences', [deleting.item.id]); (deleting.kind === 'templates' ? setTemplates : setSequences)(xs => xs.filter(x => x.id !== deleting.item.id)); if(openId === deleting.item.id) setOpenId(null); setDeleting(null); say(deleting.kind === 'templates' ? 'Email template deleted' : 'Sequence deleted'); }}>
         <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-          {used.length ? `${deleting.item.name} is used by ${used.join(', ')}. Remove it there first, then delete it.` : `${deleting.item.name} will be deleted. This can't be undone.`}
+          {used.length ? `${deleting.item.name} is used by ${used.join(', ')}. Remove it there first, then delete it.` : `${deleting.item.name} will be deleted. ${RD_NOTE}`}
         </div>
       </StModal>}
       <CopyToast message={toast}/>
@@ -1049,6 +1066,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
 // Email Templates and Quote Templates, each a Settings page of its own (2026-12-10; they were one Templates page with two tabs).
 SETTINGS_PAGES['settings.emailTemplates'] = (p) => <TemplatesSettings {...p} only={['templates']}/>;
 SETTINGS_PAGES['settings.quoteTemplates'] = (p) => <TemplatesSettings {...p} only={['quoteTemplates']}/>;
+SETTINGS_PAGES['settings.documentTemplates'] = (p) => <TemplatesSettings {...p} only={['documentTemplates']}/>;
 SETTINGS_PAGES['settings.emailSequences'] = (p) => <TemplatesSettings {...p} only={['sequences']}/>;
 SETTINGS_PAGES['settings.playbooks'] = (p) => <TemplatesSettings {...p} only={['playbooks']}/>;
 SETTINGS_PAGES['settings.services'] = (p) => <TemplatesSettings {...p} only={['services']}/>;

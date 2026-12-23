@@ -339,6 +339,7 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
   const ranked = rows.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
   // Ten at a glance; more get a search and the pager (dashboard.jsx useDashList).
   const page = useDashList(ranked, r => r.name, `${at}:${tab}:${rangeId}:${goal}`);
+  const goalRow = React.useRef(null); usePillSlide(goalRow, goal);
   const noun = at === 'company' && tab === 'teams' ? 'teams' : 'users';
   const amount = (x) => calls ? `${fmtCalls(x.received)} of ${fmtCalls(x.target)} calls` : `${fmtMoney(x.received)} of ${fmtMoney(x.target)}`;
   // No target: none set — or, for calls, a span with no working day in it (today on a day off).
@@ -346,7 +347,7 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
   const noTarget = calls && cg.days === 0 ? 'Not a working day' : at === 'company' ? 'No company target set' : 'No target set';
   return (
     <DashWidgetCard title={title} right={<span style={{fontSize:12.5, color:T.attioMuted}}>{goalPeriod(t.period).now}</span>}>
-      <div role="radiogroup" aria-label="Goal" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+      <div ref={goalRow} role="radiogroup" aria-label="Goal" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
         {GOAL_WIDGET_GOALS.map(g => { const on = g.id === goal;
           return <button key={g.id} type="button" role="radio" aria-checked={on} onClick={()=>setGoal(g.id)}
             style={{height:28, padding:'0 10px', borderRadius:9999, border:`1px solid ${on ? T.black : T.borderStrong}`, background: on ? T.black : '#fff', color: on ? '#fff' : T.gray800, fontSize:12, fontFamily:'inherit', cursor:'pointer'}}>{g.label}</button>; })}

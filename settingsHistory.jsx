@@ -85,7 +85,7 @@ function useSettingsHistoryWatch(data, branchNav, setLog){
     Object.keys(SH_AREAS).forEach(k => { const b = before.data[k], a = data[k];
       if(b === a || b === undefined || JSON.stringify(b) === JSON.stringify(a)) return;
       // General's Working Days (goals.jsx): none saved reads Monday to Friday, so its first change says what it was.
-      const full = (x) => k === 'defaults' && x && typeof x === 'object' ? {...x, workingDays:workingDaysOf(x)} : x;
+      const full = (x) => k === 'defaults' && x && typeof x === 'object' ? {...x, workingDays:workingDaysOf(x), ...(x.timeZone ? {timeZone:zoneLabel(x.timeZone)} : {})} : x;
       const ch = shChanges(full(b), full(a), name); if(ch.length) (byArea[SH_AREAS[k]] = byArea[SH_AREAS[k]] || []).push(...ch); });
     if(before.nav !== branchNav && before.nav && JSON.stringify(before.nav) !== JSON.stringify(branchNav)){
       const ch = shListChanges(shNavItems(before.nav), shNavItems(branchNav), name); if(ch.length) byArea['Navigation'] = ch; }

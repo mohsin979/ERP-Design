@@ -147,7 +147,7 @@ function HighlightCard({id, item, object, ctx}){
     // Edited in place where the property may be edited (Customer Profile Properties).
     if(!profilePropCan(a, b)) return <KpiCard label={label} value={kpiText(pfBlank(v) ? '' : pfFormat(field, v))}/>;
     return <KpiCard label={label} value={
-      <OwnerEditableValue prop={p} value={pfBlank(v) ? '' : storePropertyValueOf(p, v)} display={pfBlank(v) ? '' : pfFormat(field, v)} pencil="always" valueStyle={KPI_EDIT_STYLE}
+      <OwnerEditableValue prop={p} value={pfBlank(v) ? '' : storePropertyValueOf(p, v)} display={pfBlank(v) ? '' : pfFormat(field, v)} valueStyle={KPI_EDIT_STYLE}
         onSave={(stored)=>{ const nv = pfBlank(stored) ? '' : loadPropertyValueOf(p, stored);
           store.saveField(cid, form.id, field.id, formFieldType(field.type) === 'Number' && !pfBlank(nv) ? Number(nv) : nv); }}/>}/>;
   }
@@ -156,7 +156,7 @@ function HighlightCard({id, item, object, ctx}){
   if(a === 'mergeStatus' && text && ctx.record) return <KpiCard label={label} value={<MergeStatusValue object={object} id={ctx.record.id} value={text}/>}/>;
   const spec = panelEditSpec(hub, object, ctx.record, a);
   return <KpiCard label={label} value={spec
-    ? <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={text} pencil="always" valueStyle={KPI_EDIT_STYLE} onSave={spec.save}/>
+    ? <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={text} valueStyle={KPI_EDIT_STYLE} onSave={spec.save}/>
     : kpiText(text)}/>;
 }
 

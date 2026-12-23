@@ -15,7 +15,9 @@
    from where, when — and notified in their bell; the email is kept on the export in History. 
    2026-11-26: a record list's Export is a menu — Export and Import (RecordExportMenu; Import in a
    side panel for that record type); both, and this page's record types, follow Edit Permissions →
-   Records → Import & Export (importExportCan). Export fills the page: properties in columns. */
+   Records → Import & Export (importExportCan). Export fills the page: properties in columns.
+   2026-12-23: a list's Export asks first (ExportViewModal: the view, how many records, its columns
+   and any other property, with a search); this page's has a property search and a Created Date range. */
 
 const EXPORT_ALERT_LIMITS = {contacts:50000, deals:10000, customers:1000};
 const importExportLogOf = (data) => (data && data.importExportLog) || [];
@@ -168,15 +170,56 @@ function ImportTab({hub, onDone, fixedObject}){
   );
 }
 
+/* The properties an export takes (2026-12-23), for a list's Export window and Settings → Export: how
+   many are ticked, a search over them (the matches only tick on or off) and Select All / Clear All. `list`: [{key, label,
+   enabled}]; `sortable`: the ticked ones on top, dragged into the file's column order. */
+function ExportProperties({list, onChange, sortable, boxStyle}){
+  const [query, setQuery] = React.useState('');
+  const q = query.trim().toLowerCase(), on = list.filter(x => x.enabled).length;
+  const flip = (key) => onChange(l => l.map(x => x.key === key ? {...x, enabled:!x.enabled} : x));
+  const found = q ? list.filter(x => String(x.label).toLowerCase().includes(q)) : list;
+  return (
+    <div style={{display:'flex', flexDirection:'column', gap:8, minHeight:0, flex:1}}>
+      <div style={{display:'flex', alignItems:'center', gap:12, flexShrink:0}}>
+        <span style={{fontSize:12.5, color:T.gray600, flex:1, whiteSpace:'nowrap'}}>Properties ({on} of {list.length})<Req/></span>
+        <ToolbarSearch search={query} onSearch={setQuery} width={220} placeholder="Search Properties"/>
+        <button type="button" onClick={()=>onChange(l => l.map(x => ({...x, enabled: on !== list.length})))} className={LINK_CLASS}
+          style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:12.5, color:T.attioText, whiteSpace:'nowrap'}}>{on === list.length ? 'Clear All' : 'Select All'}</button>
+      </div>
+      <div style={{overflowY:'auto', border:`1px solid ${T.border}`, borderRadius:10, padding:'8px 12px', ...boxStyle}}>
+        {sortable && !q ? <DragCheckList tickedFirst items={list} labelOf={it => it.label} onChange={onChange}/>
+          : found.map(p => <SettingsCheckRow key={p.key} label={p.label} checked={p.enabled} onToggle={()=>flip(p.key)}/>)}
+        {q && !found.length && <div style={{fontSize:12.5, color:T.attioMuted, padding:'8px 6px'}}>No properties match "{query.trim()}"</div>}
+      </div>
+    </div>
+  );
+}
+/* A list's Export (2026-12-23): it asks first — the view's records (its filters and search decide
+   which), its columns ticked in their order, any other property to add — and says how many go. */
+function ExportViewModal({object, info, onExport, onCancel}){
+  const [list, setList] = React.useState(info.columns);
+  const plural = typePlural(object, object), chosen = tickedFirstOrder(list).filter(x => x.enabled).map(x => x.key);
+  return (
+    <StModal title={`Export ${plural}`} width={560} primary={`Export ${info.count.toLocaleString('en-US')} ${info.count === 1 ? typeSingular(object, plural) : plural}`} canSubmit={!!chosen.length && !!info.count}
+      onCancel={onCancel} onSubmit={()=>onExport(chosen)}>
+      <div style={{display:'flex', alignItems:'center', gap:12, fontSize:13}}>
+        <span style={{fontSize:12.5, color:T.gray600, width:60}}>View</span><span style={{color:T.attioText, fontWeight:500}}>{info.name}</span>
+      </div>
+      <ExportProperties list={list} onChange={setList} sortable boxStyle={{height:'min(360px, 45vh)'}}/>
+    </StModal>
+  );
+}
 function ExportTab({hub}){
   const objects = hubObjects().filter(exportCan);
   const logExport = useRecordExportLog();
   const [object, setObject] = React.useState(objects[0]);
   const all = objectProperties(hub.data, object).filter(p => !p.archived);
   const [picked, setPicked] = React.useState(null);   // property keys (null: all)
+  const [from, setFrom] = React.useState(''), [to, setTo] = React.useState('');   // Created Date, both ends included ('YYYY-MM-DD'; empty: any)
   const chosen = picked || all.map(p => p.key);
   // Only the records the person may view (Records → View, by its tabs — 2026-12-01).
-  const records = (hub.records[object] || []).filter(r => recordCan(object, r, 'view'));
+  const day = (r) => { const t = new Date(r.createdAt || r.created || ''); return isNaN(t) ? '' : ymdOf(t); };
+  const records = (hub.records[object] || []).filter(r => recordCan(object, r, 'view') && (!from && !to || (day(r) && (!from || day(r) >= from) && (!to || day(r) <= to))));
   const run = () => {
     const props = all.filter(p => chosen.includes(p.key));
     const text = (p, r) => { const v = r[p.key]; if(v == null || v === '') return ''; const f = formatPropertyValueOf(p, v); return f == null ? '' : String(f); };
@@ -191,18 +234,15 @@ function ExportTab({hub}){
         <span style={{fontSize:12.5, color:T.gray600, width:140, flexShrink:0}}>Record Type<Req/></span>
         <div style={{width:240}}><FormSelect value={object} options={objects.map(o => ({value:o, label:typePlural(o, o)}))} onChange={(v)=>{ if(v){ setObject(v); setPicked(null); } }}/></div>
       </div>
-      <div style={{display:'flex', flexDirection:'column', gap:2, flex:1, minHeight:0}}>
-        <div style={{display:'flex', alignItems:'center', gap:8, paddingBottom:4, flexShrink:0}}>
-          <span style={{fontSize:12.5, color:T.gray600, flex:1}}>Properties ({chosen.length} of {all.length})<Req/></span>
-          <button type="button" onClick={()=>setPicked(chosen.length === all.length ? [] : all.map(p => p.key))} className={LINK_CLASS}
-            style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:12.5, color:T.attioText}}>{chosen.length === all.length ? 'Clear All' : 'Select All'}</button>
-        </div>
-        <div style={{flex:1, minHeight:0, overflowY:'auto', border:`1px solid ${T.border}`, borderRadius:10, padding:'8px 12px',
-          display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(240px, 1fr))', alignContent:'start', columnGap:16}}>
-          {all.map(p => <SettingsCheckRow key={p.key} label={p.label} checked={chosen.includes(p.key)}
-            onToggle={()=>setPicked(chosen.includes(p.key) ? chosen.filter(k => k !== p.key) : [...chosen, p.key])}/>)}
-        </div>
+      {/* Which records, by when they were created (2026-12-23): there are no filters here, as a list has. */}
+      <div style={{display:'flex', alignItems:'center', gap:12, flexShrink:0}}>
+        <span style={{fontSize:12.5, color:T.gray600, width:140, flexShrink:0}}>Created Date</span>
+        <div style={{width:180}}><DateField value={from} onChange={v=>setFrom(v || '')} placeholder="From" ariaLabel="Created from" max={to || undefined}/></div>
+        <div style={{width:180}}><DateField value={to} onChange={v=>setTo(v || '')} placeholder="To" ariaLabel="Created to" min={from || undefined}/></div>
       </div>
+      <ExportProperties key={object} list={all.map(p => ({key:p.key, label:p.label, enabled:chosen.includes(p.key)}))}
+        onChange={(fn)=>setPicked(fn(all.map(p => ({key:p.key, label:p.label, enabled:chosen.includes(p.key)}))).filter(x => x.enabled).map(x => x.key))}
+        boxStyle={{flex:1, minHeight:0, display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(240px, 1fr))', alignContent:'start', columnGap:16}}/>
       <div style={{display:'flex', justifyContent:'flex-end', flexShrink:0}}>
         <StCta label={`Export ${records.length.toLocaleString('en-US')} ${typePlural(object, object)}`} disabled={!chosen.length || !records.length} onClick={run}/>
       </div>
@@ -264,10 +304,11 @@ SETTINGS_PAGES['settings.importExport'] = ImportExportSettings;
 /* A record list's Export (2026-11-26, Mohsin): a menu — Export (the view, as before) and Import (the
    import, in a side panel, for this record type). Shown to whoever has Import & Export for the record
    type (Edit Permissions → Records). */
-function RecordExportMenu({object, onExport, style}){
+function RecordExportMenu({object, onExport, exportInfo, style}){
   const hub = useRecordHub();
   const [open, setOpen] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
+  const [exporting, setExporting] = React.useState(null);   // the Export window: exportInfo()
   if(!importExportCan(object)) return null;
   const plural = typePlural(object, object);
   return (
@@ -277,8 +318,10 @@ function RecordExportMenu({object, onExport, style}){
         style={TOOL_ICON_BUTTON}><Icon name="export" size={15} color={T.gray600}/></button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={160}>
         {importCan(object) && <MenuItem label="Import" onClick={()=>{ setOpen(false); setImporting(true); }}/>}
-        {exportCan(object) && <MenuItem label="Export" onClick={()=>{ setOpen(false); onExport(); }}/>}
+        {exportCan(object) && <MenuItem label="Export" onClick={()=>{ setOpen(false); setExporting(exportInfo()); }}/>}
       </MenuShell>
+      {exporting && ReactDOM.createPortal(<ExportViewModal object={object} info={exporting} onCancel={()=>setExporting(null)}
+        onExport={(columns)=>{ setExporting(null); onExport(columns); if(hub) hub.toast(`${bulkPlural(exporting.count, ieNoun(object, 1))} exported`); }}/>, document.body)}
       {importing && <CreatePanelFrame title={`Import ${plural}`} onClose={()=>setImporting(false)} placement="fixed" width={panelWidth(760)}>
         <div style={{padding:20}}><ImportTab hub={hub} fixedObject={object} onDone={()=>setImporting(false)}/></div>
       </CreatePanelFrame>}

@@ -362,7 +362,7 @@ function MultiSelectMenu({value, options, onChange, invalid, placeholder = 'Sele
         style={{...ptInputStyle(invalid), display:'flex', alignItems:'center', gap:6, textAlign:'left', cursor:'pointer', minHeight:36, flexWrap:'wrap'}}>
         {chosen.length ? chosen.map(v => <span key={v} style={{fontSize:12.5, padding:'1px 8px', borderRadius:9999, background:T.headerBg, color:T.attioText}}>{(all.find(o => o.value === v) || {}).label || v}</span>)
           : <span style={{color:T.gray400}}>{placeholder}</span>}
-        <span style={{flex:1}}/><Icon name="chevDown" size={T.chevronSize || 12} color={T.gray600}/>
+        <span style={{flex:1}}/><Icon name="chevDown" size={T.chevronSize} color={T.gray600}/>
       </button>
       <MenuShell open={open} onClose={()=>setOpen(false)} width={all.some(o => o.sub) ? 340 : 260}>   {/* wider for people: their designation and email fit */}
         {long && <div style={{position:'relative', marginBottom:4}}>

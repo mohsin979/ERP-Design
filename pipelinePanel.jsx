@@ -210,6 +210,7 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
         <StModal title="Delete Stage" primary="Delete Stage" danger onCancel={()=>setDeleting(null)}
           onSubmit={()=>{
             setStages(list => list.filter(s => s.id !== deleting.id));
+            if(n) keepDeleted('workflows', gone);
             setData(d => ({...d, workflows:(d.workflows || []).filter(w => !gone.includes(w.id))}));
             setDeleting(null);
           }}>

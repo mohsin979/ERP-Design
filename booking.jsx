@@ -224,7 +224,7 @@ const bookingCompany = () => { const b = orgBrand(); return String((b.letterhead
 /* The booking link's (and its events') time zone: the branch's own, Settings → General → Region
    (Mohsin 2026-11-30), not the person's pick in the profile menu —
    the hours are the business's. */
-const bookingZone = () => TIME_ZONE_IDS[DEFAULT_TIME_ZONE] || LOCAL_TZ;
+const bookingZone = () => DEFAULT_TIME_ZONE || LOCAL_TZ;
 const bookingProfile = async () => ({hostName:(accessUser() || {}).name || CURRENT_USER.name, company:bookingCompany(), timeZone:bookingZone(), logo:await bookingLogoUrl()});
 
 /* ── A booking into the CRM ── (see the header) */

@@ -313,7 +313,7 @@ function SpringEverywhere(){
             onKeyDown={e=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); if(ready) send(); } }}
             style={{flex:1, minWidth:0, border:'none', outline:'none', resize:'none', background:'transparent', fontFamily:'inherit', fontSize:14, lineHeight:1.5, color:T.attioText, minHeight:21, maxHeight:120, overflowY:'auto', padding:'5px 0'}}/>
           <div style={{flexShrink:0}}><SpringControls voice={voice} files={[]} setFiles={setFiles} ready={ready} onSend={send}/></div>
-          <button type="button" title="Fold" aria-label="Fold Spring" onClick={e=>{ e.stopPropagation(); fold(true); }} style={iconBtn}><Icon name="chevDown" size={14} color={T.gray600}/></button>
+          <button type="button" title="Fold" aria-label="Fold Spring" onClick={e=>{ e.stopPropagation(); fold(true); }} style={iconBtn}><Icon name="chevDown" size={T.chevronSize} color={T.gray600}/></button>
         </div>
       </div>
     </div>

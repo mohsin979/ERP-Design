@@ -70,10 +70,10 @@ function BulkActionsMenu({items, width = 220, down}){
 
 /* Delete confirmation for several rows (the record Delete's: type Delete). `skipped`: rows the
    person may not delete (or that can't be deleted), named in the note. */
-function BulkDeleteModal({count, noun, plural, note, skipped = 0, skipNote, onCancel, onConfirm}){
+function BulkDeleteModal({count, noun, plural, note, skipped = 0, skipNote, kept = false, onCancel, onConfirm}){
   const extra = [note, skipped ? `${bulkPlural(skipped, noun, plural)} ${skipNote || 'you can’t delete'} will be skipped.` : ''].filter(Boolean).join(' ');
   return <DeleteConfirmModal contactName={bulkPlural(count, noun, plural)} noun={count === 1 ? noun.replace(/^./, c => c.toUpperCase()) : (plural || `${noun}s`).replace(/^./, c => c.toUpperCase())}
-    note={extra} onCancel={onCancel} onConfirm={onConfirm}/>;
+    note={extra} kept={kept} many={count !== 1} onCancel={onCancel} onConfirm={onConfirm}/>;
 }
 
 /* Edit Properties — the selected records' editable properties; untouched ones stay as they are. */
@@ -235,9 +235,9 @@ function useRecordBulk({object, data, records, update, remove, move}){
       if(!p || !stage) return setBulk(null);
       const mayHere = mayIn(p), skippedHere = chosen.length - mayHere.length, list = mayHere.filter(r => !isThere(r, p, stage));
       const write = (extra) => {
-        const res = list.length ? move(list.map(r => r.id), r => ({...withStage(p, r, stage.id), ...extra})) : null;
+        withUndo(hub, () => list.length ? move(list.map(r => r.id), r => ({...withStage(p, r, stage.id), ...extra})) : null, (_changes, res) => {
         const blocked = res && res.blocked ? res.blocked.length : 0;
-        toast(`${bulkPlural(list.length - blocked, noun)} moved to ${toPipeline ? p.label : stage.label}${blocked ? ` · ${blocked} blocked by a workflow` : ''}${skippedHere ? ` · ${skippedHere} skipped (no permission)` : ''}`);
+        return `${bulkPlural(list.length - blocked, noun)} moved to ${toPipeline ? p.label : stage.label}${blocked ? ` · ${blocked} blocked by a workflow` : ''}${skippedHere ? ` · ${skippedHere} skipped (no permission)` : ''}`; });
         done();
       };
       // Into a Lost stage: one Lost Reason, asked once, for all of them (board.jsx); Cancel moves none.
@@ -269,15 +269,16 @@ function useRecordBulk({object, data, records, update, remove, move}){
       onSave={(patch)=>{ const {owner, ...values} = patch, withOwner = 'owner' in patch, withValues = Object.keys(values).length > 0;
         const mayEdit = (r) => withValues && recordCan(object, r, 'edit'), mayOwner = (r) => withOwner && ownerChangeCan(object, r);
         const both = chosen.filter(r => mayEdit(r) && mayOwner(r)), onlyValues = chosen.filter(r => mayEdit(r) && !mayOwner(r)), onlyOwner = chosen.filter(r => !mayEdit(r) && mayOwner(r));
-        if(both.length) update(both.map(r => r.id), patch);
-        if(onlyValues.length) update(onlyValues.map(r => r.id), values);
-        if(onlyOwner.length) update(onlyOwner.map(r => r.id), {owner});
         const done1 = both.length + onlyValues.length + onlyOwner.length, skipped = chosen.length - done1;
-        toast(`${bulkPlural(done1, noun)} updated${skipped ? ` · ${skipped} skipped (no permission)` : ''}`); done(); }}/>;
+        withUndo(hub, () => {
+          if(both.length) update(both.map(r => r.id), patch);
+          if(onlyValues.length) update(onlyValues.map(r => r.id), values);
+          if(onlyOwner.length) update(onlyOwner.map(r => r.id), {owner});
+        }, `${bulkPlural(done1, noun)} updated${skipped ? ` · ${skipped} skipped (no permission)` : ''}`); done(); }}/>;
     // Delete: records with payments recorded are kept (they can't be deleted), as are those without permission.
     if(bulk.kind === 'delete'){ const may = chosen.filter(r => recordCan(object, r, 'delete')), ok = may.filter(r => !recordHasPayments(object, r.id));
       const noPerm = chosen.length - may.length, paid = may.length - ok.length;
-      modal = <BulkDeleteModal count={ok.length} noun={noun} skipped={noPerm} note={paid ? `${bulkPlural(paid, noun)} with payments recorded will be kept.` : ''} onCancel={()=>setBulk(null)}
+      modal = <BulkDeleteModal kept count={ok.length} noun={noun} skipped={noPerm} note={paid ? `${bulkPlural(paid, noun)} with payments recorded will be kept.` : ''} onCancel={()=>setBulk(null)}
         onConfirm={()=>{ if(ok.length) remove(ok.map(r => r.id));
           toast(`${bulkPlural(ok.length, noun)} deleted${noPerm ? ` · ${noPerm} skipped (no permission)` : ''}${paid ? ` · ${paid} kept (payments recorded)` : ''}`); done(); }}/>; }
     if(bulk.kind === 'enroll') modal = <BulkEnrollModal data={data} records={chosen} onCancel={()=>setBulk(null)}
@@ -294,7 +295,8 @@ function useRecordBulk({object, data, records, update, remove, move}){
 
 /* A non-record table's bulk Delete: `remove(ids)` deletes; `canDelete(row)` (optional) keeps rows
    that can't be deleted (a template in use…) out, named by `skipNote`. */
-function useTableBulkDelete({rows, noun, plural, remove, canDelete, skipNote, note, onDone}){
+// `kept`: the kind these go to Recently Deleted as (recentlyDeleted.jsx RD_KINDS); without it they're gone for good.
+function useTableBulkDelete({rows, noun, plural, remove, canDelete, skipNote, note, kept, onDone}){
   const [bulk, setBulk] = React.useState(null);   // {ids, clear}
   const bulkActions = (ids, clear) => [{label:'Delete', danger:true, onClick:()=>setBulk({ids, clear})}];
   let bulkModal = null;
@@ -305,8 +307,8 @@ function useTableBulkDelete({rows, noun, plural, remove, canDelete, skipNote, no
     bulkModal = !ok.length ? <StModal title={`Can't Delete ${Plural}`} cancelLabel="Close" onCancel={()=>setBulk(null)}>
         <div style={{fontSize:13, color:T.gray600, lineHeight:1.5}}>None of the selected {plural || `${noun}s`} can be deleted.</div>
       </StModal>
-      : <BulkDeleteModal count={ok.length} noun={noun} plural={plural} note={note} skipped={chosen.length - ok.length} skipNote={skipNote} onCancel={()=>setBulk(null)}
-      onConfirm={()=>{ if(ok.length) remove(ok.map(r => r.id)); if(bulk.clear) bulk.clear(); setBulk(null); onDone && onDone(ok.length, chosen.length - ok.length); }}/>;
+      : <BulkDeleteModal kept={!!kept} count={ok.length} noun={noun} plural={plural} note={note} skipped={chosen.length - ok.length} skipNote={skipNote} onCancel={()=>setBulk(null)}
+      onConfirm={()=>{ if(ok.length){ if(kept) keepDeleted(kept, ok.map(r => r.id)); remove(ok.map(r => r.id)); } if(bulk.clear) bulk.clear(); setBulk(null); onDone && onDone(ok.length, chosen.length - ok.length); }}/>;
   }
   return {bulkActions, bulkModal};
 }

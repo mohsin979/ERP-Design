@@ -170,16 +170,21 @@ const dashLevelAny = (dash, level) => { const l = (dash || {})[level]; return !!
 const dashNavDefaults = (dash) => { const home = !dashLevelAny(dash, 'team') && !dashLevelAny(dash, 'company');
   return {dashboardNav:{on:!home}, myDay:{on:home, kpis:{default:true, items:{}}, widgets:{default:true, items:{}}}}; };
 const withDashNav = (saved, dash) => { const base = dashNavDefaults(dash);
-  return {dashboardNav:fillFrom(base.dashboardNav, saved.dashboardNav), myDay:fillFrom(base.myDay, saved.myDay)}; };
+  // My Cases (myCases.jsx, 2026-12-23) is the case manager's: off wherever nothing was saved for it.
+  const myDay = fillFrom(base.myDay, saved.myDay), w = myDay.widgets || {default:true, items:{}};
+  return {dashboardNav:fillFrom(base.dashboardNav, saved.dashboardNav), myDay:{...myDay, widgets:{...w, items:{myCases:false, ...(w.items || {})}}}}; };
 const PERMISSION_TEMPLATES = [
   {key:'emailTemplates', tab:'Email Templates', noun:'Email Template', plural:'Email Templates'},
   {key:'emailSequences', tab:'Email Sequences', noun:'Email Sequence', plural:'Email Sequences'},
   {key:'quoteTemplates', tab:'Quote Templates', noun:'Quote Template', plural:'Quote Templates'},
+  {key:'documentTemplates', tab:'Document Templates', noun:'Document Template', plural:'Document Templates'},
   {key:'playbooks',      tab:'Playbooks',       noun:'Playbook',       plural:'Playbooks'},
   {key:'services',       tab:'Services',        noun:'Service',        plural:'Services'},
   // Customer Profile templates (Settings → Customer Profile forms): Create, Edit form fields, Delete.
   {key:'profileForms',   tab:'Customer Profile', noun:'Customer Profile Template', plural:'Customer Profile Templates', rows:['create', 'edit', 'delete']},
 ];
+// Document Templates (2026-12-23): permissions saved before them give the same as their Quote Templates'.
+const savedTemplateOf = (templates, key) => (templates || {})[key] || (key === 'documentTemplates' ? (templates || {}).quoteTemplates : undefined);
 // The grid of the first build (2026-11-26, replaced the same day by sections): kept only to read permissions saved with it, or before it.
 const TEMPLATE_ROWS = [{key:'own', label:'Their Templates'}, {key:'team', label:'Their Team Templates'}, {key:'company', label:'Company-wide Templates'}, {key:'others', label:"Other Users' Templates"}];
 const TEMPLATE_COLS = [{key:'create', label:'Create'}, {key:'view', label:'View'}, {key:'use', label:'Use'}, {key:'edit', label:'Edit'}, {key:'delete', label:'Delete'}];
@@ -306,7 +311,7 @@ const workflowSectionAllows = (sec, row, action, mine) => {
 };
 // Settings & Administration's tabs (2026-11-26), in the Settings menu's order.
 // No Tools tab since 2026-11-30: Settings → Tools is everyone's own (no company connections).
-const ADMIN_TABS = ['Records', 'Properties', 'Pipelines', 'Import & Export', 'General', 'Users', 'Seats', 'Teams', 'Permission Presets', 'Notifications', 'Goals', 'Commission', 'Ads', 'Navigation', 'Brand', 'Settings History'];
+const ADMIN_TABS = ['Records', 'Properties', 'Pipelines', 'Import & Export', 'Recently Deleted', 'General', 'Users', 'Seats', 'Teams', 'Permission Presets', 'Notifications', 'Goals', 'Commission', 'Ads', 'Navigation', 'Brand', 'Settings History'];
 const PERMISSION_TABS = {
   // The workspace's record types, by their names (HOF Partners: Leads, Customers).
   get Records(){ return PERMISSION_OBJECTS.filter(o => workspaceHasType(o.key)).map(o => o.tab); },
@@ -399,7 +404,7 @@ const DEFAULT_CONTACT_PERMISSIONS = () => recordsOnly(permissionMatrix(objectPer
    to someone else in the future" → Until the <record> Is Removed, None → off; the on / off admin
    actions become All <records> (they had no scope). Deals mirror Contacts when missing. */
 const OLD_SCOPES = {'Their Contacts':'own', "Their Team's Contacts":'team', 'All Contacts':'all'};
-function normalizeObjectPermissions(o){
+function normalizeObjectPermissions(o, superAdmin = false){
   if(!o) return null;
   const fromOld = (v) => typeof v === 'boolean' ? scopedPermission(v, 'all') : v && 'future' in v
     ? scopedPermission(OLD_SCOPES[v.scope] !== undefined, OLD_SCOPES[v.scope] || 'own', v.future ? 'removed' : 'reassigned')
@@ -417,7 +422,7 @@ function normalizeObjectPermissions(o){
   if(Array.isArray(o.editProps)) kept.editProps = o.editProps;
   if(o.movePipelines) kept.movePipelines = fromOld(o.movePipelines);
   if(o.moveStages && typeof o.moveStages === 'object') kept.moveStages = Object.fromEntries(Object.entries(o.moveStages).map(([id, x]) => [id, fromOld(x)]));
-  return {...std, ...kept, tools:normalizeToolPermissions(o.tools, std), accounting:normalizeAccountingPermissions(o.accounting, std)};
+  return {...std, ...kept, tools:normalizeToolPermissions(o.tools, std), accounting:normalizeAccountingPermissions(o.accounting, std, superAdmin)};
 }
 /* Payment Plans (the record's Accounting tab), per Object: Create, View, Edit, Delete — by the
    record's owner, as the Object's own. None saved yet → mirroring the Object's (as Payment Plans
@@ -426,10 +431,13 @@ function normalizeObjectPermissions(o){
 /* View Associated Records on View (2026-12-10): kept as saved; none saved — the record type's own, as it mirrors its View. */
 const scopedMirror = (v, fallback, viewTick) => v ? scopedPermission(v.on, v.scope || 'own', v.life, v.unassigned, viewTick ? keptExtra(v) : {})
   : scopedPermission(fallback.on, fallback.scope, fallback.life, false, viewTick ? keptExtra(fallback) : {});
-function normalizeAccountingPermissions(a, std){
+/* Refund Payments (2026-12-23, Mohsin: its own permission) — by the plan's record's owner, apart from
+   Edit; none saved: a Super Admin's (All), nobody else's. */
+function normalizeAccountingPermissions(a, std, superAdmin){
   const scoped = scopedMirror;
   const cur = a || {};
-  return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit)};
+  return {create:scopedCreate(cur.create, std.edit.on), view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.edit),
+    refund:scoped(cur.refund, scopedPermission(!!superAdmin, superAdmin ? 'all' : 'own'))};
 }
 /* Create on Tools and Payment Plans has a Type too (2026-11-26): Their / Their Team / All records
    (+ Unassigned) and a Permission Life, by the record it's created on. One saved before as on / off
@@ -494,6 +502,7 @@ function adminDefaults(all){
     properties: perObject(() => adminCrud(all)),
     pipelines: perObject(() => adminCrud(all)),
     importExport: {history:flag(all)},                                     // View All History
+    deleted: {restore:scopedPermission(all, 'all')},                       // Recently Deleted (2026-12-23): Restore Deleted Items — a Super Admin's to start with
     defaults: {edit:flag(all), rates:flag(all)},                           // Edit Defaults (with Tasks and Office Meetings), Edit Exchange Rates
     /* Edit User and Edit Own Profile (2026-12-10, Mohsin): each with its property values — All
        Properties, or the user properties ticked (`editProps`). One's own Full Name, Country and
@@ -516,7 +525,8 @@ function adminDefaults(all){
   };
 }
 const ADMIN_LEVEL_PRESETS = [SUPER_ADMIN, 'Admin'];
-const levelOfPreset = (name) => ADMIN_LEVEL_PRESETS.includes(name) ? 'all' : 'view';
+// 'admin': the Admin preset (branches that still have it) — as 'all', without what only a Super Admin starts with (Restore Deleted Items, Refund Payments).
+const levelOfPreset = (name) => name === SUPER_ADMIN ? 'all' : ADMIN_LEVEL_PRESETS.includes(name) ? 'admin' : 'view';
 // Saved sections kept as they are; a missing one (or part) from `base` — the level's defaults.
 const fillFrom = (base, saved) => {
   if(saved == null) return base;
@@ -567,19 +577,21 @@ function migrateAdminV1(a){
   return out;
 }
 function normalizePermissions(p, level = 'view'){
+  const superAdmin = level === 'all'; if(level === 'admin') level = 'all';
   const base = extendedPermissions(level);
+  if(!superAdmin) base.admin = {...base.admin, deleted:{restore:scopedPermission(false, 'own')}};
   if(!p){ const records = DEFAULT_CONTACT_PERMISSIONS(), dashboard = normalizeDashboardPermissions(null, records, level); return {...records, ...base, dashboard, ...withDashNav({}, dashboard)}; }
-  const contacts = withEditOptions(normalizeObjectPermissions(p.contacts || p));
+  const contacts = withEditOptions(normalizeObjectPermissions(p.contacts || p, superAdmin));
   // Deals and Customers mirror Contacts until they're set.
   const copy = () => JSON.parse(JSON.stringify(contacts));
-  const deals = p.deals ? withEditOptions(normalizeObjectPermissions(p.deals)) : copy(), customers = p.customers ? withEditOptions(normalizeObjectPermissions(p.customers)) : copy();
+  const deals = p.deals ? withEditOptions(normalizeObjectPermissions(p.deals, superAdmin)) : copy(), customers = p.customers ? withEditOptions(normalizeObjectPermissions(p.customers, superAdmin)) : copy();
   const dashboard = normalizeDashboardPermissions(p.dashboard, {contacts, deals, customers}, level);
   return {contacts, deals, customers, dashboard, ...withDashNav(p, dashboard),
     profileProps: Array.isArray(p.profileProps) ? p.profileProps : 'all',
     profileView: Array.isArray(p.profileView) ? p.profileView : 'all',   // View (2026-11-26); Edit implies it
     // Customer Profile forms moved from Settings & Administration to Templates.
     templates:(() => { const saved = {...(p.admin && p.admin.profileForms && !(p.templates || {}).profileForms ? {profileForms:p.admin.profileForms} : {}), ...(p.templates || {})};
-      return Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, t.key === 'profileForms' ? {ticks:profileTemplateTicksFrom(saved[t.key], level)} : {sections:templateSectionsFrom(saved[t.key], level, t.key)}])); })(),
+      return Object.fromEntries(PERMISSION_TEMPLATES.map(t => [t.key, t.key === 'profileForms' ? {ticks:profileTemplateTicksFrom(saved[t.key], level)} : {sections:templateSectionsFrom(savedTemplateOf(saved, t.key), level, t.key)}])); })(),
     workflows:{sections:workflowSectionsFrom(p.workflows && !p.workflows.sections && !('revert' in p.workflows) ? {...p.workflows, revert:{on:!!(p.workflows.edit || {}).on}} : p.workflows, level)},
     forms:fillFrom(base.forms, p.forms),
     // Reports: the actions were one tick each for every report (the first build, the same day) — now per report, starting from it.
@@ -754,6 +766,19 @@ const TOOL_PAGE_TOOL = {calls:'callLogs', tasks:'tasks', meetings:'meetings', no
 const toolPageCan = (page) => { if(!ACCESS_ON()) return true; const t = TOOL_PAGE_TOOL[page];
   return PERMISSION_OBJECTS.some(({key}) => { if(typeof workspaceHasType === 'function' && !workspaceHasType(key)) return false; if(!recordTypeCan(key)) return false;
     const tools = ACCESS.perms[key].tools; return !!(tools && tools.enabled && tools[t] && tools[t].view && tools[t].view.on); }); };
+/* The record type every Tools page opens on (2026-12-23, Mohsin: "which record you have most access"):
+   the one where the person may do the most with the records themselves — View, Create, Edit and
+   Delete, each wider the more records it covers — a case manager's Customers; the same on every page,
+   whatever a single tool's own ticks say. Two or more alike (a sales professional's leads and deals): All.
+   All too where that tool isn't theirs to view on it. */
+const mainRecordType = (page) => { if(!ACCESS_ON()) return 'all';
+  const width = (p) => p && p.on ? 1 + (SCOPE_RANK[p.scope] ?? 0) : 0;
+  const access = PERMISSION_OBJECTS.filter(({key}) => (typeof workspaceHasType !== 'function' || workspaceHasType(key)) && recordTypeCan(key))
+    .map(({key}) => { const o = ACCESS.perms[key]; return {key, n:width(o.view) + (o.create && o.create.on ? 1 : 0) + width(o.edit) + width(o.delete)}; });
+  const most = Math.max(0, ...access.map(a => a.n)), first = access.filter(a => a.n === most);
+  if(!most || first.length > 1) return 'all';
+  const tools = ACCESS.perms[first[0].key].tools, tool = tools && tools.enabled && tools[TOOL_PAGE_TOOL[page]];
+  return tool && tool.view && tool.view.on ? first[0].key : 'all'; };
 // Every record of the type is theirs to see (nothing to filter).
 const recordViewAll = (object) => { if(!ACCESS_ON()) return true; const p = ACCESS.perms[object]; return !!(p && p.enabled && p.view && p.view.on && p.view.scope === 'all'); };
 // Records → Pipelines: moving between a pipeline's stages (the record's own pipeline when none is named), and between pipelines.
@@ -843,7 +868,7 @@ const templateScopeTabs = (kind, noun) => TEMPLATE_SCOPES.filter(s => s.id === '
   .map(s => ({id:s.id, name:`${s.label} ${noun}`}));
 const inTemplateScope = (scope, item) => !scope || scope === 'all' || templateRowFor(item, ACCESS.user || null) === scope;
 // What applies: the sections as ticked (every tick its own).
-const templateSectionsOf = (perms, kind) => templateSectionsClean((((perms || {}).templates || {})[kind] || {}).sections);
+const templateSectionsOf = (perms, kind) => templateSectionsClean((savedTemplateOf((perms || {}).templates, kind) || {}).sections);
 /* `action`: create, view, use, edit, delete. Without an item: may they on any template of the kind
    (a tab shows; New shows). Create with `row`: may they publish for that row. */
 const templateCan = (kind, action, item, row) => {
@@ -953,6 +978,19 @@ const navBranchCan = () => adminFlag('navigation', 'branch');
 const brandCan = (action) => adminFlag('brand', action);
 const settingsHistoryCan = () => adminFlag('history', 'view');
 const importHistoryAllCan = () => adminFlag('importExport', 'history');
+/* Recently Deleted (2026-12-23, recentlyDeleted.jsx): Restore Deleted Items — Their: items they own
+   (a record's owner, or the owner of the record a quote, document or invoice is on; a template's
+   owner; else whoever made it) or deleted; Their Team: their team's; All. Of a record type the person
+   has. Without `e`: whether the page shows. */
+function recentlyDeletedCan(e){
+  if(!ACCESS_ON()) return true;
+  const p = (adminOf().deleted || {}).restore; if(!p || !p.on) return false;
+  if(!e) return true;
+  const type = PERMISSION_OBJECTS.some(o => o.key === e.kind) ? e.kind : e.object; if(type && !recordTypeCan(type)) return false;
+  if(p.scope === 'all') return true;
+  const me = ACCESS.user, whose = [e.ownerId, e.byId].filter(Boolean); if(whose.includes(me.id)) return true;
+  return p.scope === 'team' && !!me.teamId && whose.some(id => (ACCESS.users.find(u => u.id === id) || {}).teamId === me.teamId);
+}
 const teamsCan = (action) => adminFlag('teams', action);
 const presetsCan = (action) => adminFlag('presets', action);
 const notifPresetCan = (action) => adminFlag('notifications', action);   // create, edit, delete
@@ -1106,7 +1144,7 @@ const importCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.p
 const exportCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object]; return !!(o && o.enabled && o.importExport && o.importExport.on && o.importExport.export !== false); };
 
 // Which tool an activity belongs to (owner changes and workflow entries aren't tools; emails are, since 2026-12-01).
-const ACTIVITY_TOOL = {call:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents', email:'emails', invoice:'invoices'};
+const ACTIVITY_TOOL = {call:'callLogs', callChange:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents', email:'emails', invoice:'invoices'};
 /* A payment's row ("Payment received · AED 4,500") is money: it shows with Accounting → View Payment
    Plans on the record (2026-12-01, the audit); an invoice's, with Tools → Invoices → View. */
 const activityVisible = (object, record, a) => { if(a.type === 'payment') return paymentTermsCan('view', object, record);
@@ -1205,7 +1243,7 @@ const teamLeadMatrix = () => normalizePermissions({
   dashboard:dashboardLevels(true, true, false, {company:{goalCompany:true}})});
 const DEFAULT_PRESETS = () => [
   {id:'pp-super-admin',  name:SUPER_ADMIN,          seat:'Full Seat', permissions:presetMatrix({create:true, view:ALL_CONTACTS, edit:ALL_CONTACTS, del:ALL_CONTACTS, merge:ALL_CONTACTS, future:true, assign:true, createAssociated:true, level:'all'})},
-  {id:'pp-admin',        name:'Admin',              seat:'Full Seat', permissions:presetMatrix({create:true, view:ALL_CONTACTS, edit:ALL_CONTACTS, del:ALL_CONTACTS, merge:ALL_CONTACTS, future:true, createAssociated:true, level:'all'})},
+  {id:'pp-admin',        name:'Admin',              seat:'Full Seat', permissions:presetMatrix({create:true, view:ALL_CONTACTS, edit:ALL_CONTACTS, del:ALL_CONTACTS, merge:ALL_CONTACTS, future:true, createAssociated:true, level:'admin'})},
   {id:'pp-team-lead',    name:'Team Lead',          seat:'Full Seat', permissions:teamLeadMatrix()},
   {id:'pp-sales-pro',    name:'Sales Professional', seat:'Full Seat', permissions:salesProfessionalMatrix()},
   {id:'pp-case-manager', name:'Case Manager',       seat:'Full Seat', permissions:presetMatrix({create:true, view:TEAM_CONTACTS, edit:TEAM_CONTACTS, del:TEAM_CONTACTS})},
@@ -1326,7 +1364,11 @@ function withSessionMember(people, session, preset = SUPER_ADMIN){
    into the sample CRM once (`mockPersonas`), with a Full Seat; Ali is given the Team Lead preset
    then, if he isn't on it. Version 2 (the two presets redefined, 2026-11-17): the sample users on
    the Team Lead or Sales Professional preset take its matrix as it is now. */
-const PERSONAS = [{id:'waleed-bin-zaman', role:'Manager', name:'Waleed'}, {id:'ali-noor', role:'Team Lead', name:'Ali'}, {id:'mustafa', role:'Employee', name:'Mustafa'}];
+/* Two employees since 2026-12-23 (Mohsin): the Sales Professional (Mustafa) and the Case Manager (Ahsan
+   Iqbal, with sample cases of their own — myCases.jsx myCasesSamples). `short`: on the header's button;
+   `page`: where switching to them opens (else the page that was open). */
+const PERSONAS = [{id:'waleed-bin-zaman', role:'Manager', name:'Waleed'}, {id:'ali-noor', role:'Team Lead', name:'Ali'}, {id:'mustafa', role:'Employee, Sales Professional', short:'Sales Professional', name:'Mustafa'},
+  {id:'ahsan-iqbal', role:'Employee, Case Manager', short:'Case Manager', name:'Ahsan', page:'myDay'}];
 const MOCK_PERSONAS_VERSION = 2;
 /* The Migration branch's eight presets (2026-12-01; migrationPresets.js — docs/permissions-prd.md):
    once, the sample CRM (Migration) takes them in place of the starting ones, and each user moves to
@@ -1382,8 +1424,8 @@ function UtTab({icon, label, active, onClick}){
   const line = React.useRef(null);
   useTabLine(line, active);   // the underline glides to the tab opened (motion.jsx)
   return (
-    <div onClick={onClick} style={{display:'flex', flexDirection:'column', gap:8, cursor:'pointer'}}>
-      <div style={{display:'flex', alignItems:'center', gap:8, height:30, padding:'4px 12px', borderRadius:8, background: active ? T.headerBg : 'transparent'}}>
+    <div onClick={onClick} data-tab-on={active ? '1' : undefined} style={{display:'flex', flexDirection:'column', gap:8, cursor:'pointer'}}>
+      <div className="hof-tab" style={{display:'flex', alignItems:'center', gap:8, height:30, padding:'4px 12px', borderRadius:8, background: active ? T.headerBg : 'transparent'}}>
         {icon && <Icon name={icon} size={14} color={active ? T.black : T.gray600}/>}
         <span style={{fontSize:13, color: active ? T.black : T.gray600, whiteSpace:'nowrap'}}>{label}</span>
       </div>
@@ -1603,9 +1645,14 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
      (Table) the listed rows. */
   const viewInfo = {mode: board && st.viewMode === 'board' ? 'board' : 'table', pipelineId: board ? st.pipelineId || board.defaultPipelineId : null, rows:filtered};
   // Export (the second argument to `actions`): this view's rows and columns as CSV, named after the view.
-  const exportCsv = () => ({count:exportViewCsv({schema, rows:filtered, columnOrder:st.columnOrder, search:st.search, sort:st.sort, fileName:activeView.name, mergedColumns:st.mergedColumns}), name:activeView.name});
+  const exportOf = (columns) => ({schema, rows:filtered, columnOrder:columns || st.columnOrder, search:st.search, sort:st.sort, fileName:activeView.name, mergedColumns:st.mergedColumns});
+  const exportCsv = (columns) => ({count:exportViewCsv(exportOf(columns)), name:activeView.name}), exportInfo = () => exportViewInfo(exportOf());
   // What's on screen, for Spring Everywhere (springEverywhere.jsx): this view (or the scope tab) and what it lists.
+  const viewsHub = useRecordHub();
   const springRoot = React.useRef(null), springTab = scopeTabs && (scopeTabs.items || []).find(x => x.id === scopeTabs.active);
+  // …and the order it lists them in, for a record's Previous / Next (contactDetail.jsx useListWalk): Deals and Customers.
+  if(board && schema.recordObject) setListOrder(schema.recordObject, () => (st.viewMode === 'board' ? boardOrder(filtered, st.search, (board.pipelines || []).find(p => p.id === st.pipelineId) || (board.pipelines || [])[0], ((viewsHub && viewsHub.records) || {})[schema.recordObject] || [])
+    : gridRowsOf(filtered, {columnOrder:st.columnOrder, search:st.search, sort:st.sort, searchKeys:resolveRecordSchema(schema).searchKeys, ordered:schema.ordered, mergedColumns:st.mergedColumns})).map(r => r.id));
   useSpringScreen(springRoot, {label:springTab ? springTab.name : activeView.name, noun:schema.noun, nounPlural:schema.nounPlural, object:schema.recordObject, search:st.search, filterCount:appliedFilterCount,
     rows:() => viewRowsOf(rows, st.filters, st.search, schema)});
 
@@ -1625,7 +1672,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
             {/* The Contacts board controls: pipeline selector (Board only), then Table / Board. */}
             {board && st.viewMode === 'board' && <PipelineSelector pipelines={board.pipelines} pipelineId={st.pipelineId} onChange={set('pipelineId')}/>}
             {board && <TableBoardSwitch mode={st.viewMode} onChange={set('viewMode')}/>}
-            {actions && actions(btn, {exportCsv})}
+            {actions && actions(btn, {exportCsv, exportInfo})}
           </>}
           search={st.search} onSearch={set('search')} filters={st.filters} setFilters={set('filters')} appliedFilterCount={appliedFilterCount}
           filterControls={typeof filterControls === 'function' ? filterControls(viewInfo) : filterControls}/>
@@ -2704,7 +2751,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
     <div style={{display:'flex', flexDirection:'column', gap:16}}>
       {/* A big switch: a toggle (Mohsin, 2026-11-26 — checkboxes inside, toggles for a whole area). */}
       <div style={{display:'flex', gap:12, alignItems:'center'}}>
-        <span style={{display:'flex'}}><Icon name="chevDown" size={16} color={T.gray800}/></span>
+        <span style={{display:'flex'}}><Icon name="chevDown" size={T.chevronSize} color={T.gray800}/></span>
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>{obj.plural}</span>
         <UtToggle on={v.enabled} onChange={on=>onChange(o => ({...o, enabled:on}))}/>
       </div>
@@ -2746,7 +2793,7 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Accounting</span>
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
           rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
-            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}].map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
+            {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}, {key:'refund', label:() => 'Refund Payments', allowed:seat.contactStandard.includes('edit')}].map(a => withViewExtra({allowed:seat.contactStandard.includes(a.key), ...a}))}
           value={accounting} set={(key, patch)=>change({plans:true, key}, o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>
       </>)}
@@ -2983,7 +3030,7 @@ function ProfileTemplateTicksEditor({raw, viewOnly, onChange}){
 }
 
 /* Reports → per report (2026-11-26): View, Download & Export, Send, Share — each its own tick. The
-   reports by group (Leads, Deals, Activities), each group an accordion (the first open) whose header
+   reports by group (Leads, Deals, Customers, Accounting, Activities), each group an accordion (the first open) whose header
    ticks a whole column for the group. `value`: {items, actions:{export, send, share}}, each
    {default, items}. A View Seat: View only. */
 const REPORT_PERMISSION_COLS = [{key:'view', label:'View'}, {key:'export', label:'Download & Export'}, {key:'send', label:'Send'}, {key:'share', label:'Share'}];
@@ -3171,6 +3218,8 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
     if(tab === 'Properties') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => crudCard(A('properties', o), `${nounOf(o)} Properties`));
     if(tab === 'Pipelines') return ADMIN_RECORD_OBJECTS.filter(workspaceHasType).map(o => crudCard(A('pipelines', o), `${nounOf(o)} Pipelines`));
     if(tab === 'Import & Export') return ticks(A('importExport'), [['history', 'View All History']], 'Settings → Import & Export');
+    if(tab === 'Recently Deleted') return <PermissionTable title="Recently Deleted" typeOnly obj={{key:'deleted', noun:'Item', plural:'Items'}} idKey="admin-deleted" value={getAt(A('deleted'))}
+      set={(key, patch)=>setAt(A('deleted'), key, patch)} rows={[{key:'restore', label:() => 'Restore Deleted Items', noLife:true, allowed:!viewOnly}]}/>;
     if(tab === 'General') return ticks(A('defaults'), [['edit', 'Edit General Settings'], ['rates', 'Edit Exchange Rates']], 'Settings → General');
     /* Users (2026-12-10, Mohsin: every user property with its own tick): Edit User is a card of its own —
        Their Team Users / All Users, then (ticked) its property values, as Records → Edit's — and so is
@@ -3452,4 +3501,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {assignedTeamName, callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {mainRecordType, assignedTeamName, callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, recentlyDeletedCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});

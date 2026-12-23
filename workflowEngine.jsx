@@ -80,7 +80,8 @@
    read that branch. Notify's `teams`: each team's activated members (workflows.jsx notifyTeamMembers).
 
    Log Call (2026-11-20): the prompt asks a Not Qualified Reason under the outcome Connected, not
-   qualified — kept on the call and set on the lead (the record, or its person): logCallOn. */
+   qualified — kept on the call and set on the lead (the record, or its person): logCallOn.
+    A person's change can be undone from its message for 8 seconds: withUndo (2026-12-23). */
 
 const WF_DAY = 86400000;
 const WF_UNIT_MS = {Hours:WF_DAY / 24, Days:WF_DAY, Weeks:7 * WF_DAY, Months:30 * WF_DAY, Years:365 * WF_DAY};
@@ -316,6 +317,24 @@ const WF_OWNER_DIRECT = new Map(), WF_HANDOVER_NOTES = new Map();   // '<record 
 const allowDirectOwner = (recordId, to) => WF_OWNER_DIRECT.set(`${recordId}|${to || ''}`, Date.now() + 5000);
 const stageHandoverNote = (recordId, to, note) => { if(String(note || '').trim()) WF_HANDOVER_NOTES.set(`${recordId}|${to}`, {note:String(note).trim(), until:Date.now() + 5000}); };
 const pendingHandover = (ctx, object, id) => (((ctx && ctx.state.handovers) || []).find(h => h.status === 'pending' && h.object === object && String(h.recordId) === String(id))) || null;
+/* Undo right away (2026-12-23, Mohsin): a change a person makes to a record says so in the message at
+   the bottom, with Undo — `withUndo(hub, run, say)` runs the change and shows it. While it runs, each
+   change that comes through the engine's one write path (setDealsTracked, not a workflow's: those
+   have a `chain`) is noted here; Undo puts back only what is still as the person left it, straight
+   through (no handover, no Block Stage Entry), and both changes stay in the record's history. What a
+   workflow did meanwhile — an email it sent — stays done. A change held or blocked says nothing.
+   `say`: the message — text, or (changes, result) => text; none, it's named by what changed. */
+let WF_UNDO_SINK = null, WF_UNDO = null, WF_UNDO_PUTTING = false;
+function withUndo(hub, run, say){
+  if(WF_UNDO_SINK || !WF_UNDO || !hub || !hub.toast) return run();
+  const sink = WF_UNDO_SINK = [], engine = WF_UNDO; let res;
+  try { res = run(); } finally { WF_UNDO_SINK = null; }
+  const changes = engine.changes(sink), text = typeof say === 'function' ? say(changes, res) : say || engine.say(changes);
+  if(!text) return res;
+  if(!changes.length){ if(say) hub.toast(text); return res; }
+  hub.toast(text, {label:'Undo', onClick:() => hub.toast(WF_UNDO.put(changes) ? 'Undone' : 'Changed since')});
+  return res;
+}
 let WF_HANDOVER_BY = null;   // an accepted handover's owner change is kept as made by whoever handed it over
 let WF_QUIET_HISTORY = false;
 const withoutPropertyHistory = (fn) => { const was = WF_QUIET_HISTORY; WF_QUIET_HISTORY = true; try { return fn(); } finally { WF_QUIET_HISTORY = was; } };
@@ -400,7 +419,7 @@ const termsCurrency = (terms) => { const cs = [...new Set(terms.map(scheduleCurr
 const termsMoney = (terms) => { const cur = termsCurrency(terms); return (n, s) => scheduleCurrency(s) === cur ? n : toDefaultCurrency(n, scheduleCurrency(s)); };
 const termsTotals = (terms) => { const money = termsMoney(terms);
   return terms.reduce((t, s) => { const x = scheduleTotals(s), out = s.frozen ? 0 : x.outstanding;
-    return {total:r2(t.total + money(s.frozen ? x.received : x.total, s)), received:r2(t.received + money(x.received, s)), outstanding:r2(t.outstanding + money(out, s))}; }, {total:0, received:0, outstanding:0}); };
+    return {total:r2(t.total + money(s.frozen ? x.received + x.refunded : x.total, s)), received:r2(t.received + money(x.received, s)), refunded:r2(t.refunded + money(x.refunded, s)), outstanding:r2(t.outstanding + money(out, s))}; }, {total:0, received:0, refunded:0, outstanding:0}); };
 const liveInstallments = (terms) => termsInOrder(terms.filter(s => !s.frozen)).flatMap(s => (s.installments || []).filter(i => !(s.installments || []).some(x => x.parentId === i.id)).map(i => ({s, i})));
 const installmentStatusLabel = (s, i) => (PAYMENT_STATUS[installmentState(s, i).status] || {}).label || '';
 const paymentPaid = ({s, i}) => installmentState(s, i).status === 'paid';
@@ -416,7 +435,8 @@ const withPlans = (read) => (terms) => terms.length ? read(terms) : '';
 const ACCOUNTING_TRIGGER_FIELDS = [
   // Amounts.
   {key:'totalAmount',       label:'Total Amount',        kind:'number', money:true, level:'record', readRecord:withPlans(terms => termsTotals(terms).total)},
-  {key:'totalReceived',     label:'Total Received',      kind:'number', money:true, level:'record', readRecord:withPlans(terms => termsTotals(terms).received)},
+  {key:'totalReceived',     label:'Total Received',      kind:'number', money:true, level:'record', readRecord:withPlans(terms => termsTotals(terms).received)},   // less what was refunded
+  {key:'totalRefunded',     label:'Total Refunded',      kind:'number', money:true, level:'record', readRecord:withPlans(terms => termsTotals(terms).refunded)},
   {key:'outstanding',       label:'Total Outstanding',   kind:'number', money:true, level:'record', readRecord:withPlans(terms => termsTotals(terms).outstanding)},
   {key:'overdueAmount',     label:'Overdue Amount',      kind:'number', money:true, timed:true, level:'record',
    readRecord:withPlans(terms => { const money = termsMoney(terms); return r2(overduePayments(terms).reduce((n, {s, i}) => n + money(installmentState(s, i).outstanding, s), 0)); })},
@@ -1171,7 +1191,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       }
       if(tolLead){
         const fromT = contactStageFor(contactPipe, p), toT = contactStageFor(contactPipe, d0);
-        const by = toT && fromT !== toT && !(chain && chain.revert) ? entryBlockers(tolSeen(p), tolSeen(d0), chain) : [];
+        const by = toT && fromT !== toT && !(chain && chain.revert) && !WF_UNDO_PUTTING ? entryBlockers(tolSeen(p), tolSeen(d0), chain) : [];
         if(by.length){
           blocks.push({dealId:d0.id, by, attempt:{fromStage:fromT, fromPipeline:contactPipe.id, toStage:toT, toPipeline:contactPipe.id, byPerson: !chain || !chain.depth || !!chain.byPerson}});
           d0 = {...d0, contactType:p.contactType};
@@ -1182,10 +1202,10 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
       if(p && p.owner !== d0.owner && !WF_QUIET_HISTORY && !(chain && (chain.workflowId || chain.revert))){
         const us = dataRef.current.users || [], from = userIdOf(p.owner, us), to = userIdOf(d0.owner, us), key = `${d0.id}|${to}`;
         if((WF_OWNER_DIRECT.get(key) || 0) > Date.now()) WF_OWNER_DIRECT.delete(key);
-        else if(from && to && from !== to && to !== currentUserId(dataRef.current)){ holds.push({record:p, from, to}); d0 = {...d0, owner:p.owner}; }
+        else if(from && to && from !== to && to !== currentUserId(dataRef.current) && !WF_UNDO_PUTTING){ holds.push({record:p, from, to}); d0 = {...d0, owner:p.owner}; }
       }
       if(!p || !d0.stage || (p.stage === d0.stage && p.pipeline === d0.pipeline)) return d0;
-      const by = chain && chain.revert ? [] : entryBlockers(p, d0, chain);   // a revert puts a record back where it was
+      const by = (chain && chain.revert) || WF_UNDO_PUTTING ? [] : entryBlockers(p, d0, chain);   // a revert puts a record back where it was
       if(!by.length) return d0;
       blocks.push({dealId:d0.id, by, attempt:{fromStage:p.stage, fromPipeline:p.pipeline, toStage:d0.stage, toPipeline:d0.pipeline,
         byPerson: !chain || !chain.depth || !!chain.byPerson}});
@@ -1237,6 +1257,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     });
     dealsRef.current = next;
     writeRecords(prev, next);
+    if(WF_UNDO_SINK && !chain){ const was = new Map(prev.map(r => [r.id, r])); next.forEach(n => { const p = was.get(n.id); if(p && p !== n) WF_UNDO_SINK.push([p, n]); }); }
     /* The handovers this change started: one per record, for its new owner — in their bell until
        they accept or decline. Another one for the same record takes the place of one still pending.
        The Handover Note is kept on the record as a note. */
@@ -1324,6 +1345,34 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     return {blocked:blocks.map(b => ({dealId:b.dealId, attempt:b.attempt, workflows:b.by.map(x => x.w.name || workflowTitle(dataRef.current, x.w))}))};
   };
 
+  /* Undo right away (withUndo, above). A change: {id, object, from, to} — only the values a person can
+     set: the record type's own properties, its stage and pipeline (a lead in Type of Lead: that
+     value), its links, photo and Lost Reason; never what the system keeps beside them. */
+  const undoSame = (a, b) => (isBlank(a) && isBlank(b)) || samePropertyValue(a, b) || JSON.stringify(a) === JSON.stringify(b);
+  const undoKeys = (object, p, n) => [...new Set([...objectProperties(dataRef.current, object).filter(x => !x.auto && !x.derived && !['stage', 'pipeline'].includes(x.key)).flatMap(x => [x.key, amountCurrencyKey(x)]),
+    'photo', 'lostReason', 'contactIds', 'dealIds', ...(object !== 'contacts' || isLeadManual(p.pipeline) || isLeadManual(n.pipeline) ? ['pipeline', 'stage'] : [])])].filter(Boolean);
+  WF_UNDO = {
+    changes:(sink) => { const first = new Map(), last = new Map();
+      sink.forEach(([p, n]) => { if(!first.has(p.id)) first.set(p.id, p); last.set(n.id, n); });
+      return [...first].map(([id, p]) => { const n = last.get(id), object = recordObjectOf(id), keys = undoKeys(object, p, n).filter(k => !undoSame(p[k], n[k]));
+        return keys.length ? {id, object, from:Object.fromEntries(keys.map(k => [k, p[k]])), to:Object.fromEntries(keys.map(k => [k, n[k]])), pipeline:n.pipeline, stage:n.stage} : null; }).filter(Boolean); },
+    say:(changes) => { const c = changes[0]; if(!c) return '';
+      const tol = c.object === 'contacts' && contactPipe && contactPipe.propertyKey, all = Object.keys(c.to), keys = all.length > 1 ? all.filter(k => k !== 'lostReason') : all, moved = keys.length > 0 && keys.every(k => ['stage', 'pipeline'].includes(k) || (k === tol && !isLeadManual(c.pipeline)));
+      const props = objectProperties(dataRef.current, c.object), noun = typeSingular(c.object, {contacts:'Lead', deals:'Deal', customers:'Customer'}[c.object]);
+      const named = props.filter(x => keys.includes(x.key));
+      const one = moved ? `Moved to ${stageLabelIn(dataRef.current, c.pipeline, c.stage)}` : keys.length === 1 && keys[0] === 'owner' ? (isBlank(c.to.owner) ? 'Owner removed' : 'Owner changed')
+        : named.length === 1 ? `${named[0].label} changed` : `${noun} saved`;
+      return changes.length === 1 ? one : `${changes.length.toLocaleString('en-US')} ${typePlural(c.object, noun).toLowerCase()} updated`; },
+    // → how many records had something put back.
+    put:(changes) => { const by = new Map();
+      changes.forEach(c => { const r = getDeal(c.id); if(!r) return;
+        const keys = Object.keys(c.from).filter(k => undoSame(r[k], c.to[k])); if(keys.length) by.set(c.id, Object.fromEntries(keys.map(k => [k, c.from[k]]))); });
+      if(!by.size) return 0;
+      notifUndoing(); WF_UNDO_PUTTING = true;   // what an Undo causes carries no Undo in the bell (notifications.jsx)
+      try { setDealsTracked(all => all.map(r => by.has(r.id) ? {...r, ...by.get(r.id)} : r)); } finally { WF_UNDO_PUTTING = false; }
+      return by.size; },
+  };
+
   /* A change in a record's Customer Profile, Accounting or owner's User Properties: its time is kept
      (Is changed / Is not changed) and it's evaluated like a change to the record's own property. */
   function emitScoped(recordId, scope, key, from, to, chain){
@@ -1354,6 +1403,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     if(ev.by === undefined) ev.by = causeOfChain(chain);
     commit(s => ({...s, events:[ev, ...s.events].slice(0, 300)}));
     if(WF_PROPERTY_EVENTS.includes(ev.type)) endRequiredValueViolations(ev.recordId);
+    if(WF_PROPERTY_EVENTS.includes(ev.type)) endOutdatedViolations(ev);
     // A proposed owner (Assign Record Owner · Track Violations) ends once the record's owner is set any other way.
     if(WF_PROPERTY_EVENTS.includes(ev.type) && ev.attrs.property === 'owner') endViolations(p => p.kind === 'assignOwner' && p.dealId === ev.recordId, () => ['done', 'Owner assigned']);
     if(ev.type === 'associatedRecordCreated' || ev.type === 'associatedRecordChanged') endAssociatedViolations(ev);
@@ -1884,7 +1934,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
     /* It takes the email and phone of the record it's created from — its own, else its person's
        (dataModel.jsx withReachFrom, 2026-11-27: every record type alike). */
     const personRec = from === 'contacts' ? null : dealsRef.current.find(x => recordObjectOf(x.id) === 'contacts' && sameId(x.id, personIdOf(rec)));
-    const values = withReachFrom(values0, rec, personRec);
+    const values = withCarried(data, object, withReachFrom(values0, rec, personRec), [{object:from, record:rec}, {object:'contacts', record:personRec}]);
     if(object === 'contacts'){
       const newContactId = newRecordId('contacts');   // never reused (store.jsx)
       /* Linked to the record when the link allows another (by default a deal or customer has one
@@ -1933,6 +1983,7 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
      associated with it stay, no longer linked to it; its other open violations no longer apply. */
   function removeRecord(rec, run){
     const object = recordObjectOf(rec.id);
+    keepDeleted(object, [rec.id], {records:liveRecords(), activities:actsRef.current});   // Recently Deleted (recentlyDeleted.jsx)
     setDealsTracked(rs => rs.filter(r => r.id !== rec.id).map(r => object === 'contacts' && contactIdsOf(r).some(id => sameId(id, rec.id)) ? withoutLinkId(r, 'contactIds', rec.id)
       : object === 'deals' && (r.dealIds || []).includes(rec.id) ? {...r, dealIds:r.dealIds.filter(x => x !== rec.id)} : r), childChain(run));
     editActivities(m => { const n = {...m}; delete n[rec.id]; return n; });
@@ -2420,6 +2471,31 @@ function useWorkflowEngine({data, setData, deals, setDealsRaw, dealActivities, s
   // Pending violations that end on their own: `outcomeFor(p)` → [status, outcome].
   function endViolations(match, outcomeFor){
     esRef.current.prompts.filter(p => p.status === 'pending' && p.required && match(p)).forEach(p => resolvePrompt(p.id, ...outcomeFor(p)));
+  }
+  /* A violation whose reason is gone (2026-12-23): its workflow started because a property had a
+     value ("Lead Outcome is Qualified") and that value has changed since, so what it asks for no
+     longer applies — Not applicable, naming the property. All: every property condition still has to
+     hold; Any: the one that started it, or another that holds now. Is changed / Is not changed are
+     moments, not values: they never lapse here. A change the workflow itself made (its own step, or a
+     person completing its violation — the event's chain) doesn't end its other violations; Block Stage
+     Entry has its own rule (settleEntryViolations). */
+  function endOutdatedViolations(ev){
+    const chain = ev.chain || {}, visited = chain.visited || [], data = dataRef.current;
+    esRef.current.prompts.filter(p => p.status === 'pending' && p.required && p.kind !== 'blockEntry' && String(p.dealId) === String(ev.recordId)).forEach(p => {
+      if(visited.includes(`${p.workflowId}:${p.dealId}`)) return;
+      const w = getWorkflow(p.workflowId, p.ifBranchId), deal = w && recordSeenFor(w, getDeal(p.dealId)), run = getRun(p.runId);
+      if(!w || !deal) return;
+      const views = workflowTriggerViews(w);
+      const byValue = (v) => v.trigger === 'propertyUpdate' && !isChangeOp((v.triggerConfig || {}).op);
+      const watches = (v) => byValue(v) && scopedPropertyKey(v.triggerConfig) === ev.attrs.property;
+      const holds = (v) => triggerConditionHolds(data, v, deal);
+      const gone = triggersMatchAll(w) ? views.some(v => watches(v) && !holds(v))
+        : views.some(v => watches(v) && run && triggerIdOf(run) === v.triggerId && !holds(v)) && !views.some(v => byValue(v) && holds(v));
+      if(!gone) return;
+      const v = views.find(x => watches(x)), c = (v && v.triggerConfig) || {};
+      const field = scopeOf(c) === 'record' ? recordProps(deal).find(x => x.key === c.property) : (scopeFields(data, scopeOf(c)) || []).find(x => x.key === `prop:${c.property}`);
+      resolvePrompt(p.id, 'notApplicable', `No longer applicable · ${(field && field.label) || 'its property'} changed`);
+    });
   }
   // A prompt's effects belong to the step that raised it.
   function completePrompt(id, input){
@@ -3528,7 +3604,7 @@ function WorkflowRuns({workflowId}){
           <div>
             <div onClick={()=>setOpen(on ? null : r.id)} style={{display:'flex', alignItems:'center', gap:12, padding:'12px 4px', cursor:'pointer'}}>
               {tick}
-              <Icon name="chevDown" size={12} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-fast) var(--hof-out)'}}/>
+              <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: on ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-fast) var(--hof-out)'}}/>
               <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.dealName}</span>
               {/* The branch that ran (a workflow with ELSE IFs). */}
               {r.ifBranch && <span style={{fontSize:11, fontWeight:600, letterSpacing:.4, color:T.gray600, background:T.headerBg, border:`1px solid ${T.border}`, borderRadius:6, padding:'1px 6px', whiteSpace:'nowrap'}}>{r.ifBranch}</span>}
@@ -4493,7 +4569,8 @@ function AssociatedRecordForm({deal, object, link, onClose}){
   /* These forms (and the prompt's Create <Object> form below) sit at 110: over the workflow windows (100)
      and under the floating layers (125 and up — shared.jsx useFloatZ), so their dropdowns open in front. */
   if(!link) return ReactDOM.createPortal(
-    <ContactFormModal mode="add" initial={{name:deal.name || '', owner:deal.owner || ''}} properties={objectFormProperties(data, object)} owners={ownerUserOptions(data.users)}
+    // A customer's owner starts empty, as Create Customer's (app.jsx startCustomer, 2026-12-23).
+    <ContactFormModal mode="add" initial={{...carriedValues(data, object, [{object:recObj, record:rec}]), name:deal.name || '', owner:object === 'customers' ? '' : deal.owner || ''}} properties={objectFormProperties(data, object)} owners={ownerUserOptions(data.users)}
       stages={CONTACT_TYPE_STAGES.map(s => s.value)} optionsFor={RECORD_OBJECTS.includes(object) ? pipelineFormOptions(data, object) : undefined}
       adjust={RECORD_OBJECTS.includes(object) ? pipelineFormAdjust(data, object) : undefined}
       noun={noun.toLowerCase()} zIndex={110} onCancel={onClose} onSave={(vals)=>{ ctx.api.createAssociated(deal.id, object, vals); onClose(); }}/>, document.body);
@@ -4744,7 +4821,7 @@ function DealPromptMarker({dealId}){
           background:t.bg, color:t.color, fontSize:11.5, fontWeight:600, fontFamily:'inherit', flexShrink:0}}>
         <Icon name="warning" size={12} color={t.color}/>{violations.length}
         <span style={{width:1, height:12, background:t.border, margin:'0 2px'}}/>View
-        {violations.length > 1 && <Icon name="chevDown" size={11} color={t.color}/>}
+        {violations.length > 1 && <Icon name="chevDown" size={T.chevronSize} color={t.color}/>}
       </button>}
       {menu && ReactDOM.createPortal(
         <div ref={menuRef} role="menu" onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:menu.top, left:menu.left, width:W, zIndex:110, background:'#fff',
@@ -5237,7 +5314,7 @@ function WorkflowBell(){
   const prompts = pendingPrompts(ctx, p => p.userId === me);
   const notes = ctx ? ctx.state.notifications.filter(n => n.userId === me && (!n.channels || n.channels.inApp)) : [];
   const unread = prompts.length + notes.filter(n => !n.read).length;
-  // Motion (2026-12-04): a new notification swings the bell once (600 ms) and pops its count.
+  // Motion (2026-12-04): a new notification swings the bell once (600 ms).
   const bellIcon = React.useRef(null);
   useBump(bellIcon, unread, BELL_SWING, 600, (was, now) => now > was);
   const items = [...prompts.map(p => ({kind:'prompt', at:p.createdAt, p})), ...notes.map(n => ({kind:'note', at:n.at, n}))].sort((a, b) => b.at - a.at).slice(0, 30);
@@ -5247,12 +5324,11 @@ function WorkflowBell(){
   const toggle = () => { if(!open) saleNew.forEach(n => ctx.api.patchNotification(n.id, {saleSeen:true})); setOpen(o => !o); };
   return (
     <div style={{position:'relative', display:'flex'}}>
-      <button title="Notifications" aria-label="Notifications" onMouseDown={e=>e.stopPropagation()} onClick={toggle}
-        style={{position:'relative', display:'flex', border:'none', background:'transparent', padding:0, cursor:'pointer'}}>
-        {saleNew.length > 0 && <span aria-hidden="true" style={{position:'absolute', inset:-5, borderRadius:8, background:'#FFE8D4'}}/>}
-        <span ref={bellIcon} style={{position:'relative', display:'flex', transformOrigin:'50% 1px'}}><Icon name="notification" size={15} color={saleNew.length ? '#000' : T.gray600}/></span>
-        {unread > 0 && <PopCount n={unread} style={{position:'absolute', top:-5, right:-6, minWidth:13, height:13, padding:'0 3px', boxSizing:'border-box', borderRadius:9999, background:T.red, color:'#fff',
-          fontSize:8, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center'}}/>}
+      {/* As every header icon (app.jsx HEADER_ICON); something unread is a red dot, how many is in its tooltip (2026-12-23). */}
+      <button data-tip={unread ? `Notifications · ${unread} new` : 'Notifications'} aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} onMouseDown={e=>e.stopPropagation()} onClick={toggle}
+        style={{position:'relative', width:30, height:28, borderRadius:8, display:'flex', alignItems:'center', justifyContent:'center', border:'none', background: saleNew.length ? '#FFE8D4' : 'transparent', padding:0, cursor:'pointer'}}>
+        <span ref={bellIcon} style={{position:'relative', display:'flex', transformOrigin:'50% 1px'}}><Icon name="notification" size={17} color={T.attioText}/></span>
+        {unread > 0 && <span aria-hidden="true" style={{position:'absolute', top:4, right:6, width:7, height:7, borderRadius:9999, background:T.red, boxShadow:'0 0 0 1.5px #fff'}}/>}
       </button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={380}>
         <div style={{display:'flex', alignItems:'center', gap:12, padding:'6px 10px 8px'}}>
@@ -5280,5 +5356,5 @@ function WorkflowBell(){
   );
 }
 
-Object.assign(window, {RevertWorkflowModal, WorkflowViolationsTab, workflowViolationsOf, workflowToRevert, sampleViolations, allowDirectOwner, stageHandoverNote, pendingHandover, sequenceSendTimes, sequenceSkipsWeekends, withoutPropertyHistory, STATUS_PILLS, sequenceSchedules, violationTargets, RecordViolationsProvider, useRecordViolations, ViolationMark, ViolationNotice, AutomationNotice, recordAutomations, recordObjectOf, recordKey, recordNoun, ACTIVITY_RECORD_OBJECTS, withSeeded, PROPERTY_CHANGE_OPERATORS, PROPERTY_CHANGE_UNITS, triggerPropertyOperators, isChangeOp, conditionsValid, triggerConditionComplete, TriggerPropertyCondition, CONDITION_OPERATORS, conditionKind, useWorkflowEngine, WorkflowEngineCtx, useWorkflowEngineCtx, WF_SAVED, reviveActivities, withStageEntry, ConditionsEditor, WorkflowRuns,
+Object.assign(window, {withUndo, RevertWorkflowModal, WorkflowViolationsTab, workflowViolationsOf, workflowToRevert, sampleViolations, allowDirectOwner, stageHandoverNote, pendingHandover, sequenceSendTimes, sequenceSkipsWeekends, withoutPropertyHistory, STATUS_PILLS, sequenceSchedules, violationTargets, RecordViolationsProvider, useRecordViolations, ViolationMark, ViolationNotice, AutomationNotice, recordAutomations, recordObjectOf, recordKey, recordNoun, ACTIVITY_RECORD_OBJECTS, withSeeded, PROPERTY_CHANGE_OPERATORS, PROPERTY_CHANGE_UNITS, triggerPropertyOperators, isChangeOp, conditionsValid, triggerConditionComplete, TriggerPropertyCondition, CONDITION_OPERATORS, conditionKind, useWorkflowEngine, WorkflowEngineCtx, useWorkflowEngineCtx, WF_SAVED, reviveActivities, withStageEntry, ConditionsEditor, WorkflowRuns,
   DealPromptMarker, WorkflowPromptModal, WorkflowBell, ViolationsButton, ViolationPanel, WorkflowNotices, AutomaticActionModal, workflowExpectations, workflowContextPath, orderedStages, stageMoveDirection, workflowTitle, conditionFields, evalConditions});

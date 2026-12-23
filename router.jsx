@@ -174,6 +174,12 @@ const routePart = (key, value, opts) => ROUTER.set(key, value, opts);
 /* Moving to another CRM branch (store.jsx reloadInto, before the page reloads): the address names
    it — a new entry when the person switched (`push`), else (a redirect) the current one replaced.
    Already there (Back / Forward, a link): nothing to change. */
+// A page of the open CRM branch, put in the address right before a reload (the Persona Switcher).
+function routeToPage(page){
+  const to = formatRoute({area:'crm', branch:ORG_REGISTRY.crmId, page});
+  try { window.history.pushState(null, '', to); } catch(e){}
+  ROUTER.remember(to);
+}
 function routeToBranch(crmId, push){
   const h = window.location.hash || '';
   if(h && h !== '#' && !/^#\//.test(h)) return;   // a public link: left alone
@@ -267,5 +273,5 @@ function useRouteRecordTab(object, id, tabId){
 // A record's own id for an id read from the address, in `list` (undefined when it isn't there).
 const routeFindIn = (list) => (text) => { const x = (list || []).find(r => r && String(r.id) === String(text)); return x ? x.id : undefined; };
 
-Object.assign(window, {parseRoute, formatRoute, ROUTER, routeNow, routePart, routeToBranch, useRouteApply, RoutePageCtx, useRouteParam, useRouteInitial, useRoutedState,
+Object.assign(window, {parseRoute, formatRoute, ROUTER, routeNow, routePart, routeToBranch, routeToPage, useRouteApply, RoutePageCtx, useRouteParam, useRouteInitial, useRoutedState,
   routeRecordAtLoad, useRouteRecord, useRouteRecordTab, routeFindIn});

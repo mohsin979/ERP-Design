@@ -373,8 +373,9 @@ function ListToolPage({pageId}){
   const hub = useRecordHub();
   const page = LIST_PAGES[pageId];
   const team = (hub.data.users || []).filter(u => u.status === 'Activated').map(u => u.name);
-  const [feed, setFeed] = React.useState(page.feeds[0].id);
-  const [scope, setScope] = React.useState('all');   // the second level (Emails, Meetings): the record type
+  // The record type it opens on: the one the person has the most access to, else All (usersTeams.jsx mainRecordType).
+  const [feed, setFeed] = React.useState(() => page.tabs ? page.feeds[0].id : mainRecordType(pageId));
+  const [scope, setScope] = React.useState(() => page.tabs ? mainRecordType(pageId) : 'all');   // the record type, where the page has its own tabs too (Emails, Meetings, Notes)
   const [search, setSearch] = React.useState('');
   const [filters, setFilters] = React.useState(EMPTY_FILTERS);
   const [selected, setSelected] = React.useState(null);   // {object, recordId, actId}
@@ -522,7 +523,7 @@ function ListToolPage({pageId}){
             return !ok.length ? <StModal title={`Can't Delete ${emails ? 'Emails' : recordWords.many}`} cancelLabel="Close" onCancel={()=>setBulkDelete(null)}>
                 <div style={{fontSize:13, color:T.gray600, lineHeight:1.5}}>None of the selected {plural} can be deleted.</div>
               </StModal>
-              : <BulkDeleteModal count={ok.length} noun={noun} plural={plural} skipped={(emails ? pickedList : pickedRecords).length - may.length}
+              : <BulkDeleteModal kept={!emails} count={ok.length} noun={noun} plural={plural} skipped={(emails ? pickedList : pickedRecords).length - may.length}
                 note={paid ? `${bulkPlural(paid, noun, plural)} with payments recorded will be kept.` : ''} onCancel={()=>setBulkDelete(null)} onConfirm={confirmBulkDelete}/>;
           })()}
           {spring && pickedList.length > 0 && <SpringNotesPanel items={pickedList} onClose={()=>setSpring(false)} onRun={runSpring} onSource={(act)=>openAct(act)}/>}
@@ -584,7 +585,7 @@ function TaskCard({e, onOpen, onDragStart, dragging, showAssignee}){
         <button type="button" aria-expanded={open} onClick={ev=>{ ev.stopPropagation(); setOpen(o => !o); }}
           style={{display:'flex', alignItems:'center', gap:8, width:'100%', border:'none', background:'transparent', cursor:'pointer', fontFamily:'inherit', textAlign:'left',
             padding:'9px 16px', fontSize:12.5, fontWeight:500, color:T.attioText}}>
-          <Icon name="chevDown" size={12} color={T.gray600} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)', flexShrink:0}}/>Details
+          <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)', flexShrink:0}}/>Details
         </button>
         <Collapse open={open}><div style={{padding:'2px 16px 16px', display:'flex', flexDirection:'column', gap:10}}>
           {row('Record', e.record.name)}
@@ -642,7 +643,7 @@ function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
         onSubmit={()=>{ if(!rsOk) return; onUpdate(rs.e, withTaskStart(rs.e.act, {status:rs.status, ...rsDue})); setRescheduling(null); }}>
         <div style={{display:'flex', gap:12}}>
           <div style={{flex:1}}><label style={fieldLabel}>Due Date<Req/></label><DateField required value={rs.date} onChange={v=>setRescheduling(x => ({...x, date:v}))} ariaLabel="Due date"/></div>
-          <div style={{flex:1}}><label style={fieldLabel}>Due Time</label><TimeField value={rs.time} onChange={v=>setRescheduling(x => ({...x, time:v}))} ariaLabel="Due time"/></div>
+          <div style={{flex:1}}><label style={fieldLabel}>Due Time</label><TimeField value={rs.time} onChange={v=>setRescheduling(x => ({...x, time:v}))} ariaLabel="Due time"/><ClientTimeHint date={rs.date} time={rs.time} object={rs.e.object} record={rs.e.record}/></div>
         </div>
         {rs.date && !rsOk && <div style={{fontSize:12, color:T.red}}>Choose a date and time that haven't passed.</div>}
       </StModal>}
@@ -656,17 +657,21 @@ function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
 const TASK_TABLE_COLUMNS = [{key:'title', label:'Task', width:240}, {key:'record', label:'Record', width:190}, {key:'object', label:'Record Type', width:130},
   {key:'status', label:'Status', width:130}, {key:'due', label:'Due Date', width:150}, {key:'taskType', label:'Task Type', width:120},
   {key:'assignee', label:'Assigned To', width:170}, {key:'by', label:'Assigned By', width:170}, {key:'created', label:'Created Date', width:150}];
-function TaskTable({entries, onOpen}){
+function TaskTable({entries, onOpen, empty = 'No tasks yet', newestFirst = false}){
   const [columnOrder, setColumnOrder] = React.useState(() => TASK_TABLE_COLUMNS.map(c => c.key));
   const [columnWidths, setColumnWidths] = React.useState({});
   const [sort, setSort] = React.useState({key:'due', dir:'asc'});
+  // Completed tasks: the latest first.
+  React.useEffect(() => { setSort({key:'due', dir:newestFirst ? 'desc' : 'asc'}); }, [newestFirst]);
+  // Soonest due first, by the time too: a date alone is due by the end of its day; no date, last.
+  const dueAt = (a) => !a.due ? Number.MAX_SAFE_INTEGER : new Date(a.due).getTime() + (a.dueTime ? 0 : 86399999);
   const rows = entries.map(e => ({id:e.act.id, _e:e, title:e.act.title || 'Task', record:e.record.name, object:HUB_NOUN[e.object], status:taskStateLabel(e.act),
-    due:e.act.due ? dateKey(e.act.due) : '', taskType:taskTypeOf(e.act), assignee:e.act.assignee || '', by:byName(e.act, e.record), created:dateKey(e.act.at)}));
+    due:dueAt(e.act), taskType:taskTypeOf(e.act), assignee:e.act.assignee || '', by:byName(e.act, e.record), created:dateKey(e.act.at)}));
   const schema = {properties:TASK_TABLE_COLUMNS, noun:'task', searchKeys:['title'], selectable:false, boards:false, canCreateProperty:false,
     renderCell:(key, r) => key === 'title' ? <ContactName name={r.title} onOpen={()=>onOpen(r._e)} style={{fontSize:'inherit', fontWeight:500}}/>
       : key === 'record' ? <HubRecordLink object={r._e.object} id={r._e.recordId} name={r.record}/>
       : key === 'status' ? <span style={{color: taskState(r._e.act) === 'overdue' ? T.red : T.attioText}}>{r.status}</span>
-      : key === 'due' ? (r.due ? <span style={{color: isOverdue(r._e.act) ? T.red : T.attioText}}>{fmtTaskDue(r._e.act)}</span> : undefined)
+      : key === 'due' ? (r._e.act.due ? <span style={{color: isOverdue(r._e.act) ? T.red : T.attioText}}>{fmtTaskDue(r._e.act)}</span> : undefined)
       : key === 'taskType' ? <TaskTypeTag a={r._e.act}/>
       : key === 'created' ? <span>{fmtActDate(new Date(r._e.act.at))}</span>
       : undefined,
@@ -676,16 +681,22 @@ function TaskTable({entries, onOpen}){
       <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column'}}>
         {rows.length ? <ContactsDataGrid rows={rows} columnOrder={columnOrder} setColumnOrder={setColumnOrder} columnWidths={columnWidths} setColumnWidths={setColumnWidths}
           sort={sort} setSort={setSort} search="" frozenLeft={1} frozenRight={0} actionsFrozen rowsPerPage={25} onOpenContact={()=>{}}/>
-          : <EmptyState title="No tasks yet"/>}
+          : <EmptyState title={empty}/>}
       </div>
     </RecordSchema.Provider>
   );
 }
+/* The task table's status tabs (2026-12-23, Mohsin: "another layer of tabs … by default it would be on
+   overdue"): filled pills in the order the work needs — Overdue first, then Not Started, In Progress,
+   On Hold, Completed. The board has none: its columns are the statuses. */
+const TASK_TAB_EMPTY = {overdue:'No overdue tasks', notStarted:'No tasks to start', inProgress:'No tasks in progress', onHold:'No tasks on hold', completed:'No completed tasks'};
+const TASK_TABLE_TABS = () => ['overdue', 'notStarted', 'inProgress', 'onHold', 'completed'].map(k => TASK_STATES.find(s => s.key === k)).filter(Boolean);
 function TasksBoardPage(){
   const hub = useRecordHub();
   const team = (hub.data.users || []).filter(u => u.status === 'Activated').map(u => u.name);
-  const [feed, setFeed] = React.useState('all');
+  const [feed, setFeed] = React.useState(() => mainRecordType('tasks'));   // the record type the person has the most access to, else All
   const [search, setSearch] = React.useState('');
+  const [status, setStatus] = React.useState('overdue');   // the table's status tab
   const [filters, setFilters] = React.useState(EMPTY_FILTERS);
   const [panel, setPanel] = React.useState(null);   // {ref:{object, recordId, actId}}: the open task
   const [adding, setAdding] = React.useState(false); // the creation panel is open
@@ -693,6 +704,7 @@ function TasksBoardPage(){
   // One fixed pipeline (2026-11-17): every task, in its status; the board or the table.
   const [mode, setMode] = React.useState('board');
   const entries = hubActivities(hub, 'task').filter(vis.keep);
+  const isTable = mode === 'table';
   const rows = entries.map(e => ({id:e.act.id, _e:e, taskType:taskTypeOf(e.act), assignee:e.act.assignee || '', by:byName(e.act, e.record),
     due:e.act.due ? activityDateValue(e.act.due) : '', date:activityDateValue(e.act.at), text:[e.act.title, e.act.description, e.record.name, e.act.assignee].filter(Boolean).join(' ')}));
   const uniq = (k) => [...new Set(rows.map(r => r[k]).filter(Boolean))].sort();
@@ -703,6 +715,8 @@ function TasksBoardPage(){
     selectValues:{taskType:TASK_TYPES, assignee:uniq('assignee'), by:uniq('by')}};
   const q = search.trim().toLowerCase();
   const shown = applyFilters(rows.filter(r => byRecordFeed(r._e, feed) && (!q || r.text.toLowerCase().includes(q))), filters, schema.filterProps).map(r => r._e);
+  // The table's rows are the open status tab's; each tab says how many it has.
+  const inStatus = (s) => shown.filter(e => taskState(e.act) === s), statusTabs = TASK_TABLE_TABS().map(s => ({id:s.key, name:s.label, count:inStatus(s.key).length}));
   // The open task is looked up among all tasks: reassigned, it's still there.
   const openEntry = panel && panel.ref ? hubActivities(hub, 'task').find(e => e.act.id === panel.ref.actId) || null : null;
   const view = (r) => r && {...r, owner:userLabel(r.owner) || r.owner};
@@ -710,14 +724,15 @@ function TasksBoardPage(){
     <RecordSchema.Provider value={schema}>
       <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden', background:'#fff', position:'relative'}}>
         {/* The same head as the other Tools pages (2026-11-23): record types as tabs with "+ New Task";
-            search, Filters, then Table / Board and the switch of whose tasks. */}
+            search, Filters, then Table / Board and the switch of whose tasks. The table has its status
+            tabs in that row (search and Filters under them), so Table / Board stays where it was. */}
         <PrimaryTabs items={TASK_FEEDS()} active={feed} onSelect={setFeed} right={<ActivityAddButton iconOnly tabId="tasks" onPick={()=>{ setPanel(null); setAdding(true); }}/>}/>
-        <RecordToolbar inset="page" oneRow searchInRow views={[]} searchPlaceholder="Search Tasks"
+        <RecordToolbar inset="page" oneRow={!isTable} searchInRow={!isTable} views={isTable ? statusTabs : []} activeViewId={status} onSelectView={setStatus} searchPlaceholder="Search Tasks"
           controls={<div style={{display:'flex', alignItems:'center', gap:8}}><TableBoardSwitch mode={mode} onChange={setMode}/><VisibilitySelector vis={vis} noun="Task"/></div>}
           search={search} onSearch={setSearch} filters={filters} setFilters={(f)=>setFilters(typeof f === 'function' ? f(filters) : f)}
           appliedFilterCount={countAppliedFilters(filters, schema.filterProps)}/>
         <div style={{flex:1, minHeight:0, display:'flex', position:'relative'}}>
-        {mode === 'table' ? <TaskTable entries={shown} onOpen={(e)=>setPanel({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}})}/>
+        {isTable ? <TaskTable entries={inStatus(status)} newestFirst={status === 'completed'} empty={TASK_TAB_EMPTY[status]} onOpen={(e)=>setPanel({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}})}/>
           : <TaskStatusBoard entries={shown} showAssignee={vis.personLed} onUpdate={(e, patch)=>hub.update(e.object, e.recordId, e.act.id, patch)}
           onOpen={(e)=>setPanel({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}})}/>}
         {/* New task: the creation side panel over the board (record first). */}

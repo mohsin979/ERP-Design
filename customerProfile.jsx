@@ -745,7 +745,7 @@ function PfRows({contact, form, current}){
           <div key={f.id} style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr) minmax(0, 1fr)', alignItems:'baseline', gap:16, padding:'9px 0', borderTop:`1px solid ${T.attioLine}`}}>
             <span style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.4}}>{f.label}</span>
             {!canEdit ? <span style={{fontSize:13, color: pfBlank(v) ? T.attioFaint : T.attioText, textAlign:'right', overflowWrap:'anywhere'}}>{pfBlank(v) ? '—' : pfFormat(f, v)}</span> :
-            <OwnerEditableValue prop={p} value={pfBlank(v) ? '' : storePropertyValueOf(p, v)} display={pfBlank(v) ? '' : pfFormat(f, v)} pencil="always" align="right"
+            <OwnerEditableValue prop={p} value={pfBlank(v) ? '' : storePropertyValueOf(p, v)} display={pfBlank(v) ? '' : pfFormat(f, v)} align="right"
               onSave={(stored)=>{ const v = pfBlank(stored) ? '' : loadPropertyValueOf(p, stored);
                 store.saveField(contact.id, form.id, f.id, formFieldType(f.type) === 'Number' && !pfBlank(v) ? Number(v) : v); }}/>}
           </div>
@@ -783,6 +783,7 @@ function CustomerProfileTab({contact}){
   const store = useProfileForms();
   const [mode, setMode] = React.useState(null);   // 'run' | 'hand' (create) | 'edit'
   const [enabling, setEnabling] = React.useState(false);
+  const formTabs = React.useRef(null); usePillSlide(formTabs, store && store.typeOf(contact.id));
   if(!store) return null;
   const enabled = store.enabledOf(contact.id).map(id => store.forms.find(f => f.id === id)).filter(Boolean);
   const rest = store.forms.filter(f => !enabled.includes(f));
@@ -806,7 +807,7 @@ function CustomerProfileTab({contact}){
     <div style={{padding:'20px 24px 32px', display:'flex', flexDirection:'column', gap:12}}>
       <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap'}}>
         {/* The enabled templates (Customer Profile Type: the one shown). */}
-        <div role="tablist" style={{display:'flex', flexWrap:'wrap', gap:6}}>
+        <div ref={formTabs} role="tablist" style={{display:'flex', flexWrap:'wrap', gap:6}}>
           {enabled.map(f => { const on = f.id === form.id;
             return <button key={f.id} role="tab" aria-selected={on} onClick={()=>store.setType(contact.id, f.id)}
               style={{height:26, padding:'0 10px', borderRadius:9999, border:`1px solid ${on ? T.black : T.borderStrong}`, background: on ? T.black : '#fff',
@@ -847,7 +848,7 @@ function ProfileTypeValue({contactId}){
   const id = store.typeOf(contactId), list = store.forms.filter(f => f.id === id || profileFormCan('use', f)), cur = list.find(f => f.id === id);
   if(!profileEditAny()) return <span style={{fontSize:13, color: cur ? T.attioText : T.attioFaint}}>{cur ? cur.name : '—'}</span>;
   return <OwnerEditableValue prop={{key:'profileType', label:'Customer Profile Type', type:'Single Selection', options:list.map(f => f.id)}} value={id || ''}
-    options={list.map(f => ({value:f.id, label:f.name}))} display={cur ? cur.name : ''} pencil="always" onSave={(v)=>v && store.setType(contactId, v)}/>;
+    options={list.map(f => ({value:f.id, label:f.name}))} display={cur ? cur.name : ''} onSave={(v)=>v && store.setType(contactId, v)}/>;
 }
 
 /* Sample profiles to show the tab filled in: answers (with where they came from) for a few sample
@@ -913,7 +914,7 @@ function ProfileFormsSettings({data, setData}){
     ...(can('delete', f) ? [{label:'Delete Form', danger:true, onClick:()=>setDeleting(f.id)}] : []),
   ];
   // Bulk Actions: Delete — a form with customers' information is skipped, as its Delete refuses.
-  const pfBulk = useTableBulkDelete({rows:shownForms, noun:'form', canDelete:(f) => can('delete', f) && !usedBy(f.id), skipNote:'with customers’ information or not yours to delete',
+  const pfBulk = useTableBulkDelete({rows:shownForms, kept:'profileForms', noun:'form', canDelete:(f) => can('delete', f) && !usedBy(f.id), skipNote:'with customers’ information or not yours to delete',
     remove:(ids) => setForms(fs => fs.filter(f => !ids.includes(f.id)))});
   const schema = {
     properties:PF_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, fillWidth:true, bulkActions:pfBulk.bulkActions,
@@ -945,8 +946,8 @@ function ProfileFormsSettings({data, setData}){
         ? <StModal title="Delete form" primary="OK" hideCancel onCancel={()=>setDeleting(null)} onSubmit={()=>setDeleting(null)}>
             <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} has information for {usedBy(deletingForm.id)} customer{usedBy(deletingForm.id) === 1 ? '' : 's'}, so it can't be deleted.</div>
           </StModal>
-        : <StModal title="Delete form" primary="Delete form" danger onCancel={()=>setDeleting(null)} onSubmit={()=>{ setForms(fs => fs.filter(f => f.id !== deletingForm.id)); setDeleting(null); }}>
-            <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} will be deleted. This can't be undone.</div>
+        : <StModal title="Delete form" primary="Delete form" danger onCancel={()=>setDeleting(null)} onSubmit={()=>{ keepDeleted('profileForms', [deletingForm.id]); setForms(fs => fs.filter(f => f.id !== deletingForm.id)); setDeleting(null); }}>
+            <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} will be deleted. {RD_NOTE}</div>
           </StModal>)}
     </div>
   );

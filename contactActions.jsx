@@ -2,7 +2,8 @@
 
    One menu, one form and one copy helper, so the table row and the board card can't drift
    apart: both call ContactActionsMenu with the same callbacks, and add/edit both go through
-   ContactFormModal. */
+   ContactFormModal.
+    While an email or phone is typed, SameValueHint names the record that already has it (2026-12-23). */
 
 /* ── Copy ───────────────────────────────────────────────────────────────────────────────── */
 
@@ -35,7 +36,8 @@ const contactCopyText = (c) => [c.name, c.phone, c.email].filter(Boolean).join('
    changes when the clipboard does. */
 /* `action`: an optional link after the message ({label, onClick}), e.g. Open deal. Every toast
    stays TOAST_MS (one with an action TOAST_ACTION_MS, time to reach it). */
-const TOAST_MS = 2500, TOAST_ACTION_MS = 5000;
+// One with Undo (2026-12-23) stays TOAST_UNDO_MS.
+const TOAST_MS = 2500, TOAST_ACTION_MS = 5000, TOAST_UNDO_MS = 8000;
 /* Motion (2026-12-04): a toast rises and fades in (200 ms) and fades away as it goes. */
 function CopyToast({message, action}){
   const box = React.useRef(null);
@@ -342,7 +344,27 @@ const GROUPED_INPUT_TYPES = ['Phone Number', 'Currency', 'Location', 'Date Range
 const newRecordOwner = (object) => ACCESS.user && ACCESS.perms && object && !ownerChangeAny(object) ? ACCESS.user.id : null;
 const withFixedOwner = (fields, object) => newRecordOwner(object) ? fields.map(p => p.key === 'owner' ? {...p, fixed:true} : p) : fields;
 const withOwnOwner = (fields, object, initial) => { const me = newRecordOwner(object); return me && fields.some(p => p.key === 'owner') ? {...(initial || {}), owner:me} : initial; };
-function RecordFields({fields, values, set, optionsFor, tried, autoFocus}){
+/* Duplicates as you type (2026-12-23, Mohsin): under a form's Email and Phone, the record of the same
+   type that has it already — the oldest one, by the rule duplicates are found with (merge.jsx
+   mergeEmailKey / mergePhoneKey) — with Open; saving isn't stopped. Only for a record type whose
+   duplicates are looked for (Enable Merge Cases Reporting). One the person may not see isn't named.
+   `selfId`: the record being edited. */
+function SameValueHint({object, field, value, selfId, onOpen}){
+  const hub = useRecordHub();
+  const on = !!hub && ['email', 'phone'].includes(field) && RECORD_FORM_NOUN[object] && mergeReportingOn(hub.data, object);
+  const keyOf = field === 'phone' ? mergePhoneKey : mergeEmailKey;
+  const key = on ? keyOf(field === 'phone' ? storePropertyValue({key:'phone', type:'Phone Number'}, value) : value) : '';
+  const list = on ? hub.records[object] : null;
+  const same = React.useMemo(() => !key ? [] : (list || []).filter(r => String(r.id) !== String(selfId ?? '') && keyOf(r[field]) === key).sort(mergeOldestFirst), [key, list, selfId]);
+  if(!same.length) return null;
+  const what = field === 'email' ? 'email' : 'phone number', shown = same.find(r => hub.canSee(object, r.id));
+  return <div className="hof-fade-in" style={{display:'flex', alignItems:'center', gap:8, fontSize:12.5, color:T.attioText, marginTop:6, minWidth:0}}>
+    {shown && <RecordAvatar name={shown.name} photo={shown.photo} size={18}/>}
+    <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{shown ? shown.name : `Another ${typeNoun(object, RECORD_FORM_NOUN[object])}`} has this {what}</span>
+    {shown && onOpen && <button type="button" className={LINK_CLASS} onClick={()=>onOpen(object, shown.id)} style={{border:'none', background:'transparent', padding:0, fontSize:12.5, fontFamily:'inherit', cursor:'pointer', flexShrink:0}}>Open</button>}
+  </div>;
+}
+function RecordFields({fields, values, set, optionsFor, tried, autoFocus, selfId, onOpenRecord}){
   const errors = formErrors(fields, values);
   return fields.map((p, i) => {
     const label = p.formLabel || p.label, err = tried && errors[p.key];
@@ -361,6 +383,7 @@ function RecordFields({fields, values, set, optionsFor, tried, autoFocus}){
           : <div aria-disabled={p.fixed ? 'true' : undefined} style={p.fixed ? {pointerEvents:'none', opacity:.6} : toggle ? {paddingTop:7} : undefined}><PropertyInput prop={p} value={values[p.key]} onChange={val=>!p.fixed && set({[p.key]:val})} options={optionsFor(p)} invalid={err} autoFocus={autoFocus && i === 0 && !p.fixed}
               {...(avatarProp(p) ? {photo:values.photo || null, onPhoto:(url)=>set({photo:url})} : {})}/></div>}
         {err && <div style={{fontSize:12, color:T.red, marginTop:4}}>{err}</div>}
+        {(p.key === 'email' || p.key === 'phone') && <SameValueHint object={p.objectId} field={p.key} value={values[p.key]} selfId={selfId} onOpen={onOpenRecord}/>}
         </div>
       </div>
     );
@@ -384,7 +407,7 @@ const storedValues = (fields, v) => Object.fromEntries(fields.flatMap(p => [[p.k
    takes from a picked existing record (a deal's name, email and phone from its contact) → onPull.
    `association`: [{object, noun, existing:[{value, label}], existingNote?, existingOnly?, pull?, fields?, optionsFor?, adjust?}]
    `value`: [{object, mode:'existing'|'new', id, values}] — one per Object added. */
-function AssociatedCreation({options, value, onChange, tried, onPull}){
+function AssociatedCreation({options, value, onChange, tried, onPull, onOpenRecord}){
   const [menu, setMenu] = React.useState(false);
   const list = value || [];
   const left = options.filter(o => !list.some(a => a.object === o.object));
@@ -392,7 +415,7 @@ function AssociatedCreation({options, value, onChange, tried, onPull}){
   return (<>
     {list.map(a => {
       const opt = options.find(o => o.object === a.object);
-      return opt && <AssociationEntry key={a.object} opt={opt} value={a} tried={tried} onChange={(next)=>{
+      return opt && <AssociationEntry key={a.object} opt={opt} value={a} tried={tried} onOpenRecord={onOpenRecord} onChange={(next)=>{
         update(a.object, next);
         if(onPull && opt.pull && next.mode === 'existing' && next.id && next.id !== a.id) onPull(opt.pull(next.id));
       }} onRemove={()=>onChange(list.filter(x => x.object !== a.object))}/>;
@@ -412,7 +435,7 @@ function AssociatedCreation({options, value, onChange, tried, onPull}){
   </>);
 }
 // One associated record on an Add form: Existing / New (unless existing only), then the picker or its fields.
-function AssociationEntry({opt, value, onChange, onRemove, tried}){
+function AssociationEntry({opt, value, onChange, onRemove, tried, onOpenRecord}){
   const set = (patch) => onChange({...value, values:(() => { const next = {...value.values, ...patch}; return opt.adjust ? opt.adjust(next, Object.keys(patch)[0]) : next; })()});
   const seg = (mode, label) => (
     <button type="button" role="radio" aria-checked={value.mode === mode} onClick={()=>onChange({...value, mode})} style={{border:'none', cursor:'pointer', padding:'5px 12px',
@@ -442,7 +465,7 @@ function AssociationEntry({opt, value, onChange, onRemove, tried}){
         </div>
       ) : (
         <div style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr)', gap:14}}>
-          <RecordFields fields={opt.fields} values={value.values} set={set} optionsFor={(p)=>opt.optionsFor(p, value.values)} tried={tried}/>
+          <RecordFields fields={opt.fields} values={value.values} set={set} optionsFor={(p)=>opt.optionsFor(p, value.values)} tried={tried} onOpenRecord={onOpenRecord}/>
         </div>
       )}
     </div>
@@ -526,7 +549,7 @@ function recordLinkFields(records, object, self, others){
    at the record's links (recordFormLinkIds). Add: "Add Associated Record" → each other record type —
    an existing one that can take another link of this type (canLink), or a new one created with it
    from its own creation form (unless the person may not create that type: existing only). Picking an
-   existing one fills the form's empty email and phone from it (a deal's empty name, from a lead —
+   existing one fills the form's empty email, phone and shared properties (dataModel.jsx carriedValues) from it (a deal's empty name, from a lead —
    as Add Deal did). `records`: {contacts, deals, customers}. */
 const RECORD_FORM_NOUN = {contacts:'lead', deals:'deal', customers:'customer'};
 const recordFormOthers = (object) => RECORD_OBJECTS.filter(o => o !== object && workspaceHasType(o) && linkRule(object, o) && linkStoreOf(object, o));
@@ -542,7 +565,7 @@ function recordFormAssociation(data, records, object){
     existing:recs[o].filter(r => canLink(recs, o, r, object, NEW_RECORD)).map(r => { if(o !== 'deals') return recordOption(r);
       const row = dealRowOf(data, r); return recordOption(r, {label:`${r.name} · ${row.pipeline} · ${row.stage}`}); }),
     pull:(id) => { const r = recs[o].find(x => sameId(x.id, id)) || {};
-      return {email:r.email || '', phone:r.phone || '', ...(object === 'deals' && o === 'contacts' ? {name:r.name || ''} : {})}; },
+      return {...carriedValues(data, object, [{object:o, record:r}]), email:r.email || '', phone:r.phone || '', ...(object === 'deals' && o === 'contacts' ? {name:r.name || ''} : {})}; },
     fields:withFixedOwner(objectFormProperties(data, o).filter(p => p.onCreate), o),   // a new one's owner: its creator, without Assign <Record> Owner
     optionsFor:(p, v) => (o === 'contacts' ? leadFormOptions(data, ownerOptions) : pipelineFormOptions(data, o))(p, v || {}) || p.options || [],
     adjust:pipelineFormAdjust(data, o)}));
@@ -571,13 +594,15 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
   const formObject = mode === 'add' ? ((properties || []).find(p => p.objectId) || {}).objectId : null;
   const fields = withFixedOwner((properties || []).filter(p => mode === 'edit' ? !p.auto && (!canEditField || canEditField(p)) : p.onCreate)
     .map(p => mode === 'edit' ? {...p, required:!!p.mandatory} : p), formObject);
-  const [v, setV] = React.useState(() => emptyValues(fields, withOwnOwner(fields, formObject, initial)));
+  // Typed and closed: kept (shared.jsx useFormDraft), per form and what it starts from — an edit, per record.
+  const draft = useFormDraft([((properties || []).find(p => p.objectId) || {}).objectId || noun, mode, titleProp || '', mode === 'edit' ? (initial || {}).id : JSON.stringify([initial || null, initialAssoc || null, initialLinks || null])].join('|'));
+  const [v, setV] = useDraftState(draft, 'v', () => emptyValues(fields, withOwnOwner(fields, formObject, initial)));
   // Choices come from the property (Settings); owners (users, by ID) and the pipeline's stages from the caller.
   const optionsFor = (p) => optionsForProp ? optionsForProp(p, v) || p.options || [] : ({owner:owners, contactType:stages})[p.key] || p.options || [];
   const [tried, setTried] = React.useState(false);
-  const [assoc, setAssoc] = React.useState(() => (initialAssoc || []).map(a => { const o = (association || []).find(x => x.object === a.object);
+  const [assoc, setAssoc] = useDraftState(draft, 'assoc', () => (initialAssoc || []).map(a => { const o = (association || []).find(x => x.object === a.object);
     return o && o.existing.some(x => sameId(x.value, a.id)) ? {object:a.object, mode:'existing', id:a.id, values:emptyValues(o.fields || [], withOwnOwner(o.fields || [], a.object, null))} : null; }).filter(Boolean));
-  const [linked, setLinked] = React.useState(() => Object.fromEntries((links || []).map(l => [l.key, (initialLinks || {})[l.key] ?? (l.multiple ? [] : null)])));
+  const [linked, setLinked] = useDraftState(draft, 'linked', () => Object.fromEntries((links || []).map(l => [l.key, (initialLinks || {})[l.key] ?? (l.multiple ? [] : null)])));
   const [query, setQuery] = React.useState('');   // Edit: the field search
   const assocOptions = mode === 'add' && association && association.length ? association : null;
   const set = (patch) => setV(s => { const next = {...s, ...patch}; return adjust ? adjust(next, Object.keys(patch)[0]) : next; });
@@ -585,8 +610,11 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
     setTried(true);
     // A field with a problem is never hidden by the search.
     if(Object.keys(formErrors(fields, v)).length || (assocOptions && associationMissing(assocOptions, assoc))){ setQuery(''); return; }
+    draft.leave = true;   // saved: let go as it closes
     onSave(storedValues(fields, v), assocOptions ? associationResult(assocOptions, assoc) : null, links ? linked : undefined);
   };
+  // Open on a record that has the same email or phone: this form closes, its typing kept.
+  const hub = useRecordHub(), openOther = (object, id) => { draft.leave = false; onCancel(); hub.openRecord(object, id, 'full'); };
   const q = query.trim().toLowerCase();
   const shown = q ? fields.filter(p => String(p.formLabel || p.label).toLowerCase().includes(q)) : fields;
   const linksShown = (links || []).filter(l => !q || `associated ${l.noun}`.includes(q));
@@ -601,15 +629,19 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
   ) : null;
 
   return (
-    <CreatePanelFrame title={title} onClose={onCancel} top={top} zIndex={zIndex} actions={<>
-      <StSecondary label="Cancel" onClick={onCancel}/>
+    <CreatePanelFrame title={title} onClose={()=>{ draft.leave = false; onCancel(); }} top={top} zIndex={zIndex} actions={<>
+      <StSecondary label="Cancel" onClick={()=>{ draft.leave = true; onCancel(); }}/>
       <StCta label={mode === 'edit' ? 'Save Changes' : `Add ${Noun}`} onClick={submit}/>
     </>}>
       <div style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr)', gap:16}}>
-        <RecordFields fields={shown} values={v} set={set} optionsFor={optionsFor} tried={tried} autoFocus={mode === 'add'}/>
+        <DraftLine draft={draft}/>
+        <RecordFields fields={shown} values={v} set={set} optionsFor={optionsFor} tried={tried} autoFocus={mode === 'add'}
+          selfId={mode === 'edit' ? (initial || {}).id : null} onOpenRecord={openOther}/>
         {/* An existing associated record picked: its email and phone fill the form's empty ones. */}
-        {assocOptions && <AssociatedCreation options={assocOptions} value={assoc} onChange={setAssoc} tried={tried}
-          onPull={(patch)=>{ const blank = (k) => !v[k] || (k === 'phone' && !ptPhone(v[k]).number); const fill = Object.fromEntries(Object.entries(patch).filter(([k, x]) => x && blank(k))); if(Object.keys(fill).length) set(fill); }}/>}
+        {assocOptions && <AssociatedCreation options={assocOptions} value={assoc} onChange={setAssoc} tried={tried} onOpenRecord={openOther}
+          onPull={(patch)=>{ const blank = (k) => !v[k] || (Array.isArray(v[k]) && !v[k].length) || (k === 'phone' && !ptPhone(v[k]).number), field = (k) => fields.find(p => p.key === k);
+            // Only the fields on the form, as their inputs hold them; the rest are carried as it's saved (App saveFormRecord).
+            const fill = Object.fromEntries(Object.entries(patch).filter(([k, x]) => x && field(k) && blank(k)).map(([k, x]) => [k, inputPropertyValue(field(k), x)])); if(Object.keys(fill).length) set(fill); }}/>}
         {linksShown.map(l => <RecordLinkField key={l.key} link={l} value={linked[l.key]} onChange={(val)=>setLinked(s => ({...s, [l.key]:val}))}/>)}
         {q && !shown.length && !linksShown.length && <div style={{fontSize:13, color:T.attioMuted}}>No fields match "{query.trim()}"</div>}
       </div>
@@ -617,4 +649,4 @@ function ContactFormModal({mode, initial, properties, owners, stages, onCancel, 
   );
 }
 
-Object.assign(window, {RECORD_FORM_NOUN, recordFormOthers, recordFormLinkFields, recordFormLinkIds, recordFormAssociation, recordCreateCan, createReferralLabel, quickActionShort, TOAST_MS, TOAST_ACTION_MS, customerHasDeal, customerTakesDeal, quickActionAvailable, GO_TO_KEY, linkedRecordsOf, canCreateLinked, goToLinked, RecordFields, AssociatedCreation, RecordLinkField, recordLinkFields, linkFieldValues, linkFieldIds, RecordActionsMenu, StandardRecordMenu, RECORD_TOOLS, ChangeOwnerModal, associatedNote, QUICK_ACTION_DEFS, QUICK_TOOL_KEYS, OBJECT_QUICK_ACTIONS, objectQuickActions, OBJECT_NOUNS, quickActionLabel, quickActionLabels, normalizeQuickActions, defaultQuickActions, shownQuickActions, splitQuickActions, runQuickAction, copyAction, viewSettingsItem, contactCopyText, ContactActionsMenu, ContactFormModal, CopyToast, copyText, todayLabel});
+Object.assign(window, {RECORD_FORM_NOUN, recordFormOthers, recordFormLinkFields, recordFormLinkIds, recordFormAssociation, recordCreateCan, createReferralLabel, quickActionShort, TOAST_MS, TOAST_ACTION_MS, TOAST_UNDO_MS, customerHasDeal, customerTakesDeal, quickActionAvailable, GO_TO_KEY, linkedRecordsOf, canCreateLinked, goToLinked, RecordFields, AssociatedCreation, RecordLinkField, recordLinkFields, linkFieldValues, linkFieldIds, RecordActionsMenu, StandardRecordMenu, RECORD_TOOLS, ChangeOwnerModal, associatedNote, QUICK_ACTION_DEFS, QUICK_TOOL_KEYS, OBJECT_QUICK_ACTIONS, objectQuickActions, OBJECT_NOUNS, quickActionLabel, quickActionLabels, normalizeQuickActions, defaultQuickActions, shownQuickActions, splitQuickActions, runQuickAction, copyAction, viewSettingsItem, contactCopyText, ContactActionsMenu, ContactFormModal, CopyToast, copyText, todayLabel});

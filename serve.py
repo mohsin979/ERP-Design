@@ -30,6 +30,9 @@ def db():
     finally:
         con.close()
 
+class CutShort(Exception):
+    pass   # a save whose request ended before all of it arrived
+
 class NoCache(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store, must-revalidate')
@@ -44,8 +47,17 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         return None
 
     def _body(self):
+        # A page reloaded while it was saving sends only part of the body: never take that for the whole
+        # (half a save can't be read back, and the page would start again from the sample data).
         n = int(self.headers.get('Content-Length') or 0)
-        return self.rfile.read(n).decode('utf-8') if n else ''
+        data = self.rfile.read(n) if n else b''
+        if len(data) < n: raise CutShort('the request ended before its body did')
+        return data.decode('utf-8')
+
+    # The other side is gone: nothing is written, what was saved before stays.
+    def _cut(self):
+        self.close_connection = True
+        self.log_message('save cut short, not kept: %s', self.path)
 
     def _ver(self):
         try: return int(self.headers.get('X-Ver') or 0)
@@ -71,7 +83,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     def do_PUT(self):
         key = self._key()
         if not key: return self._send(404, '')
-        value, ver = self._body(), self._ver()
+        try: value, ver = self._body(), self._ver()
+        except (CutShort, ConnectionError): return self._cut()
         with LOCK, db() as con:
             cur = con.execute('INSERT INTO kv (key, value, ver) VALUES (?, ?, ?) '
                               'ON CONFLICT(key) DO UPDATE SET value = excluded.value, ver = excluded.ver WHERE excluded.ver >= kv.ver', (key, value, ver))
@@ -88,7 +101,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         if self._key() != '': return self._send(404, '')
-        items = json.loads(self._body() or '{}')
+        try: items = json.loads(self._body() or '{}')
+        except (CutShort, ConnectionError): return self._cut()
         with LOCK, db() as con:
             con.executemany('INSERT INTO kv (key, value, ver) VALUES (?, ?, 0) ON CONFLICT(key) DO NOTHING', [(k, str(v)) for k, v in items.items()])
         return self._send(204)

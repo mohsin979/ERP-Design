@@ -22,9 +22,12 @@ Object.assign(window, {MODULE_TILES});   // ERP Settings → Branches lists the 
 
 /* ── Header (ERP and CRM) ─────────────────────────────────────────────────────────────────
    One header pattern in both contexts; only the relevant controls change:
-     ERP — the workspace switcher (workspaces.jsx), Find or Ask,
-           Notifications, Profile ▾.
-     CRM — Find or Ask, Spring (the AI assistant lives in CRM), Notifications, Profile ▾.
+     ERP — the workspace switcher (workspaces.jsx), Search, Time Clock, Notifications, Profile.
+     CRM — Search or Ask, Spring (the AI assistant lives in CRM), Time Clock, Notifications, Profile.
+   Compact, as Apple's bars are (2026-12-23, Mohsin): 45px with its bottom line, the search at the
+   left, in line with the page under it (headerSearch.jsx; the middle was tried and dropped), then icons of one size without boxes (HEADER_ICON) — the Time Clock
+   has a ground only while it means something (clocked in, on a break) — and the person's initials
+   alone, their name in the menu.
    The profile and work-session state belong to the app, so both headers show the same. */
 
 /* The signed-in person (mocked email sign-in, workspaces.jsx): the session's email; their name
@@ -196,7 +199,7 @@ function TcNoteRow({e, railUp, railDown}){
         )}
         <span ref={textRef} style={{flex:1, minWidth:0, fontSize:12.5, lineHeight:'16px', color:TC.text, whiteSpace: open ? 'normal' : 'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{e.text}</span>
         <span style={{flexShrink:0, fontSize:12.5, lineHeight:'16px', color:TC.sub, whiteSpace:'nowrap'}}>{tcClock(e.at)}</span>
-        {overflows && <Icon name="chevDown" size={14} color={TC.sub} style={{flexShrink:0, marginTop:1, transform: open ? 'rotate(180deg)' : 'none'}}/>}
+        {overflows && <Icon name="chevDown" size={T.chevronSize} color={TC.sub} style={{flexShrink:0, marginTop:1, transform: open ? 'rotate(180deg)' : 'none'}}/>}
       </div>
     </div>
   );
@@ -388,10 +391,9 @@ function TimeClockControl({session, setSession}){
   const label = {notClockedIn:'Not clocked in', clockedIn:'Clocked in', onBreak:'On break', clockedOut:'Clocked out'}[status];
   return (
     <div ref={ref} style={{position:'relative', display:'flex'}}>
-      <button title={`Time Clock · ${label}`} aria-label={`Time Clock — ${label}`} onClick={()=>setOpen(o=>!o)}
-        style={{width:24, height:24, borderRadius:8, border: bg === '#fff' ? `1px solid ${TC.border}` : 'none', background:bg, boxSizing:'border-box',
-                display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', padding:0, transition:'background var(--hof-base) var(--hof-out)'}}>
-        <Icon name="clock" size={14} color="#000"/>
+      <button data-tip={`Time Clock · ${label}`} aria-label={`Time Clock — ${label}`} onClick={()=>setOpen(o=>!o)}
+        style={{...HEADER_ICON, background: bg === '#fff' ? 'transparent' : bg, transition:'background var(--hof-base) var(--hof-out)'}}>
+        <Icon name="clock" size={17} color={T.attioText}/>
       </button>
       {open && (
         <div style={{position:'absolute', top:'calc(100% + 8px)', right:-8, width:258, zIndex:60,
@@ -403,18 +405,7 @@ function TimeClockControl({session, setSession}){
   );
 }
 
-function HeaderSearch(){
-  return (
-    <div style={{position:'relative', width:320, flexShrink:1, minWidth:180}}>
-      <div style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none'}}>
-        <Icon name="search" size={13} color={T.gray400}/>
-      </div>
-      <input placeholder="Find or Ask" style={{width:'100%', padding:'7px 10px 7px 30px', fontSize:13, border:`1px solid ${T.borderStrong}`, borderRadius:8, fontFamily:'inherit'}}/>
-    </div>
-  );
-}
-
-/* Profile ▾ — shortened name in the header, full details inside. Three clear sections: the
+/* Profile — the person's initials in the header, full details inside. Three clear sections: the
    profile (name, email, Organization, Designation, the Time Zone the CRM shows times in), then the
    menu: Training (not defined yet — the standard placeholder), Settings, Sign Out. The ⋯ (2026-12-10,
    Mohsin): Edit Profile — the person's own user properties, each as Edit Own Profile allows
@@ -432,9 +423,7 @@ function ProfileMenu({onStub, inCrm}){
   const mine = me && (hub.data.users || []).find(x => x.id === me.id);
   const designation = mine ? ownerProfileMock(mine.name, mine).designation : '';
   const mayEdit = !!mine && userPropEditAny(hub.data, mine);
-  // Header shows a shortened, title-cased name ("Waleed Bi…"); the menu shows it in full.
-  const titled = u.name.replace(/\b\w/g, c => c.toUpperCase());
-  const short = titled.length > 9 ? `${titled.slice(0, 9)}…` : titled;
+  // The header shows their initials; the menu their name in full.
   const initials = u.name.split(/\s+/).filter(Boolean).map(w => w[0]).filter((c, i, a) => i === 0 || i === a.length - 1).join('').toUpperCase();
   const go = (label) => { setOpen(false); setMoreOpen(false); onStub(label); };
   const prop = (label, value, last) => (
@@ -446,12 +435,10 @@ function ProfileMenu({onStub, inCrm}){
   const section = {padding:'4px 8px 12px'};
   return (
     <div style={{position:'relative'}}>
-      <div onClick={()=>setOpen(o=>!o)} title={u.name} style={{display:'flex', alignItems:'center', gap:6, cursor:'pointer'}}>
-        <span style={{width:22, height:22, borderRadius:9999, background:T.attioText, color:'#fff', fontSize:9.5, fontWeight:700,
+      <button type="button" onClick={()=>setOpen(o=>!o)} data-tip={u.name} aria-label={`Profile: ${u.name}`} aria-expanded={open} style={{...HEADER_ICON, borderRadius:9999, width:28}}>
+        <span style={{width:26, height:26, borderRadius:9999, background:T.attioText, color:'#fff', fontSize:10, fontWeight:600,
                       display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>{initials}</span>
-        <span style={{fontSize:13, color:T.gray600, whiteSpace:'nowrap'}}>{short}</span>
-        <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: open ? 'rotate(180deg)' : 'none'}}/>
-      </div>
+      </button>
       <MenuShell open={open} onClose={()=>{ setOpen(false); setMoreOpen(false); }} anchorRight width={310}>
         {/* Profile — name and email styled like the Contact side panel. */}
         <div style={{...section, paddingTop:8}}>
@@ -481,7 +468,7 @@ function ProfileMenu({onStub, inCrm}){
             {/* The time zone the CRM shows times in for this person (Settings → Defaults' until changed). */}
             <div style={{display:'flex', alignItems:'center', gap:12, padding:'8px 0 0'}}>
               <span style={{width:96, flexShrink:0, fontSize:12.5, color:T.attioMuted}}>Time Zone</span>
-              <div style={{flex:1, minWidth:0}}><FormSelect value={myTimeZone()} options={TIME_ZONES.map(z => ({value:z, label:z}))} onChange={(z)=>z && chooseTimeZone(z, inCrm)}/></div>
+              <div style={{flex:1, minWidth:0}}><FormSelect value={myTimeZone()} options={timeZoneOptions()} onChange={(z)=>z && chooseTimeZone(z, inCrm)}/></div>
             </div>
           </div>
         </div>
@@ -498,7 +485,7 @@ function ProfileMenu({onStub, inCrm}){
 }
 
 /* Persona Switcher — for testing only (2026-11-17): signs in as one of the sample CRM's personas
-   (usersTeams.jsx PERSONAS — Manager, Team Lead, Employee), so the CRM reads as that person does:
+   (usersTeams.jsx PERSONAS — Manager, Team Lead, and the two employees: Sales Professional, Case Manager), so the CRM reads as that person does:
    their records, their seat and Permission Preset. A chip beside Spring, the same height; the
    switch reloads into the CRM, as a sign-in does. Last, the ERP Admin (2026-11-26, workspaces.jsx
    ERP_ADMIN), who sees it in every branch to switch back. */
@@ -513,16 +500,17 @@ function PersonaSwitcher(){
   return (
     <div style={{position:'relative'}}>
       <button type="button" title="Persona Switcher" aria-label="Persona Switcher" aria-expanded={open} onClick={()=>setOpen(v => !v)}
-        style={{display:'flex', alignItems:'center', gap:6, height:24, padding:'0 8px', boxSizing:'border-box', border:`1px solid ${T.borderStrong}`, borderRadius:8, background:'#fff', cursor:'pointer', fontFamily:'inherit'}}>
+        style={{display:'flex', alignItems:'center', gap:6, height:28, padding:'0 8px', boxSizing:'border-box', border:'none', borderRadius:8, background:'transparent', cursor:'pointer', fontFamily:'inherit'}}>
         <Icon name="userSwitch" size={13} color={T.gray600}/>
-        <span style={{fontSize:12, color:T.gray600, whiteSpace:'nowrap'}}>{mine ? mine.role : 'Persona'}</span>
+        <span style={{fontSize:12, color:T.gray600, whiteSpace:'nowrap'}}>{mine ? mine.short || mine.role : 'Persona'}</span>
         <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: open ? 'rotate(180deg)' : 'none'}}/>
       </button>
-      <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={220}>
+      <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={280}>
         {options.map(p => { const on = mine && mine.id === p.id; return (
-          <div key={p.id} onClick={()=>{ setOpen(false); if(!on) reloadInto({session:{email:p.user.email, signedInAt:Date.now()}, openCrm:true}); }}
+          <div key={p.id} onClick={()=>{ setOpen(false); if(on) return; if(p.page) routeToPage(p.page); reloadInto({session:{email:p.user.email, signedInAt:Date.now()}, openCrm:true}); }}
             style={{display:'flex', alignItems:'center', gap:10, padding:'7px 10px', borderRadius:6, cursor:'pointer', background: on ? T.headerBg : 'transparent'}}>
-            <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name ? `${p.role} · ${p.name}` : p.role}</span>
+            <span style={{flex:1, minWidth:0, fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.role}</span>
+            {p.name && <span style={{fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>{p.name}</span>}
             {on && <Icon name="check" size={12} color={T.blue}/>}
           </div>); })}
       </MenuShell>
@@ -544,22 +532,24 @@ function ActingAsChip(){
   );
 }
 
+// A header icon's button: one size, no box.
+const HEADER_ICON = {width:30, height:28, padding:0, boxSizing:'border-box', border:'none', borderRadius:8, background:'transparent', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer'};
+// The header's row: the search at the left (it narrows first), the icons at the right.
+const HEADER_ROW = {display:'flex', alignItems:'center', gap:24};
 /* Right-hand cluster, shared by both headers. Spring shows only in CRM. */
 function HeaderRightIcons({context, session, setSession}){
   const [stub, setStub] = React.useState(null);
   return (
     <>
-      <div style={{flex:1}}/>
-      <div style={{display:'flex', alignItems:'center', gap:16, flexShrink:0}}>
+      <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:6, marginLeft:'auto', flexShrink:0}}>
         <ActingAsChip/>
         {context === 'crm' && springCan() && (
           /* Spring, the AI assistant: its logo (designer-supplied, assets/brand/spring-logo.svg) on an
-             icon button, the height of the Time Clock control beside it (2026-12-04: an icon, no name).
+             icon button (2026-12-04: an icon, no name).
              It opens Spring full screen on a new chat (Spring → Dashboard's, as the full screen is). */
-          <button type="button" title="Spring" aria-label="Spring" onClick={springCan('dashboard') ? ()=>openSpring('') : undefined}
-            style={{width:28, height:24, padding:0, boxSizing:'border-box', border:`1px solid ${T.borderStrong}`, borderRadius:8, background:'#fff',
-                    display:'flex', alignItems:'center', justifyContent:'center', cursor: springCan('dashboard') ? 'pointer' : 'default'}}>
-            <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'block'}}/>
+          <button type="button" data-tip="Spring" aria-label="Spring" onClick={springCan('dashboard') ? ()=>openSpring('') : undefined}
+            style={{...HEADER_ICON, cursor: springCan('dashboard') ? 'pointer' : 'default'}}>
+            <img src="assets/brand/spring-logo.svg" alt="" width={22} height={11} style={{display:'block'}}/>
           </button>
         )}
         {/* For testing: the app as the Manager, a Team Lead or an Employee (the sample CRM's personas). */}
@@ -574,7 +564,7 @@ function HeaderRightIcons({context, session, setSession}){
   );
 }
 
-/* ERP header — the Organization's lockup (workspaces.jsx), then the global Find or Ask search. */
+/* ERP header — the Organization's lockup (workspaces.jsx), then the global search (headerSearch.jsx). */
 /* `console`: an ERP Admin's companies (erpAdmin.jsx) — the Pulse lockup in the company's place, no
    search. `onCompanies`: an ERP Admin inside a company's ERP — a back arrow to their companies. */
 function Header({session, setSession, console:isConsole, onCompanies}){
@@ -583,14 +573,15 @@ function Header({session, setSession, console:isConsole, onCompanies}){
       // Its own stacking layer above the page (the contact side panel is z70) and below modals (z90+),
       // so the Profile and Time Clock dropdowns open on top of the interface.
       position:'relative', zIndex:85,
-      height:45, background:T.surface, borderBottom:`1px solid ${T.border}`,
-      display:'flex', alignItems:'center', gap:24,
+      height:45, background:T.surface, borderBottom:`1px solid ${T.border}`, ...HEADER_ROW,
       padding:'0 16px', flexShrink:0,
     }}>
+      <div style={{display:'flex', alignItems:'center', gap:24, flexShrink:0}}>
       {onCompanies && <button onClick={onCompanies} title="Companies" aria-label="Companies" style={{display:'flex', alignItems:'center', border:'none', background:'transparent', padding:0, cursor:'pointer', marginRight:-12}}>
         <Icon name="arrowLeft" size={16} color={T.gray600}/></button>}
       {isConsole ? <img src="assets/brand/pulse-logo.svg" alt="Pulse" height={20} style={{display:'block', height:20}}/> : <OrgLockup/>}
-      {!isConsole && <HeaderSearch/>}
+      </div>
+      {!isConsole && <HeaderSearch context="erp"/>}
       <HeaderRightIcons context="erp" session={session} setSession={setSession}/>
     </div>
   );
@@ -604,11 +595,10 @@ function CrmHeader({session, setSession, context = 'crm'}){
       // Its own stacking layer above the page (the contact side panel is z70) and below modals (z90+),
       // so the Profile and Time Clock dropdowns open on top of the interface.
       position:'relative', zIndex:85,
-      height:45, background:T.surface, borderBottom:`1px solid ${T.border}`,
-      display:'flex', alignItems:'center', gap:16,
-      padding:'0 16px', flexShrink:0,
+      height:45, background:T.surface, borderBottom:`1px solid ${T.border}`, ...HEADER_ROW,
+      padding:'0 20px', flexShrink:0,
     }}>
-      <HeaderSearch/>
+      <HeaderSearch context={context}/>
       <HeaderRightIcons context={context} session={session} setSession={setSession}/>
     </div>
   );
@@ -799,7 +789,9 @@ function App(){
     // The user profile's ticks by role (2026-12-10; usersTeams.jsx PROFILE_PRESET_TICKS), once, in the sample CRM — the presets and everyone on them.
     const staff3 = SEED && loaded.profileTicks !== 1 ? withProfilePresetTicks(staff2) : staff2;
     // Call Reviews' Type by role (2026-12-18; usersTeams.jsx CALL_REVIEW_PRESET_SCOPES), once, in the sample CRM — the presets and everyone on them.
-    const staff = SEED && loaded.callReviewScopes !== 1 ? withCallReviewPresetScopes(staff3) : staff3;
+    const staff4 = SEED && loaded.callReviewScopes !== 1 ? withCallReviewPresetScopes(staff3) : staff3;
+    // The Case Manager's My Day (2026-12-23; myCases.jsx), once, in the sample CRM — the preset and everyone on it.
+    const staff = SEED && loaded.caseManagerMyDay !== 1 ? withCaseManagerMyDay(staff4) : staff4;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -811,7 +803,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -1197,6 +1189,17 @@ function App(){
   // Documents (Tools → Documents, documents.jsx): their numbers likewise.
   const [documents, setDocuments] = usePersistedState('documents', [], (ds) => (ds || []).map(upgradeDocument));   // saved before: one body (upgradeDocument)
   ensureIdFloor('documents', quoteSeqFloor(documents));
+  /* The Case Manager persona's sample cases, once (`mockCaseManager`, 2026-12-23 — myCases.jsx
+     myCasesSamples): nine customers of Ahsan Iqbal's with their leads, tasks and history. Added as they
+     are — no workflow runs on them. */
+  React.useEffect(() => {
+    if(!SEED || prevSettings.mockCaseManager === 1 || !(settingsData.users || []).some(u => u.id === 'ahsan-iqbal') || customers.some(c => c.owner === 'ahsan-iqbal')) return;
+    const s = myCasesSamples({newId:newRecordId, docNumber:() => documentNumber(documents)});
+    setContacts(cs => [...cs, ...s.leads]); setContactActivities(m => ({...m, ...s.leadActs}));
+    setCustomersRaw(cs => [...cs, ...s.customers]); setCustomerActivities(m => ({...m, ...s.customerActs}));
+    setProfileFormData(m => ({...m, ...s.profiles})); setDocuments(ds => [...ds, ...s.documents]);
+    setSettingsData(d => ({...d, mockCaseManager:1}));   // with the records, so a page closed at once doesn't leave the mark without them
+  }, []);
   const [forms, setForms] = usePersistedState('forms', () => SEED ? SAMPLE_FORMS() : []);
   /* Payment Plans and their payments (accounting.jsx) — saved before: the untouched starting terms
      dropped, the rest numbered (migratePlans); subscriptions until cancelled billed up to today and
@@ -1328,7 +1331,7 @@ function App(){
   /* Created from a lead (`contact`), it takes the lead's email and phone where its own are empty
      (dataModel.jsx withReachFrom, 2026-11-27). */
   const createDeal = (contact, vals0, picked) => {
-    const vals = contact && contact.id != null ? withReachFrom(vals0, contact) : vals0;
+    const vals = contact && contact.id != null ? withCarried(settingsData, 'deals', withReachFrom(vals0, contact), [{object:'contacts', record:contacts.find(c => sameId(c.id, contact.id)) || contact}]) : vals0;
     const amount = vals.amount === '' || vals.amount == null ? '' : Number(vals.amount);
     const id = newRecordId('deals'), linked = contact.id != null && canLink(linkRecords(), 'contacts', contact, 'deals', {id, contactIds:[]});
     const deal = {id, contactIds: picked || (linked ? [contact.id] : []), ...vals, amount, currency:vals.currency || defaultCurrency(), created:dealStamp(new Date())};
@@ -1346,10 +1349,13 @@ function App(){
   };
   /* Create Deal on a customer: the deal has the contacts chosen on its form (or none); `from`, the
      customer — its email and phone, else its person's (2026-11-27). */
-  const createDealRecord = (vals, contactIds = [], from) => createDeal({id:null}, from ? withReachFrom(vals, from, contacts.find(c => sameId(c.id, personIdOf(from)))) : vals, contactIds);
+  const createDealRecord = (vals, contactIds = [], from) => { const person = from && contacts.find(c => sameId(c.id, personIdOf(from)));
+    return createDeal({id:null}, from ? withCarried(settingsData, 'deals', withReachFrom(vals, from, person), [{object:'customers', record:from}, {object:'contacts', record:person}]) : vals, contactIds); };
   /* Create Customer — on a contact (Contacts ↔ Customers), on a deal (Deals → Customers), or on
      the Customers page (no link). The form starts from the source record: its name, email and phone
-     (a deal's, else its contact's) and its owner — all editable. */
+     (a deal's, else its contact's) and the properties both keep (dataModel.jsx carriedValues) — all
+     editable. Customer Owner starts empty (2026-12-23): the deal's owner sold it, the case is someone
+     else's (without Assign Customer Owner whoever creates it is its owner, as before). */
   const [customerForm, setCustomerForm] = React.useState(null);   // {initial, links:{contactIds, dealIds}}
   const [appToast, setAppToast] = React.useState(null);
   const appToastTimer = React.useRef(null);
@@ -1374,7 +1380,8 @@ function App(){
     const serviceStage = service && (service.stages.find(st => !isClosedStage(st)) || service.stages[0]);
     const fromDeal = deal ? {...(service ? {pipeline:service.id, stage:serviceStage ? serviceStage.id : ''} : {}), status:'Active'} : {};
     // Email and phone: the deal's own, else its contact's — editable in the form.
-    setCustomerForm({initial: src ? {name:src.name || '', email:(deal && deal.email) || (person && person.email) || '', phone:(deal && deal.phone) || (person && person.phone) || '', owner:src.owner || '', ...fromDeal} : null,
+    setCustomerForm({initial: src ? {name:src.name || '', email:(deal && deal.email) || (person && person.email) || '', phone:(deal && deal.phone) || (person && person.phone) || '',
+        ...carriedValues(settingsData, 'customers', [{object:'deals', record:deal}, {object:'contacts', record:person || (deal && contacts.find(c => sameId(c.id, personIdOf(deal))))}]), ...fromDeal} : null,
       links:{contactIds: contact && canLink(linkRecords(), 'contacts', contact, 'customers', NEW_RECORD) ? [contact.id] : [],
         dealIds: deal && canLink(linkRecords(), 'deals', deal, 'customers', NEW_RECORD) ? [deal.id] : []}});
   };
@@ -1397,6 +1404,7 @@ function App(){
   /* A deleted record's associated records stay, unlinked: a contact's deals and customers drop it;
      a deal's customers drop the deal. */
   const unlinkDeleted = (object, id) => {
+    keepDeleted(object, [id]);   // Recently Deleted: the record as it was, its activity and the links to it (recentlyDeleted.jsx)
     if(object === 'contacts'){
       const listed = (r) => contactIdsOf(r).some(x => sameId(x, id));
       if(deals.some(listed)) setDeals(ds => ds.map(d => listed(d) ? withoutLinkId(d, 'contactIds', id) : d));
@@ -1553,6 +1561,10 @@ function App(){
     {object, ids, at:new Date().toISOString(), by:CURRENT_USER.name}]);
   /* Services (Tools → Services) and quotations (Quotes) — workspace records of their own. */
   const [services, setServices] = usePersistedState('services', () => SEED ? SAMPLE_SERVICES() : []);
+  // Recently Deleted (recentlyDeleted.jsx, 2026-12-23): what was deleted in the last 90 days, and its Restore — written straight to the stores, as a split.
+  const recentlyDeleted = useRecentlyDeleted({data:settingsData, setData:setSettingsData, records:{contacts, deals, customers}, setRecords:{contacts:setContacts, deals:setDealsRaw, customers:setCustomersRaw},
+    activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities}, live:() => engine.value.api.live(), editActivities:(fn) => engine.value.api.editActivities(fn),
+    quotes, setQuotes, documents, setDocuments, invoices, setInvoices, services, setServices, forms, setForms});
   // Services saved before milestone prices: their price on the first milestone (services.jsx).
   React.useEffect(() => { if(services.some(x => withMilestonePrices(x) !== x)) setServices(ss => ss.map(withMilestonePrices)); }, []);
   /* The record hub (recordHub.jsx): every record's activity in one place, for the Tools pages,
@@ -1633,7 +1645,8 @@ function App(){
       || RECORD_OBJECTS.indexOf(a.object) - RECORD_OBJECTS.indexOf(b.object))[0];
     const src = near ? existingOf(near) : null;
     const personOf = (r) => r ? recs.contacts.find(c => sameId(c.id, personIdOf(r))) || null : null;
-    const vals = {...withReachFrom(vals0, src, near && near.object !== 'contacts' ? personOf(src) : null), ...(extra || {})};
+    const srcPerson = near && near.object !== 'contacts' ? personOf(src) : null;
+    const vals = {...withCarried(settingsData, object, withReachFrom(vals0, src, srcPerson), [{object:near && near.object, record:src}, {object:'contacts', record:srcPerson}]), ...(extra || {})};
     // Existing records whose link this record keeps go on it as it's created (its Source reads them — Deal / Lead).
     const own = {};
     list.forEach(a => { const st = linkStoreOf(object, a.object), ex = existingOf(a); if(ex && st.holder === object) own[st.field] = [...(own[st.field] || []), ex.id]; });
@@ -1646,7 +1659,7 @@ function App(){
       const st = linkStoreOf(object, a.object), ex = existingOf(a);
       if(ex){ if(st.holder !== object) writeLink(object, rec.id, a.object, ex.id); return; }
       if(!a.values) return;
-      const v = withReachFrom(a.values, {...vals, id:rec.id});
+      const v = withCarried(settingsData, a.object, withReachFrom(a.values, {...vals, id:rec.id}), [{object, record:vals}]);
       // A new associated record: created linked to this one where it keeps the link, else linked after.
       const made = createBareRecord(a.object, v, st.holder === a.object ? {[st.field]:[rec.id]} : {});
       if(st.holder === object) writeLink(object, rec.id, a.object, made.id);
@@ -1791,7 +1804,7 @@ function App(){
     add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord,
     // A record deleted from outside its page (a failed email's ⋯ — 2026-12-08): the workflow engine's Delete Record — its activity goes, its links are undone.
     deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
-    merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords},
+    merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords}, recentlyDeleted,
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},
     // Add and Edit forms of Leads, Deals and Customers (2026-11-27): one way to save a new record with its associated records, and a record's links.

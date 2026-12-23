@@ -450,7 +450,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
   const changeOwner = (id, owner) => {
     const prev = deals.find(d => d.id === id);
     if(!prev || owner === prev.owner) return;
-    setDeals(ds => ds.map(d => d.id === id ? {...d, owner} : d));
+    withUndo(hub, () => setDeals(ds => ds.map(d => d.id === id ? {...d, owner} : d)));
   };
   /* Edit: a stage changed into a Lost one asks for its Lost Reason before anything is saved (the
      reason picked on the form, if changed there, to start with); Cancel leaves the form open. */
@@ -465,8 +465,10 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
     const amount = vals.amount === '' || vals.amount == null ? '' : Number(vals.amount);
     if(form.mode === 'edit'){
       // Its leads and customers, as picked on the form (App's recordForms, 2026-11-27).
-      setDeals(ds => ds.map(d => d.id === form.id ? {...d, ...vals, amount} : d));
-      if(links && editLinks.length && hub && hub.recordForms) hub.recordForms.setLinks('deals', form.id, linkFieldIds(editLinks, links));
+      withUndo(hub, () => {
+        setDeals(ds => ds.map(d => d.id === form.id ? {...d, ...vals, amount} : d));
+        if(links && editLinks.length && hub && hub.recordForms) hub.recordForms.setLinks('deals', form.id, linkFieldIds(editLinks, links));
+      }, `${typeSingular('deals', 'Deal')} saved`);
     } else if(hub && hub.recordForms){
       /* Add Deal (and Create Referral Deal): saved as every Add form is — its associated leads and
          customers, existing or new (App's recordForms.saveNew, 2026-11-27). */
@@ -485,7 +487,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
       // An existing customer: the new deal joins its deals (when the link allows another).
       if(custLink && custLink.existingId && onLinkCustomer) onLinkCustomer(custLink.existingId, {dealId:id});
     }
-    showToast(`${typeSingular('deals', 'Deal')} ${form.mode === 'edit' ? 'saved' : 'added'}`);
+    if(form.mode !== 'edit') showToast(`${typeSingular('deals', 'Deal')} added`);   // saved: said with Undo
     setForm(null);
   };
   const formOptions = dealFormOptions(data), adjust = dealFormAdjust(data);
@@ -529,13 +531,13 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
                 const d0 = deals.find(d => d.id === id);
                 if(d0 && !stageMoveCan('deals', d0, pipeline.id)) return hub && hub.toast(`You can't move this ${typeNoun('deals', 'deal')} between stages`);
                 // Into a Lost stage: its Lost Reason first (board.jsx withLostReason).
-                withLostReason(data, d0, {pipeline:pipeline.id, stage:stageId}, (extra) => setDeals(ds => ds.map(d => d.id === id ? {...withStage(pipeline, d, stageId), ...extra} : d)), undefined, 'deals');
+                withLostReason(data, d0, {pipeline:pipeline.id, stage:stageId}, (extra) => withUndo(hub, () => setDeals(ds => ds.map(d => d.id === id ? {...withStage(pipeline, d, stageId), ...extra} : d))), undefined, 'deals');
               }}
               onAddToStage={recordCreateCan('deals') ? (pl, stageId)=>setForm({mode:'add', initial:withStage(pl, {}, stageId)}) : undefined}
               renderCard={(d, ui) => card(d, cardSettings, ui)}/>;
           }}}
         actions={(btn, view) => <>
-          <RecordExportMenu object="deals" style={btn} onExport={()=>{ const r = view.exportCsv(); logExport('deals', r.count, `${typePlural('deals', 'Deals')} → ${r.name}`); }}/>
+          <RecordExportMenu object="deals" style={btn} exportInfo={view.exportInfo} onExport={(columns)=>{ const r = view.exportCsv(columns); logExport('deals', r.count, `${typePlural('deals', 'Deals')} → ${r.name}`); }}/>
           {recordCreateCan('deals') && <NewButton label={`New ${typeSingular('deals', 'Deal')}`} onClick={()=>setForm({mode:'add', initial:null})}/>}
         </>}
         filterControls={(v) => <><MergeCasesButton object="deals"/><ViolationsButton object="deals" pipelines={viewPipelines(v)} active={violationMode} onClick={()=>setViolationMode(!violationMode)}/></>}
@@ -573,7 +575,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
           sources:{own:activityFilterRows([{acts, contact, deal:dd}], data)},
           schemaFor:(tabId) => activityFilterSchema(tabId, data),
         };
-        return <RecordAccessCtx.Provider value={{object:'deals', record:dd}}><DealDetail key={dd.id} mode={detail.mode} deal={dd} view={view} acts={acts} contact={contact} contacts={dcontacts} activityViews={activityViews}
+        return <RecordAccessCtx.Provider value={{object:'deals', record:dd}}><DealDetail key={dd.id} onStep={(id, tab)=>setDetail(x => ({id, mode:'full', tab, returnTo: x && x.returnTo}))} mode={detail.mode} deal={dd} view={view} acts={acts} contact={contact} contacts={dcontacts} activityViews={activityViews}
           profiles={profileStore ? profileStore.profiles[profileHolderId('deals', dd)] : undefined} props={props} settings={settings}
           menu={dealMenu(dd, panelEd.any ? panelEd.open : undefined)}
           requestedTab={detail.tab} team={assignable.map(u => u.name)}

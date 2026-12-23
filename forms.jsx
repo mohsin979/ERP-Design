@@ -190,7 +190,7 @@ function FieldLabelInput({value, onChange, suggestions, ariaLabel}){
         style={{...fieldText, paddingRight:30}}/>
       <button type="button" tabIndex={-1} onMouseDown={e=>e.preventDefault()} onClick={()=>setOpen(o => !o)} title="Choose a label"
         style={{position:'absolute', right:6, top:'50%', transform:'translateY(-50%)', border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:3}}>
-        <Icon name="chevDown" size={12} color={T.gray600}/></button>
+        <Icon name="chevDown" size={T.chevronSize} color={T.gray600}/></button>
       {open && list.length > 0 && (
         <div style={{position:'absolute', top:'calc(100% + 4px)', left:0, right:0, zIndex:5, background:'#fff', border:`1px solid ${T.border}`, borderRadius:8,
           boxShadow:'0 8px 24px rgba(16,24,40,.12)', maxHeight:200, overflowY:'auto', padding:'4px 0'}}>
@@ -586,7 +586,7 @@ function FormsPage(){
     ...(formCan('delete') ? [{label:'Delete Form', danger:true, onClick:()=>setDeleting(f.id)}] : []),
   ];
   // Bulk Actions: Delete (as a form's Delete: the records they created stay).
-  const formBulk = useTableBulkDelete({rows:forms, noun:'form', note:'Records they created stay.', canDelete:() => formCan('delete'), skipNote:'not yours to delete',
+  const formBulk = useTableBulkDelete({rows:forms, kept:'forms', noun:'form', note:'Records they created stay.', canDelete:() => formCan('delete'), skipNote:'not yours to delete',
     remove:(ids) => { setForms(fs => fs.map(f => ids.includes(f.id) ? deletedForm(f) : f)); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'form')} deleted`)});
   const schema = {
     properties:FORM_COLUMNS, noun:'form', searchKeys:['name', 'description', 'createdBy'], canCreateProperty:false, bulkActions:formCan('delete') ? formBulk.bulkActions : undefined,
@@ -633,8 +633,8 @@ function FormsPage(){
         onSubmit={(values)=>submit(byId(submitting.id), submitting.via, values)}/>}
       {formBulk.bulkModal}
       {deletingForm && <StModal title="Delete Form" primary="Delete Form" danger onCancel={()=>setDeleting(null)}
-        onSubmit={()=>{ setForms(fs => fs.map(f => f.id === deletingForm.id ? deletedForm(f) : f)); if(openId === deletingForm.id) setOpenId(null); setDeleting(null); hub.toast('Form deleted'); }}>
-        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} will be deleted and disconnected from its sources. Records it created stay. This can't be undone.</div>
+        onSubmit={()=>{ keepDeleted('forms', [deletingForm.id]); setForms(fs => fs.map(f => f.id === deletingForm.id ? deletedForm(f) : f)); if(openId === deletingForm.id) setOpenId(null); setDeleting(null); hub.toast('Form deleted'); }}>
+        <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{deletingForm.name} will be deleted and disconnected from its sources. Records it created stay. {RD_NOTE}</div>
       </StModal>}
     </div>
   );

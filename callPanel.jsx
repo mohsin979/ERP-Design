@@ -72,7 +72,8 @@ const SR_ERRORS = {
 const fmtClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 
-function CallPanel({contact, onEnded, onClose, onRunProfile}){
+// `time`: what time it is for the client (timeZones.jsx ClientTimeNow), under the phone number.
+function CallPanel({contact, time, onEnded, onClose, onRunProfile}){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const hub = useRecordHub();
   // Only the playbooks the person may use (Templates → Playbooks → Use, 2026-11-26).
@@ -209,6 +210,7 @@ function CallPanel({contact, onEnded, onClose, onRunProfile}){
       <div style={{flex:1, minWidth:0}}>
         <div style={{fontSize:15, fontWeight:600, color:T.attioText}}>{contact.name}</div>
         <div style={{fontSize:12.5, color:T.attioMuted}}>{contact.phone || 'No phone number'}</div>
+        {time}
       </div>
     </>
   );
@@ -288,7 +290,7 @@ function CallPanel({contact, onEnded, onClose, onRunProfile}){
             <span style={{fontSize:14, fontWeight:600, color:T.attioText, flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{playbook.name}</span>
             <button title="Collapse playbook" aria-label="Collapse playbook" onClick={()=>setPlaybookOpen(false)}
               style={{border:'none', background:'transparent', cursor:'pointer', padding:4, display:'flex', borderRadius:6}}>
-              <Icon name="chevDown" size={14} color={T.gray600} style={{transform:"rotate(90deg)"}}/>
+              <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:"rotate(90deg)"}}/>
             </button>
           </div>
           <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'18px 22px 28px'}}><PlaybookSections playbook={playbook}/></div>
@@ -417,7 +419,7 @@ function CallPanel({contact, onEnded, onClose, onRunProfile}){
             <span style={{fontSize:14, fontWeight:600, color:T.attioText, flex:1}}>Notes</span>
             <button title="Collapse notes" onClick={()=>setNotesOpen(false)}
               style={{border:'none', background:'transparent', cursor:'pointer', padding:4, display:'flex', borderRadius:6}}>
-              <Icon name="chevDown" size={14} color={T.gray600} style={{transform:"rotate(-90deg)"}}/>
+              <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:"rotate(-90deg)"}}/>
             </button>
           </div>
           <textarea value={notes} onChange={e=>setNotes(e.target.value)} readOnly={phase === 'ended'} autoFocus

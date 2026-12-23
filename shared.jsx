@@ -23,11 +23,9 @@ const T = {
   /* Pass / below-threshold states for score KPIs (Contact Overview). */
   good:'#0E9F6E',
 
-  /* One size for every dropdown/disclosure chevron, so they can't drift apart again. Note the
-     nominal size is not the mark you see: Phosphor's caret inks only 176x96 of its 256 box, so
-     the previous size of 8 rendered a caret just 5.5x3px — hence how faint it looked. At 14 the
-     caret is ~9.6x5.3px, readable while still sitting under the 15-16px UI icons around it. */
-  chevronSize:14,
+  /* One size for every dropdown and disclosure chevron, so they can't drift apart again: small and
+     filled (Mohsin 2026-12-23). The mark is smaller than the size: at 10 it draws about 6.9 x 4px. */
+  chevronSize:10,
 };
 /* Text click actions — one look everywhere (2026-11-17): every link-like action (record and
    people names, owners, counts, email and phone, Undo, Add …) is dark text with a dark line
@@ -70,7 +68,8 @@ const ICON_PATHS = {
   settingsGear: 'M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z',
   sparkle: 'M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110l-51.62,19a15.92,15.92,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a15.92,15.92,0,0,0,0-29.88ZM137,164.22a8,8,0,0,0-4.74,4.74L112,223.85,91.78,169A8,8,0,0,0,87,164.22L32.15,144,87,123.78A8,8,0,0,0,91.78,119L112,64.15,132.22,119a8,8,0,0,0,4.74,4.74L191.85,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z',
   // Disclosure & navigation arrows
-  chevDown: 'M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z',
+  // Phosphor's CaretDown, filled: small and filled everywhere (Mohsin 2026-12-23), at T.chevronSize.
+  chevDown: 'M215.39,92.94A8,8,0,0,0,208,88H48a8,8,0,0,0-5.66,13.66l80,80a8,8,0,0,0,11.32,0l80-80A8,8,0,0,0,215.39,92.94Z',
   arrowUp: 'M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z',
   arrowLeft: 'M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z',
   arrowRight: 'M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z',
@@ -286,6 +285,53 @@ window.addEventListener('keydown', (e) => {
   ESCAPE_STACK[ESCAPE_STACK.length - 1].close();
 }, true);
 
+/* Typing is kept (2026-12-23, Mohsin): a form closed half filled — its ×, Escape, another page —
+   opens again with what was typed, "Continuing where you left off", for a day, in this browser tab;
+   Cancel and saving let it go, Start Over empties it. `useFormDraft(key)` once in the form (key: the
+   form and what it's for; null keeps nothing), then `useDraftState(draft, field, initial)` in place of
+   React.useState. Only what was changed is kept — an Edit form's other fields read the record as it
+   is now. `draft.leave = true`: let go as the form closes. */
+const FORM_DRAFTS = new Map(), FORM_DRAFT_MS = 86400000;
+const formDraftKey = (key) => `hof-erp-draft:${ORG_REGISTRY.crmId}:${(typeof ACCESS !== 'undefined' && ACCESS.user && ACCESS.user.id) || ''}:${key}`;
+const readFormDraft = (k) => { let d = FORM_DRAFTS.get(k); if(!d) try { d = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch(e){ d = null; }
+  return d && Date.now() - d.at < FORM_DRAFT_MS ? d.values : null; };
+const writeFormDraft = (k, values) => { if(values) FORM_DRAFTS.set(k, {at:Date.now(), values}); else FORM_DRAFTS.delete(k);
+  try { values ? sessionStorage.setItem(k, JSON.stringify({at:Date.now(), values})) : sessionStorage.removeItem(k); } catch(e){ try { sessionStorage.removeItem(k); } catch(e2){} } };   // too big for the tab's storage: kept in memory
+const plainObject = (x) => !!x && typeof x === 'object' && !Array.isArray(x) && !(x instanceof Date) && !(typeof Blob !== 'undefined' && x instanceof Blob);
+const sameJson = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function useFormDraft(key){
+  const ref = React.useRef(null), [on, setOn] = React.useState(false);
+  if(key != null && !ref.current){
+    const k = formDraftKey(key), saved = readFormDraft(k), now = {...(saved || {})}, fields = {};
+    ref.current = {leave:false, had:!!saved, saved,
+      start:(field, fresh) => { const s = saved ? saved[field] : undefined; return s === undefined ? fresh : plainObject(s) && plainObject(fresh) ? {...fresh, ...s} : s; },
+      keep:(field, v, fresh, set) => { fields[field] = {fresh, set};
+        const diff = plainObject(v) && plainObject(fresh) ? Object.fromEntries(Object.entries(v).filter(([x, y]) => !sameJson(y, fresh[x]))) : v;
+        const changed = plainObject(v) && plainObject(fresh) ? Object.keys(diff).length > 0 : !sameJson(v, fresh);
+        const was = now[field]; if(changed) now[field] = diff; else delete now[field];
+        if(sameJson(was, now[field])) return;
+        ref.current.leave = false;
+        writeFormDraft(k, Object.keys(now).length ? now : null); },
+      again:() => { Object.keys(now).forEach(x => delete now[x]); writeFormDraft(k, null); Object.values(fields).forEach(f => f.set(f.fresh)); setOn(false); },
+      drop:() => writeFormDraft(k, null)};
+  }
+  const d = ref.current;
+  React.useEffect(() => { if(d && d.had) setOn(true); return () => { if(d && d.leave) d.drop(); }; }, []);
+  if(d) d.on = on;
+  return d;
+}
+function useDraftState(draft, field, init){
+  const fresh = React.useRef(null);
+  const [v, setV] = React.useState(() => { const x = typeof init === 'function' ? init() : init; fresh.current = x; return draft ? draft.start(field, x) : x; });
+  React.useEffect(() => { if(draft) draft.keep(field, v, fresh.current, setV); }, [v]);
+  return [v, setV];
+}
+function DraftLine({draft, style}){
+  if(!draft || !draft.on) return null;
+  return <div className="hof-fade-in" style={{display:'flex', alignItems:'baseline', gap:8, fontSize:12.5, color:T.attioMuted, ...(style || {})}}>Continuing where you left off
+    <button type="button" className={LINK_CLASS} onClick={draft.again} style={{border:'none', background:'transparent', padding:0, fontSize:12.5, fontFamily:'inherit', cursor:'pointer'}}>Start Over</button></div>;
+}
+
 /* Generic dropdown-menu shell — matches the Dropdown open/closed disclosure pattern in Figma. */
 /* `up` opens the menu above its trigger (for triggers at the bottom of the screen). */
 function MenuShell({open, onClose, anchorRight, up, width=200, children}){
@@ -473,7 +519,7 @@ function FitTabs({items, active, onSelect, renderTab, look = 'pill', noun = 'Tab
   const more = items.filter(t => !visible.includes(t));
   return (
     <div ref={outer} style={{position:'relative', display:'flex', alignItems:align, gap, flex:1, minWidth:0}}>
-      <div ref={rowRef} style={{display:'flex', alignItems:align, gap, minWidth:0, overflow:'hidden'}}>{visible.map(t => renderTab(t, t.id === active))}</div>
+      <div ref={rowRef} style={{display:'flex', alignItems:align, gap, minWidth:0, overflow:'hidden', padding:4, margin:-4 /* room for a pill's focus ring */}}>{visible.map(t => renderTab(t, t.id === active))}</div>
       {more.length > 0 && <div style={{marginLeft:'auto', flexShrink:0, display:'flex', alignItems:align}}><MoreTabsMenu items={more} onPick={onSelect} noun={noun} look={look}/></div>}
       <div ref={measure} aria-hidden="true" style={{position:'absolute', top:0, left:0, height:0, width:'max-content', overflow:'hidden', visibility:'hidden', pointerEvents:'none', display:'flex', gap}}>
         {items.map(t => <div key={t.id} data-id={t.id} style={{flexShrink:0, display:'flex'}}>{renderTab(t, true)}</div>)}
@@ -919,7 +965,7 @@ function DateField({value, onChange, placeholder = 'Select date', inputStyle, re
   const navBtn = (dir) => (
     <button type="button" aria-label={dir < 0 ? 'Previous month' : 'Next month'} onClick={()=>step(dir)} style={{width:28, height:28, border:'none', borderRadius:6, background:'transparent',
       cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center'}}>
-      <Icon name="chevDown" size={12} color={T.gray600} style={{transform:`rotate(${dir < 0 ? 90 : -90}deg)`}}/>
+      <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:`rotate(${dir < 0 ? 90 : -90}deg)`}}/>
     </button>
   );
   const textBtn = (label, onClick) => <button type="button" onClick={onClick} style={{border:'none', background:'transparent', padding:'4px 6px', fontSize:12.5, fontWeight:500,

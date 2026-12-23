@@ -308,8 +308,8 @@ function DeleteInvoiceModal({invoice, onCancel, onDeleted}){
   const hub = useRecordHub();
   return (
     <StModal title="Delete Invoice" primary="Delete Invoice" danger onCancel={onCancel}
-      onSubmit={()=>{ hub.setInvoices(list => list.filter(v => !(v.id === invoice.id && v.status === 'archived'))); hub.toast(`Invoice ${invoice.number} deleted`); onDeleted && onDeleted(); }}>
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Archived invoice {invoice.number} will be deleted. This can't be undone.</div>
+      onSubmit={()=>{ if(invoice.status === 'archived') keepDeleted('invoices', [invoice.id]); hub.setInvoices(list => list.filter(v => !(v.id === invoice.id && v.status === 'archived'))); hub.toast(`Invoice ${invoice.number} deleted`); onDeleted && onDeleted(); }}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Archived invoice {invoice.number} will be deleted. {RD_NOTE}</div>
     </StModal>
   );
 }
@@ -327,7 +327,7 @@ function InvoicesPage(){
   const today = invoiceToday();
   const can = (v, action) => { const r = hubRecord(hub, v.object, v.recordId); return !r || toolCan(v.object, r, 'invoices', action); };
   const visible = (hub.invoices || []).filter(v => can(v, 'view'));
-  const [scope, setScope] = React.useState('all');      // the record type (main tabs)
+  const [scope, setScope] = React.useState(() => mainRecordType('invoices'));   // the record type (main tabs): the one the person has the most access to, else All
   const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Scheduled, Sent, Outstanding, Paid, Archived
   // Scheduled (ERP-865): read from the plans, on records whose invoices the person may view.
   const scheduled = React.useMemo(() => scheduledInvoicesOf(hub).filter(v => can(v, 'view')), [hub.accounting, hub.invoices, hub.records]);
@@ -338,7 +338,7 @@ function InvoicesPage(){
   const open = visible.find(v => v.id === openId) || scheduled.find(v => v.id === openId) || null;
   const deletable = (v) => v.status === 'archived' && can(v, 'delete');
   // Bulk Actions: Delete — archived invoices only.
-  const bulk = useTableBulkDelete({rows:visible, noun:'invoice', canDelete:deletable, skipNote:'not archived',
+  const bulk = useTableBulkDelete({rows:visible, kept:'invoices', noun:'invoice', canDelete:deletable, skipNote:'not archived',
     remove:(ids) => { hub.setInvoices(list => list.filter(v => !(ids.includes(v.id) && v.status === 'archived'))); if(ids.includes(openId)) setOpenId(null); },
     onDone:(n) => hub.toast(`${bulkPlural(n, 'invoice')} deleted`)});
   const schema = {

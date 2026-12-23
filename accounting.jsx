@@ -80,6 +80,17 @@
    Paid before its invoice date (2026-12-14): the payment's invoice is issued that day — the payment's
    invoice date moves to the day it was paid — then the paid invoice follows (invoices.jsx).
 
+   Refunds (2026-12-23, Mohsin: "As its own entry"): money given back on a payment is an entry of its
+   own on the plan — `refunds` [{id, instId, amount, refundedOn, reason, evidence, recordedAt,
+   recordedBy}] — with its amount (up to what's left of what was paid on that payment; several are
+   fine), its date (today or later, as a payment's), its reason and its proof, all required. The
+   payment stays Paid and its invoice as it is, and nothing is owed again; the refund shows as a row
+   under its payment. A plan's Received is what was paid less what was given back: Total = Received +
+   Refunded + Outstanding. It comes off Cash Received, goals and commission on the refund's own day
+   (dashboard.jsx, reports.jsx) — the payment's month stays as it was. On a frozen plan too. A
+   One-Time payment with a refund can't go back to Unpaid. Who: Payment Plans → Refund Payments
+   (usersTeams.jsx), by the plan's own record; apart from Edit.
+
    Whose plans a record shows (planScopeOf; decided 2026-11-16): its own, those of every record
    above it and of every record below it — Contact → Deal → Customer, by their links, whatever the
    link's type — and never a sibling's. A contact's show on its deals and customers; a deal's on its
@@ -110,13 +121,17 @@ function installmentState(schedule, inst){
   const status = received > 0 && received >= inst.amount - 0.005 ? 'paid' : received > 0 ? 'partial' : 'unpaid';
   return {received, balance, outstanding, status};
 }
-// The structure's total (the quote's, or the one set here); without installments, all of it is outstanding.
+// What was given back on a payment (all of the plan's without `instId`), and what can still be.
+const refundedOf = (schedule, instId) => r2((schedule.refunds || []).filter(x => instId == null || x.instId === instId).reduce((s, x) => s + (Number(x.amount) || 0), 0));
+const refundableOf = (schedule, inst) => Math.max(0, r2(installmentState(schedule, inst).received - refundedOf(schedule, inst.id)));
+/* The structure's total (the quote's, or the one set here); without installments, all of it is
+   outstanding. `received`: what was paid less `refunded`. */
 function scheduleTotals(schedule){
   const top = (schedule.installments || []).filter(x => !x.parentId);
   const all = schedule.installments || [];
   const total = r2(schedule.total != null ? schedule.total : top.reduce((s, x) => s + x.amount, 0));
-  const received = r2(all.reduce((s, x) => s + installmentState(schedule, x).received, 0));
-  return {total, received, outstanding: all.length ? r2(all.reduce((s, x) => s + installmentState(schedule, x).outstanding, 0)) : r2(total - received)};
+  const paid = r2(all.reduce((s, x) => s + installmentState(schedule, x).received, 0)), refunded = refundedOf(schedule);
+  return {total, received:r2(paid - refunded), refunded, outstanding: all.length ? r2(all.reduce((s, x) => s + installmentState(schedule, x).outstanding, 0)) : r2(total - paid)};
 }
 // Edit access to the record (Settings → Users & Teams permissions); no permission system → yes.
 function recordEditable(object, record){
@@ -574,7 +589,7 @@ function DayOrDateField({value, onChange, ariaLabel, min}){
   const item = (id, label) => (
     <div role="menuitem" data-hof-hover="" aria-haspopup="true" aria-expanded={sub === id} onMouseEnter={()=>setSub(id)} onClick={()=>setSub(id)}
       style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer', background: sub === id ? HOVER_TINT.light : 'transparent'}}>
-      <span style={{flex:1}}>{label}</span><Icon name="chevDown" size={11} color={T.gray600} style={{transform:`rotate(${pos && pos.flip ? 90 : -90}deg)`}}/>
+      <span style={{flex:1}}>{label}</span><Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:`rotate(${pos && pos.flip ? 90 : -90}deg)`}}/>
     </div>);
   const cells = [];
   if(month){ const first = month.getDay(), n = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -582,7 +597,7 @@ function DayOrDateField({value, onChange, ariaLabel, min}){
     for(let d = 1; d <= n; d++) cells.push(ymd(new Date(month.getFullYear(), month.getMonth(), d))); }
   const step = (n) => setMonth(m => new Date(m.getFullYear(), m.getMonth() + n, 1));
   const nav = (dir) => <button type="button" aria-label={dir < 0 ? 'Previous month' : 'Next month'} onClick={()=>step(dir)} style={{width:28, height:28, border:'none', borderRadius:6, background:'transparent',
-    cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center'}}><Icon name="chevDown" size={12} color={T.gray600} style={{transform:`rotate(${dir < 0 ? 90 : -90}deg)`}}/></button>;
+    cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center'}}><Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:`rotate(${dir < 0 ? 90 : -90}deg)`}}/></button>;
   const floating = {background:'#fff', border:`1px solid ${T.border}`, borderRadius:10, boxShadow:'0 4px 16px rgba(16,24,40,.12)', boxSizing:'border-box', fontFamily:"'DM Sans', sans-serif"};
   return (
     <div style={{position:'relative', minWidth:0}}>
@@ -931,6 +946,53 @@ const PayDetail = ({label, children}) => (
     <span style={{fontWeight:600, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{children}</span>
   </div>
 );
+/* ── Refund ── money given back on a payment (2026-12-23): its amount, date, reason and proof. The
+   payment and its invoice stay as they are. */
+function RefundModal({schedule, inst, onCancel, onSave}){
+  const cur = scheduleCurrency(schedule), paid = installmentState(schedule, inst).received, done = refundedOf(schedule, inst.id), left = refundableOf(schedule, inst);
+  const [amount, setAmount] = React.useState(String(left));
+  const [on, setOn] = React.useState(() => ymdOf(new Date()));
+  const [reason, setReason] = React.useState('');
+  const [file, setFile] = React.useState(null);
+  const [link, setLink] = React.useState('');
+  const [error, setError] = React.useState('');
+  const amt = Number(amount), amountOk = amount !== '' && amt > 0 && r2(amt) <= left;
+  const linkOk = !link.trim() || /^https?:\/\/\S+$/i.test(link.trim()), proofOk = !!file || !!link.trim();
+  const today = ymdOf(new Date()), onOk = !!on && on >= today;   // today or later, as a payment's date
+  const ok = amountOk && onOk && !!reason.trim() && linkOk && proofOk;
+  return ReactDOM.createPortal(
+    <StModal title="Refund Payment" primary="Save Refund" canSubmit={ok} width={676} onCancel={onCancel}
+      onSubmit={()=>ok && onSave({amount:r2(amt), refundedOn:on, reason:reason.trim(), evidence:{file, link:link.trim()}})}>
+      <div style={{display:'grid', gridTemplateColumns:'minmax(0, 1fr) 1px minmax(0, 1.2fr)', columnGap:14, minHeight:310}}>
+        <div style={{display:'flex', flexDirection:'column', gap:14}}>
+          <PayDetail label="Payment">{paymentTypeOf(schedule) === 'one-time' ? PAYMENT_TYPE_LABEL['one-time'] : inst.description}</PayDetail>
+          <PayDetail label="Paid">{fmtMoney(paid, cur)}</PayDetail>
+          {done > 0 && <PayDetail label="Already refunded">{fmtMoney(done, cur)}</PayDetail>}
+          <PayDetail label="Left after refund">{fmtMoney(amountOk ? r2(left - amt) : left, cur)}</PayDetail>
+        </div>
+        <div style={{background:T.border}}/>
+        <div style={{display:'flex', flexDirection:'column', gap:14, minWidth:0}}>
+          <div><label style={fieldLabel}>Refund Amount ({cur})<Req/></label>
+            <input autoFocus value={amount} onChange={e=>setAmount(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" placeholder="0" aria-label="Refund Amount"
+              style={{...fieldInput, fontVariantNumeric:'tabular-nums', borderColor: amount && !amountOk ? T.red : T.borderStrong}}/>
+            {amount && !amountOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>{amt > 0 ? `Up to ${fmtMoney(left, cur)} can be refunded.` : 'Enter an amount above 0.'}</div>}</div>
+          <div><label style={fieldLabel}>Refund Date<Req/></label><DateField required value={on} onChange={setOn} min={today}/>
+            {on && !onOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose today or a later date.</div>}</div>
+          <div><label style={fieldLabel}>Reason<Req/></label>
+            <textarea value={reason} onChange={e=>setReason(e.target.value)} rows={2} aria-label="Reason" style={{...fieldInput, height:'auto', minHeight:56, padding:'8px 10px', resize:'vertical', lineHeight:1.45}}/></div>
+          <div>
+            <label style={fieldLabel}>Refund Evidence<Req/> <span style={{color:T.attioMuted, fontWeight:400}}>· a screenshot or a link</span></label>
+            <div style={{display:'flex', flexDirection:'column', gap:8}}>
+              <EvidenceFile value={file} accept="image/*,.pdf" onClear={()=>setFile(null)} onChange={(f)=>readUpload(f).then(v => { setFile(v); setError(''); }).catch(e => setError(e.message))}/>
+              <input value={link} onChange={e=>setLink(e.target.value)} placeholder="Payment gateway or reference link (https://…)" aria-label="Reference link"
+                style={{...fieldInput, borderColor: linkOk ? T.borderStrong : T.red}}/>
+              {error && <div style={{fontSize:12, color:T.red}}>{error}</div>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </StModal>, document.body);
+}
 /* ── View payment ── the installment, its amount and its payment evidence: a gateway link
    (online) opens the gateway; an uploaded screenshot opens to the right of the details. */
 function PaymentSuccessIcon(){
@@ -942,10 +1004,11 @@ function PaymentSuccessIcon(){
     </svg>
   );
 }
-function PaymentVerificationModal({inst, currency, onClose}){
+// `refund`: one of the payment's refunds instead — the same window, with its date, reason and who recorded it.
+function PaymentVerificationModal({inst, refund, currency, onClose}){
   const [shown, setShown] = React.useState(null);   // the payment whose screenshot is open
   const a = {...formTextAction, fontWeight:400};
-  const evidence = (inst.payments || []).map(p => {
+  const evidence = (refund ? [refund] : inst.payments || []).map(p => {
     const ev = p.evidence || {};
     if(ev.link) return <a key={p.id} href={ev.link} target="_blank" rel="noopener noreferrer" style={a}>Payment gateway</a>;
     if(ev.file && /^image\//.test(ev.file.type || '')) return <button key={p.id} type="button" onClick={()=>setShown(shown && shown.id === p.id ? null : p)} style={a}>Payment Image</button>;
@@ -953,17 +1016,22 @@ function PaymentVerificationModal({inst, currency, onClose}){
     return null;
   }).filter(Boolean);
   return ReactDOM.createPortal(
-    <StModal title="View Payment" hideCancel width={shown ? 860 : 424} onCancel={onClose}>
+    <StModal title={refund ? 'View Refund' : 'View Payment'} hideCancel width={shown ? 860 : 424} onCancel={onClose}>
       <div style={{display:'grid', gridTemplateColumns: shown ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap:20}}>
         <div style={{display:'flex', flexDirection:'column', gap:14, minHeight:280}}>
-          <div style={{display:'flex', justifyContent:'center', padding:'4px 0 6px'}}><PaymentSuccessIcon/></div>
-          <PayDetail label="Installment">{inst.description}</PayDetail>
+          {!refund && <div style={{display:'flex', justifyContent:'center', padding:'4px 0 6px'}}><PaymentSuccessIcon/></div>}
+          <PayDetail label={refund ? 'Payment' : 'Installment'}>{inst.description}</PayDetail>
           {/* What was paid on it (a part payment's amount, not the installment's). */}
-          <PayDetail label="Amount">{fmtMoney(r2((inst.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0)), currency)}</PayDetail>
+          <PayDetail label="Amount">{fmtMoney(refund ? refund.amount : r2((inst.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0)), currency)}</PayDetail>
           <div style={{display:'flex', justifyContent:'space-between', gap:12, fontSize:13, color:T.attioText}}>
-            <span style={{whiteSpace:'nowrap'}}>Payment Evidence</span>
+            <span style={{whiteSpace:'nowrap'}}>{refund ? 'Refund Evidence' : 'Payment Evidence'}</span>
             <span style={{display:'flex', gap:10, minWidth:0}}>{evidence.length ? evidence : <span style={{color:T.attioMuted}}>—</span>}</span>
           </div>
+          {refund && <>
+            <PayDetail label="Refund Date">{fmtQuoteDate(refund.refundedOn)}</PayDetail>
+            <PayDetail label="Recorded By">{refund.recordedBy}</PayDetail>
+            <div style={{display:'flex', flexDirection:'column', gap:4, fontSize:13, color:T.attioText}}><span>Reason</span><span style={{fontWeight:600, lineHeight:1.5, whiteSpace:'pre-wrap', overflowWrap:'anywhere'}}>{refund.reason}</span></div>
+          </>}
         </div>
         {shown && (
           <img src={shown.evidence.file.dataUrl} alt={shown.evidence.file.name}
@@ -978,11 +1046,15 @@ function PaymentVerificationModal({inst, currency, onClose}){
    Date, Due Date, Actions — each on one line (a date not set yet: Day N from signing); under them,
    its archived invoices. Narrower than its columns, the table scrolls sideways and Actions stays
    in view. */
-const SCHEDULE_COLS = 'minmax(200px, 2fr) minmax(112px, 1fr) minmax(124px, 1fr) minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) 150px';
-const SCHEDULE_MIN_W = 956;
+const SCHEDULE_COLS = 'minmax(220px, 2fr) minmax(112px, 1fr) minmax(124px, 1fr) minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) 190px';
+const SCHEDULE_MIN_W = 1016;
 // A One-Time payment: one row — Amount, Status, Invoice, Invoice Date, Due Date, Paid On, Actions.
-const ONE_TIME_COLS = 'minmax(140px, 1fr) minmax(124px, 1fr) minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) 250px';
-const ONE_TIME_MIN_W = 1004;
+const ONE_TIME_COLS = 'minmax(140px, 1fr) minmax(124px, 1fr) minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr) 310px';
+const ONE_TIME_MIN_W = 1064;
+const REFUND_STATUS = {refunded:{label:'Refunded', tone:'neutral'}};
+// A payment's refunds, in the order they were recorded; Refund on its row while something's left to give back.
+const refundsOf = (schedule, inst) => (schedule.refunds || []).filter(x => x.instId === inst.id);
+const RefundButton = ({onClick}) => <button type="button" onClick={onClick} style={{...formTextAction, whiteSpace:'nowrap'}}>Refund</button>;
 // A payment's invoice and due dates as the table shows them: the date, else Day N, else —; saved before plans, the invoice it had.
 const invoiceCell = (inst) => fmtQuoteDate(inst.invoiceDate || inst.invoicedAt) || inst.invoiceTentative || '—';
 const dueCell = (inst) => fmtQuoteDate(inst.dueDate) || inst.tentative || '—';
@@ -1004,8 +1076,8 @@ function PlanSourcePill({icon, label, target, onOpen, title, self}){
     {!target && <span style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap'}}>Deleted</span>}
   </>);
 }
-// `canEdit`: edit the plan and record payments (Payment Plans → Edit); a frozen plan takes no payments.
-function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, quote, doc, onPay, onView, onEdit, onOpenQuote, onOpenDocument, onCancelSubscription, onOpenInvoice}){
+// `canEdit`: edit the plan and record payments (Payment Plans → Edit); a frozen plan takes no payments. `canRefund`: Refund Payments.
+function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefund, invoices, owner, onOpenRecord, quote, doc, onPay, onView, onEdit, onOpenQuote, onOpenDocument, onCancelSubscription, onOpenInvoice}){
   const t = scheduleTotals(schedule), type = paymentTypeOf(schedule), oneTime = type === 'one-time', frozen = !!schedule.frozen;
   const [showArchived, setShowArchived] = React.useState(false);
   const ownerIsOpen = useIsOpenRecord(owner && owner.object, owner && owner.record && owner.record.id);
@@ -1036,7 +1108,7 @@ function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, 
         {/* The KPIs, ⋯ on the right; under them one line: its number, when and by whom it was made. */}
         <div style={{display:'flex', alignItems:'flex-start', gap:8}}>
           <div style={{flex:1, minWidth:0, display:'flex', gap:8, flexWrap:'wrap'}}>
-            {summary('Total', t.total)}{summary('Received', t.received, '#027A48')}{summary('Outstanding', t.outstanding, t.outstanding > 0 ? '#B54708' : null)}
+            {summary('Total', t.total)}{summary('Received', t.received, '#027A48')}{t.refunded > 0 && summary('Refunded', t.refunded)}{summary('Outstanding', t.outstanding, t.outstanding > 0 ? '#B54708' : null)}
           </div>
           {/* Edit: at any time, frozen too (what's paid stays as it is); not once cancelled. A
               subscription until cancelled: Cancel Subscription, once. */}
@@ -1058,7 +1130,7 @@ function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, 
           {owner && owner.record && <PlanSourcePill icon={owner.object} label={owner.record.name} title={typeSingular(owner.object, 'Record')} target={owner.record} self={ownerIsOpen} onOpen={(r)=>onOpenRecord(owner.object, r)}/>}
         </div>
       </div>
-      {oneTime ? <OneTimePaymentRow schedule={schedule} canAct={canPay} invoice={invoiceOf(schedule.installments[0] || {})} head={head} cell={cell} num={num} clip={clip} actionsCol={actionsCol} onPay={onPay} onView={onView} onOpenInvoice={onOpenInvoice}/> : (
+      {oneTime ? <OneTimePaymentRow schedule={schedule} canAct={canPay} canRefund={canRefund} onRefund={onRefund} onViewRefund={onViewRefund} invoice={invoiceOf(schedule.installments[0] || {})} head={head} cell={cell} num={num} clip={clip} actionsCol={actionsCol} onPay={onPay} onView={onView} onOpenInvoice={onOpenInvoice}/> : (
       <div style={{overflowX:'auto'}}>
         <div style={{minWidth:SCHEDULE_MIN_W}}>
           <div style={{display:'grid', gridTemplateColumns:SCHEDULE_COLS, background:T.headerBg, borderTop:`1px solid ${T.attioLine}`, borderBottom:`1px solid ${T.attioLine}`}}>
@@ -1083,14 +1155,25 @@ function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, 
                   <span style={cell}><InvoiceLink invoice={invoiceOf(inst)} onOpen={onOpenInvoice}/></span>
                   <span style={{...cell, fontVariantNumeric:'tabular-nums'}}><span style={clip}>{invoiceCell(inst)}</span></span>
                   <span style={{...cell, fontVariantNumeric:'tabular-nums'}}><span style={clip}>{dueCell(inst)}</span></span>
-                  <span style={{...cell, ...actionsCol, background:'#fff'}}>
+                  <span style={{...cell, ...actionsCol, background:'#fff', gap:12}}>
                     {st.status === 'unpaid' && canPay && <button onClick={()=>onPay(inst)} style={{...btnSecondarySm, height:26, padding:'0 10px', whiteSpace:'nowrap'}}>Update status</button>}
                     {(inst.payments || []).length > 0 && (
                       <button onClick={()=>onView(inst)} style={{...formTextAction, display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap'}}>
                         <Icon name="check" size={12} color="#027A48"/> View payment</button>
                     )}
+                    {canRefund && refundableOf(schedule, inst) > 0 && <RefundButton onClick={()=>onRefund(inst)}/>}
                   </span>
                 </div>
+                {/* Its refunds, each a row of its own under it. */}
+                {refundsOf(schedule, inst).map(x => (
+                  <div key={x.id} style={{display:'grid', gridTemplateColumns:SCHEDULE_COLS, borderTop:`1px solid ${T.attioLine}`}}>
+                    <span style={{...cell, gap:6, paddingLeft: parent ? 56 : 40}}><span style={{color:T.attioMuted}}>↳</span><span style={clip} title={x.reason}>Refund · {fmtQuoteDate(x.refundedOn)}</span></span>
+                    <span style={num}>−{fmtMoney(x.amount, scheduleCurrency(schedule))}</span>
+                    <span style={cell}><StatusPill status="refunded" map={REFUND_STATUS}/></span>
+                    <span style={cell}>—</span><span style={cell}>—</span><span style={cell}>—</span>
+                    <span style={{...cell, ...actionsCol, background:'#fff'}}><button type="button" onClick={()=>onViewRefund(inst, x)} style={{...formTextAction, whiteSpace:'nowrap'}}>View refund</button></span>
+                  </div>
+                ))}
               </div>
             );
           })}
@@ -1099,7 +1182,7 @@ function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, 
       {/* Archived invoices: superseded by an edit, or by a part payment's balance — kept, read-only. */}
       {archived.length > 0 && <div style={{padding:'10px 24px 4px'}}>
         <button type="button" onClick={()=>setShowArchived(v => !v)} style={{...formTextAction, display:'inline-flex', alignItems:'center', gap:6}}>
-          <Icon name="chevDown" size={11} color={T.gray600} style={{transform: showArchived ? 'none' : 'rotate(-90deg)'}}/>Archived invoices ({archived.length})</button>
+          <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: showArchived ? 'none' : 'rotate(-90deg)'}}/>Archived invoices ({archived.length})</button>
         {showArchived && <div style={{display:'flex', flexDirection:'column', marginTop:6}}>
           {archived.map(v => (
             <div key={v.id} style={{display:'flex', alignItems:'center', gap:12, padding:'6px 0', borderTop:`1px solid ${T.attioLine}`, fontSize:13, color:T.attioText}}>
@@ -1116,7 +1199,7 @@ function PaymentScheduleCard({schedule, canEdit, invoices, owner, onOpenRecord, 
 /* A One-Time payment in the tab: its amount, status, invoice, invoice and due dates and the date
    it was paid (the date it was made is the card's); Update status (Paid, or back to Unpaid) and
    View payment. */
-function OneTimePaymentRow({schedule, canAct, invoice, head, cell, num, clip, actionsCol, onPay, onView, onOpenInvoice}){
+function OneTimePaymentRow({schedule, canAct, canRefund, onRefund, onViewRefund, invoice, head, cell, num, clip, actionsCol, onPay, onView, onOpenInvoice}){
   const inst = schedule.installments[0], st = installmentState(schedule, inst);
   const paidOn = st.status === 'paid' ? (inst.payments[inst.payments.length - 1] || {}).paidOn : null;
   return (
@@ -1134,13 +1217,24 @@ function OneTimePaymentRow({schedule, canAct, invoice, head, cell, num, clip, ac
           <span style={{...cell, fontVariantNumeric:'tabular-nums'}}><span style={clip}>{dueCell(inst)}</span></span>
           <span style={{...cell, fontVariantNumeric:'tabular-nums'}}><span style={clip}>{paidOn ? fmtQuoteDate(paidOn) : '—'}</span></span>
           <span style={{...cell, ...actionsCol, background:'#fff', gap:12}}>
-            {canAct && <button onClick={()=>onPay(inst)} style={{...btnSecondarySm, height:26, padding:'0 10px', whiteSpace:'nowrap'}}>Update status</button>}
+            {/* A payment with a refund stays Paid: it can't go back to Unpaid. */}
+            {canAct && !refundsOf(schedule, inst).length && <button onClick={()=>onPay(inst)} style={{...btnSecondarySm, height:26, padding:'0 10px', whiteSpace:'nowrap'}}>Update status</button>}
             {(inst.payments || []).length > 0 && (
               <button onClick={()=>onView(inst)} style={{...formTextAction, display:'inline-flex', alignItems:'center', gap:6, whiteSpace:'nowrap'}}>
                 <Icon name="check" size={12} color="#027A48"/> View payment</button>
             )}
+            {canRefund && refundableOf(schedule, inst) > 0 && <RefundButton onClick={()=>onRefund(inst)}/>}
           </span>
         </div>
+        {refundsOf(schedule, inst).map(x => (
+          <div key={x.id} style={{display:'grid', gridTemplateColumns:ONE_TIME_COLS, borderBottom:`1px solid ${T.attioLine}`}}>
+            <span style={{...num, paddingLeft:24}}>−{fmtMoney(x.amount, scheduleCurrency(schedule))}</span>
+            <span style={cell}><StatusPill status="refunded" map={REFUND_STATUS}/></span>
+            <span style={cell}>—</span><span style={cell}>—</span><span style={cell}>—</span>
+            <span style={{...cell, fontVariantNumeric:'tabular-nums'}}>{fmtQuoteDate(x.refundedOn)}</span>
+            <span style={{...cell, ...actionsCol, background:'#fff'}}><button type="button" onClick={()=>onViewRefund(inst, x)} style={{...formTextAction, whiteSpace:'nowrap'}}>View refund</button></span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -1165,8 +1259,10 @@ const lockedOf = (s) => { const ids = planIdsOf(s);
 function RecordAccounting({object, record}){
   const hub = useRecordHub();
   const [tab, setTab] = React.useState('active');
+  const planTabs = React.useRef(null); usePillSlide(planTabs, tab);
   const [paying, setPaying] = React.useState(null);   // {scheduleId, instId}
   const [viewing, setViewing] = React.useState(null); // {scheduleId, instId}: View payment
+  const [refunding, setRefunding] = React.useState(null); // {scheduleId, instId}: Refund
   const [editing, setEditing] = React.useState(null); // {id} | {isNew:true}: the plan's side panel
   const [cancelling, setCancelling] = React.useState(null); // the subscription being cancelled (its id)
   const [quoteOpen, setQuoteOpen] = React.useState(null); // the quotation a plan was made from
@@ -1228,12 +1324,23 @@ function RecordAccounting({object, record}){
     if(v.status !== 'partial' && planState({...base, installments:base.installments.map(x => x.id === instId ? {...x, payments:[...(x.payments || []), payment]} : x)}) === 'paid') setTab('paid');
     hub.toast(paymentTypeOf(base) === 'one-time' ? 'Payment marked as paid' : v.status === 'paid' ? 'Installment marked as paid' : 'Partial payment recorded');
   };
+  /* A refund (2026-12-23): an entry of its own on the plan — the payment and its invoice aren't
+     touched — and "Payment refunded" in the record's activity. */
+  const saveRefund = (scheduleId, instId, v) => {
+    const base = all.find(s => s.id === scheduleId), inst = base && base.installments.find(x => x.id === instId);
+    if(!inst || !planCan(base, 'refund') || !(v.amount > 0) || v.amount > refundableOf(base, inst)) return;
+    const refund = {id:acId('ref'), instId, amount:v.amount, refundedOn:v.refundedOn, reason:v.reason, evidence:v.evidence, recordedAt:new Date(), recordedBy:CURRENT_USER.name};
+    hub.setAccounting(list => list.map(s => s.id !== scheduleId ? s : {...s, refunds:[...(s.refunds || []), refund]}));
+    logPayment(base, 'Payment refunded', {detail:`${fmtMoney(v.amount, scheduleCurrency(base))} · ${inst.description || 'Payment'} · Refunded on ${fmtQuoteDate(v.refundedOn)} · ${v.reason}`});
+    setRefunding(null);
+    hub.toast('Refund recorded');
+  };
   /* A paid One-Time payment back to Unpaid: its payment moves to the plan's `reversed` list (who and
      when) — out of Cash Received, never deleted — its invoice back to unpaid (the reversal kept on
      it), and the record's activity says so. */
   const reversePayment = (scheduleId, instId) => {
     const base = all.find(s => s.id === scheduleId), inst = base && base.installments.find(x => x.id === instId);
-    if(!inst || paymentTypeOf(base) !== 'one-time' || !(inst.payments || []).length) return;
+    if(!inst || paymentTypeOf(base) !== 'one-time' || !(inst.payments || []).length || refundsOf(base, inst).length) return;
     const at = new Date(), pays = inst.payments, amount = r2(pays.reduce((a, p) => a + (Number(p.amount) || 0), 0));
     hub.setAccounting(list => list.map(s => s.id !== scheduleId ? s : {...s,
       reversed:[...(s.reversed || []), ...pays.map(p => ({...p, instId, reversedAt:at, reversedBy:CURRENT_USER.name}))],
@@ -1309,6 +1416,8 @@ function RecordAccounting({object, record}){
   };
   const payingSchedule = paying && all.find(s => s.id === paying.scheduleId);
   const payingInst = payingSchedule && !payingSchedule.frozen && payingSchedule.installments.find(x => x.id === paying.instId);
+  const refundingSchedule = refunding && all.find(s => s.id === refunding.scheduleId);
+  const refundingInst = refundingSchedule && refundingSchedule.installments.find(x => x.id === refunding.instId);
   const viewingSchedule = viewing && all.find(s => s.id === viewing.scheduleId);
   const viewingInst = viewingSchedule && viewingSchedule.installments.find(x => x.id === viewing.instId);
   const openedQuote = quoteOpen && (hub.quotes || []).find(q => q.id === quoteOpen);
@@ -1320,7 +1429,8 @@ function RecordAccounting({object, record}){
   const editingPlan = editingSchedule ? {...planOf(editingSchedule), currency:editingSchedule.currency || (scheduleTotals(editingSchedule).total > 0 ? LEGACY_CURRENCY : defaultCurrency()),
     ...(editingPaid ? {paid:{id:editingPaid.id, amount:installmentState(editingSchedule, editingPaid).received, invoiceDate:editingPaid.invoiceDate || editingPaid.invoicedAt || '', dueDate:editingPaid.dueDate || ''}} : {})} : null;
   const card = (s) => (
-    <PaymentScheduleCard key={s.id} schedule={s} canEdit={planCan(s, 'edit')} invoices={invoices} owner={ownerOf(s)} onOpenRecord={(o, r)=>hub.openRecord(o, r.id)}
+    <PaymentScheduleCard key={s.id} schedule={s} canEdit={planCan(s, 'edit')} canRefund={planCan(s, 'refund')} onRefund={(inst)=>setRefunding({scheduleId:s.id, instId:inst.id})}
+      onViewRefund={(inst, x)=>setViewing({scheduleId:s.id, instId:inst.id, refundId:x.id})} invoices={invoices} owner={ownerOf(s)} onOpenRecord={(o, r)=>hub.openRecord(o, r.id)}
       quote={s.source === 'quote' ? (hub.quotes || []).find(q => q.id === s.quoteId) || null : null}
       doc={s.source === 'document' ? (hub.documents || []).find(d => d.id === s.documentId) || null : null}
       onPay={(inst)=>setPaying({scheduleId:s.id, instId:inst.id})} onView={(inst)=>setViewing({scheduleId:s.id, instId:inst.id})}
@@ -1334,7 +1444,7 @@ function RecordAccounting({object, record}){
     <div style={{flex:1, minHeight:0, minWidth:0, display:'flex', flexDirection:'column', position:'relative'}}>
       {/* Active / Paid / Frozen as status pills (as Tools → Tasks' views), Add Payment Plan on the right. */}
       <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
-        {PLAN_STATES.map(st => <button key={st.id} onClick={()=>setTab(st.id)} style={viewPillStyle(tab === st.id)}>{st.name}</button>)}
+        <div ref={planTabs} style={{display:'flex', alignItems:'center', gap:8}}>{PLAN_STATES.map(st => <button key={st.id} data-tab-on={tab === st.id ? '1' : undefined} onClick={()=>setTab(st.id)} style={viewPillStyle(tab === st.id)}>{st.name}</button>)}</div>
         <div style={{flex:1}}/>
         {can('create') && <button onClick={()=>setEditing({isNew:true})} style={{...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6}}><Icon name="plus" size={13} color="#fff"/> Add Payment Plan</button>}
       </div>
@@ -1344,8 +1454,9 @@ function RecordAccounting({object, record}){
       </div>
       {payingInst && <PaymentModal schedule={payingSchedule} inst={payingInst} oneTime={paymentTypeOf(payingSchedule) === 'one-time'} onCancel={()=>setPaying(null)}
         onSave={(v)=>savePayment(payingSchedule.id, payingInst.id, v)} onReverse={()=>reversePayment(payingSchedule.id, payingInst.id)}/>}
+      {refundingInst && <RefundModal schedule={refundingSchedule} inst={refundingInst} onCancel={()=>setRefunding(null)} onSave={(v)=>saveRefund(refundingSchedule.id, refundingInst.id, v)}/>}
       {cancelling && <CancelSubscriptionModal onCancel={()=>setCancelling(null)} onSave={(on)=>cancelSubscription(cancelling, on)}/>}
-      {viewingInst && <PaymentVerificationModal inst={viewingInst} currency={scheduleCurrency(viewingSchedule)} onClose={()=>setViewing(null)}/>}
+      {viewingInst && <PaymentVerificationModal inst={viewingInst} refund={viewing.refundId ? (viewingSchedule.refunds || []).find(x => x.id === viewing.refundId) : null} currency={scheduleCurrency(viewingSchedule)} onClose={()=>setViewing(null)}/>}
       {editing && editing.isNew && <PaymentStructurePanel key="new" isNew initial={newPaymentPlan({vatRate:QUOTE_VAT_RATE, issue:{type:'date', date:''}})} signedOn={signedOnOf(null)} quotes={pullableQuotes} signedNeedsQuote onCancel={()=>setEditing(null)} onSave={createPlan}/>}
       {editing && editingPlan && <PaymentStructurePanel key={editing.id} initial={editingPlan} signedOn={signedOnOf(editingSchedule)} scheduleId={editingSchedule.id}
         signedNeedsQuote={editingSchedule.source !== 'document'} linkedSent={sentQuoteLinked(editingSchedule)}
@@ -1366,4 +1477,4 @@ function RecordAccounting({object, record}){
 
 Object.assign(window, {RECURRING_FREQUENCY, rollSubscription, refreshSchedule, planOngoing, newPaymentPlan, planSchedule, planTotal, planOk, planOf, planOfShares, normalizePlan, invoicedOn, dayOf,
   plansOnQuoteSigned, plansOnQuoteSent, PaymentTermsFields, PaymentPlanTable, PAYMENT_TYPE_LABEL, paymentTypeOf, scheduleCurrency, hasPayments, recordHasPayments, planScopeOf, recordPlansOf, livePayments,
-  PLAN_STATES, planState, nextPlanNumber, planTitle, migratePlans, defaultTermsOf, unpackPaymentTerms, AccountingTab, ACCOUNTING_RECORD_TYPES, installmentState, scheduleTotals});
+  PLAN_STATES, planState, nextPlanNumber, planTitle, migratePlans, defaultTermsOf, unpackPaymentTerms, AccountingTab, ACCOUNTING_RECORD_TYPES, installmentState, scheduleTotals, refundedOf, refundableOf});

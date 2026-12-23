@@ -149,6 +149,8 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
       if(forecast && due != null) p.ev.installments.push({amount:dflt(split ? (i.payments || []).reduce((s, pay) => s + (Number(pay.amount) || 0), 0) : i.amount), due});
       (i.payments || []).forEach(pay => { const at = dashDayTime(pay.paidOn, 12); if(at != null) p.ev.payments.push({amount:dflt(Number(pay.amount) || 0), at, sent}); });
     });
+    // A refund comes off the cash received on its own day (2026-12-23): goals and commission read the same.
+    (sched.refunds || []).forEach(x => { const at = dashDayTime(x.refundedOn, 12); if(at != null) p.ev.payments.push({amount:-dflt(Number(x.amount) || 0), at, sent:null}); });
   });
   return {people:[...people.values()], now:now.getTime()};
 }
@@ -525,7 +527,7 @@ function DashKpiRow({items, replay, arrange}){
     // In a narrow window the cards wrap to another row rather than squeezing their labels.
     <div ref={live.box} {...(arrange ? live.containerProps : {})} style={{position:'relative', display:'flex', flexWrap:'wrap', alignItems:'stretch', gap:14}}>
       {pinned && card(pinned, true)}
-      {live.order.map(id => byId[id]).filter(Boolean).map(x => card(x, false, {ref:live.register(x.key), ...(arrange ? live.itemProps(x.key) : {})}))}
+      {live.order.map(id => byId[id]).filter(Boolean).map((x, i) => card(x, false, {ref:live.register(x.key), ...(arrange ? live.itemProps(x.key) : {})}, i))}
     </div>
   );
 }
@@ -606,7 +608,7 @@ function dashTrendSeries(data, range){
   return {buckets, step};
 }
 const dashNiceMax = (v, empty = 1000) => { if(v <= 0) return empty; const p = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v); };
-const dashShort = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n));
+const dashShort = (n) => n < 0 ? `−${dashShort(-n)}` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n));
 /* `level`: the dashboard level drawn — only the cash lines whose KPI the person may have there
    (Edit Permissions → Dashboard) are drawn (2026-12-01, the audit: all three always were). */
 function TrendChart({data, range, level}){
@@ -635,8 +637,10 @@ function LineTrend({buckets, step, lines, fmt, axis = dashShort, empty = 1000, h
   const [hover, setHover] = React.useState(null);
   React.useEffect(() => { const el = ref.current; if(!el) return; const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth); return () => ro.disconnect(); }, []);
   const H = height, L = 48, R = 12, Tp = 12, B = 28, iw = Math.max(10, w - L - R), ih = H - Tp - B;
-  const max = dashNiceMax(Math.max(0, ...buckets.flatMap(x => lines.map(k => x[k.key] || 0))), empty);
-  const x = (i) => L + (buckets.length === 1 ? iw / 2 : i * iw / (buckets.length - 1)), y = (v) => Tp + ih - v / max * ih;
+  const values = buckets.flatMap(x => lines.map(k => x[k.key] || 0)), max = dashNiceMax(Math.max(0, ...values), empty);
+  // Below zero only where more was refunded than received.
+  const lowest = Math.min(0, ...values), low = lowest < 0 ? -dashNiceMax(-lowest, empty) : 0;
+  const x = (i) => L + (buckets.length === 1 ? iw / 2 : i * iw / (buckets.length - 1)), y = (v) => Tp + (max - v) / (max - low) * ih;
   const label = (t) => { const d = new Date(t); return step < DASH_DAY ? `${zonedParts(d).h}:00` : `${DATE_MONTHS[d.getMonth()]} ${d.getDate()}`; };
   const every = Math.max(1, Math.ceil(buckets.length / 8));
   const onMove = (e) => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.round((e.clientX - r.left - L) / (iw / Math.max(1, buckets.length - 1))); setHover(Math.max(0, Math.min(buckets.length - 1, i))); };
@@ -645,10 +649,10 @@ function LineTrend({buckets, step, lines, fmt, axis = dashShort, empty = 1000, h
   return (
       <div ref={ref} style={{position:'relative'}}>
         <svg width={w} height={H} onMouseMove={onMove} onMouseLeave={()=>setHover(null)} style={{display:'block'}} role="img" aria-label={ariaLabel}>
-          {[0, .25, .5, .75, 1].map(f => (
-            <g key={f}>
-              <line x1={L} x2={L + iw} y1={y(max * f)} y2={y(max * f)} stroke={T.attioLine}/>
-              <text x={L - 8} y={y(max * f) + 4} textAnchor="end" fontSize="11" fill={T.attioMuted}>{axis(max * f)}</text>
+          {[...(low < 0 ? [low] : []), ...[0, .25, .5, .75, 1].map(f => max * f)].map(v => (
+            <g key={v}>
+              <line x1={L} x2={L + iw} y1={y(v)} y2={y(v)} stroke={T.attioLine}/>
+              <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill={T.attioMuted}>{axis(v)}</text>
             </g>
           ))}
           {buckets.map((bk, i) => i % every === 0 && <text key={i} x={x(i)} y={H - 8} textAnchor="middle" fontSize="11" fill={T.attioMuted}>{label(bk.at)}</text>)}
@@ -981,11 +985,12 @@ function DueTasksWidget({hub, title = 'My Tasks'}){
   const inQuick = (a) => quick === 'overdue' ? taskState(a) === 'overdue' : dashIn(new Date(a.due).getTime(), dashPeriodRange(quick === 'week' ? 'week' : 'today', now));
   const tasks = hubActivities(hub, 'task').filter(e => e.act.assignee === me && e.act.due && inQuick(e.act))
     .sort((x, y) => new Date(x.act.due) - new Date(y.act.due));
+  const quickRow = React.useRef(null); usePillSlide(quickRow, quick);
   const empty = {today:'No tasks due today', overdue:'No overdue tasks', week:'No tasks due this week'}[quick];
   const page = useDashList(tasks, e => `${e.act.title || ''} ${(e.record && e.record.name) || ''}`, quick);
   return (
     <DashWidgetCard title={<span>{title} <span style={{fontSize:12.5, fontWeight:400, color:T.attioMuted, fontVariantNumeric:'tabular-nums', marginLeft:4}}>{tasks.length}</span></span>}>
-      <div role="radiogroup" aria-label="Quick filter" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+      <div ref={quickRow} role="radiogroup" aria-label="Quick filter" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
         {DASH_TASK_FILTERS.map(f => {
           const on = f.id === quick;
           return <button key={f.id} type="button" role="radio" aria-checked={on} onClick={()=>setQuick(f.id)}
@@ -1580,8 +1585,8 @@ function DashboardPage({part, preview}){
             <div style={{fontSize:15, color:T.gray600}}>{dashGreeting(today)},</div>
             <div style={{fontSize:32, fontWeight:600, color:T.attioText, letterSpacing:-.5, marginTop:4}}>{firstName}</div>
           </div>
-          {/* My Day: Call Next Lead, on the greeting's right (myDay.jsx). */}
-          {mode === 'day' && <MyDayCallNext hub={hub}/>}
+          {/* My Day: Call Next Lead, on the greeting's right (myDay.jsx) — it calls To Contact's next lead, so only with the My Day widget (not a case manager's). */}
+          {mode === 'day' && (preview || myDayWidgetCan('myDay')) && <MyDayCallNext hub={hub}/>}
         </div>}
         {/* Ask Spring under the greeting; a separator, 30px either side, before the dashboard's controls. */}
         <div style={{display:'flex', flexDirection:'column', gap:30}}>

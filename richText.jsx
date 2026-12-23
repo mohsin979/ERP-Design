@@ -256,7 +256,7 @@ function RichTextEditor({value, onChange, placeholder, minHeight = 110, ariaLabe
           <div style={{position:'relative'}}>
             <button type="button" title="Text Size" aria-label="Text Size" onMouseDown={e=>{ e.preventDefault(); keepSelection(); }} onClick={()=>setSizing(v => !v)}
               style={{...btn, width:52, justifyContent:'space-between', padding:'0 6px', gap:4, fontSize:12.5, border:`1px solid ${T.borderStrong}`, background:'#fff', fontVariantNumeric:'tabular-nums'}}>
-              {curSize || (page ? 14 : 13)} <Icon name="chevDown" size={10} color={T.gray600}/></button>
+              {curSize || (page ? 14 : 13)} <Icon name="chevDown" size={T.chevronSize} color={T.gray600}/></button>
             <MenuShell open={sizing} onClose={()=>setSizing(false)} width={90}>
               {RICH_SIZE_TOOLS.map(n => <MenuItem key={n} label={n} onClick={()=>setSize(n)}/>)}
             </MenuShell>
@@ -265,7 +265,7 @@ function RichTextEditor({value, onChange, placeholder, minHeight = 110, ariaLabe
         {opts.colors && <div style={{position:'relative'}}>
           <button type="button" title="Text Color" aria-label="Text Color" onMouseDown={e=>{ e.preventDefault(); keepSelection(); }} onClick={()=>setColoring(v => !v)}
             style={{...btn, width:'auto', padding:'0 6px', gap:4, fontSize:12.5}}>
-            <span style={{fontWeight:600, borderBottom:`3px solid ${colors[0]}`, lineHeight:'13px'}}>A</span><Icon name="chevDown" size={10} color={T.gray600}/></button>
+            <span style={{fontWeight:600, borderBottom:`3px solid ${colors[0]}`, lineHeight:'13px'}}>A</span><Icon name="chevDown" size={T.chevronSize} color={T.gray600}/></button>
           <MenuShell open={coloring} onClose={()=>setColoring(false)} width={156}>
             <div style={{display:'flex', flexWrap:'wrap', gap:6, padding:8}}>
               {colors.map(c => <button key={c} type="button" title={c} aria-label={`Text color ${c}`} onMouseDown={e=>e.preventDefault()} onClick={()=>setColor(c)}

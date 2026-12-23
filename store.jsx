@@ -139,9 +139,10 @@ const DB = (() => {
    localStorage — with SQLite every browser and tab reads one registry). */
 const ORG_KEY = 'hof-erp-org-v1';
 const BROWSER_KEY = 'hof-erp-browser-v1';
-// `openCrm`: the page starts in the CRM (a switch from inside it); `timeZones`: each person's pick in the profile menu, by email.
+// `openCrm`: the page starts in the CRM (a switch from inside it).
+// Each person's time zone (`timeZones`, by email) is the Organization's since 2026-12-23, so it follows them to any computer; what a browser kept before moves over once.
 // `lastRoute`: the address this browser was last on (router.jsx) — where a new tab opens.
-const BROWSER_FIELDS = ['crmId', 'peopleId', 'openCrm', 'session', 'accounts', 'timeZones', 'lastRoute'];
+const BROWSER_FIELDS = ['crmId', 'peopleId', 'openCrm', 'session', 'accounts', 'lastRoute'];
 const browserState = (() => { try { return JSON.parse(window.localStorage.getItem(BROWSER_KEY) || 'null'); } catch(e){ return null; } })();
 /* The place to open (router.jsx, 2026-11-30): the address's "#/…" route; with no hash at all, the
    last one this browser was on; a public link (#f~ #s~ #q~) has none. A CRM or People route names
@@ -233,9 +234,9 @@ const ORG_REGISTRY = (() => {
   const routeCrm = reg.crm.some(c => c.id === routeBranchAtLoad('crm')) ? routeBranchAtLoad('crm') : null, routePeople = routeBranchAtLoad('people');
   const crmId = routeCrm || crmOf(b.crmId) || crmOf(b.activeId) || reg.crm[0].id;
   const peopleId = reg.people.some(p => p.id === routePeople) ? routePeople : reg.people.some(p => p.id === b.peopleId) ? b.peopleId : reg.people[0].id;   // the open People branch
-  const out = {...reg, crmId, peopleId, openCrm:!!b.openCrm, session:b.session || null, accounts:b.accounts || [], timeZones:b.timeZones || {}, lastRoute:b.lastRoute || null};
+  const out = {...reg, crmId, peopleId, openCrm:!!b.openCrm, session:b.session || null, accounts:b.accounts || [], timeZones:{...(b.timeZones || {}), ...((r && r.timeZones) || {})}, lastRoute:b.lastRoute || null};
   // Migrated, renamed (or nothing saved yet): saved now, so every browser and tab reads the same.
-  if(!readStore(ORG_KEY) || (r && Array.isArray(r.crm) && JSON.stringify(r.crm) !== JSON.stringify(reg.crm))){ try { DB.setItem(ORG_KEY, JSON.stringify(Object.fromEntries(Object.entries(out).filter(([k]) => !BROWSER_FIELDS.includes(k))))); DB.flush(); } catch(e){ console.warn('HOF ERP: could not save the organization', e); } }
+  if(!readStore(ORG_KEY) || (r && Array.isArray(r.crm) && JSON.stringify(r.crm) !== JSON.stringify(reg.crm)) || Object.keys(b.timeZones || {}).some(k => !((r && r.timeZones) || {})[k])){ try { DB.setItem(ORG_KEY, JSON.stringify(Object.fromEntries(Object.entries(out).filter(([k]) => !BROWSER_FIELDS.includes(k))))); DB.flush(); } catch(e){ console.warn('HOF ERP: could not save the organization', e); } }
   return out;
 })();
 const ACTIVE_CRM = ORG_REGISTRY.crm.find(c => c.id === ORG_REGISTRY.crmId) || ORG_REGISTRY.crm[0];

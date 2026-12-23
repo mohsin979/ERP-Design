@@ -25,7 +25,9 @@
 
    The body (header, quick actions, Summary/activity section, Contact Properties) is a single
    component rendered in both, so the two can't drift apart. Layout follows the Attio record
-   page; styling is the product's own. */
+   page; styling is the product's own.
+    A value is edited by clicking it (OwnerEditableValue) and the full page steps to the next record of
+    the list it was opened from (useListWalk) — 2026-12-23. */
 
 /* ── Header: name, email, phone, quick actions ──────────────────────────────────────────── */
 
@@ -259,7 +261,7 @@ function OwnerValue({object, record, name}){
         <Icon name="edit" size={12} color={T.gray600}/>
       </button>}
       {editing && <ChangeOwnerModal record={raw} noun={noun} users={assignableUsers((hub.data || {}).users, hub.data)} ownerName={userLabel}
-        onClose={()=>setEditing(false)} onSave={(owner)=>{ hub.updateRecord(object, raw.id, {owner}); setEditing(false); }}/>}
+        onClose={()=>setEditing(false)} onSave={(owner)=>{ withUndo(hub, () => hub.updateRecord(object, raw.id, {owner})); setEditing(false); }}/>}
     </span>
   );
 }
@@ -435,6 +437,7 @@ function ContactDetailBody({contact, acts, onStub, onCopied, onCall, withName=tr
         <DetailHeader contact={contact} onStub={onStub} onCopied={onCopied} onCall={onCall} withName={withName && !nameRow} subtitle={contactSubtitle(contact, ps)}/>
         {sections.quickActions()}
       </PanelHeroCard>
+      <ClientTimeStrip/>
       {ps.order.filter(id => id !== 'quickActions').map(id => { const el = sections[id] && sections[id](); return el ? <React.Fragment key={id}>{el}</React.Fragment> : null; })}
     </div>
   );
@@ -536,7 +539,7 @@ function WorkspaceTab({tab, active, onClick, more, open, onDragOut, barRef}){
       }}>
       <span ref={line} aria-hidden="true" style={{position:'absolute', left:0, right:0, bottom:-2, height:2, background: active && !more ? T.attioText : 'transparent', pointerEvents:'none'}}/>
       {more ? <>{tab.label}<Icon name="chevDown" size={T.chevronSize} color={T.attioMuted} style={{transform: open ? 'rotate(180deg)' : 'none', transition:'transform var(--hof-base) var(--hof-inout)'}}/></>
-        : <><Icon name={tab.icon} size={14} color={active ? T.attioText : T.attioMuted}/>{tab.label}
+        : <><Icon name={tab.icon} size={14} color={active ? T.attioText : T.attioMuted}/><span className="hof-stable" data-label={tab.label}>{tab.label}</span>
           {/* An open workflow violation resolved in this tab (workflowEngine.jsx). */}
           <ViolationMark tab={tab.id}/></>}
     </button>
@@ -812,6 +815,7 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
   const seq = React.useRef(0);
   // A hidden tab opened from elsewhere (a violation, a saved Customer Profile) still opens, and shows in the bar while open.
   const tab = (!floatIds.includes(tabId) && allTabs.find(t => t.id === tabId)) || tabs[0];
+  if(full && pageVisible) RECORD_TAB_NOW = tab.id;   // kept when stepping to the next record (useListWalk)
   // The open tab is in the address on the full page (router.jsx).
   useRouteRecordTab(ra && ra.record ? ra.object : null, ra && ra.record ? String(ra.record.id) : null, tab.id);
   const rowTabs = tabs.filter(t => !floatIds.includes(t.id));
@@ -901,95 +905,86 @@ function ownerProfileMock(name, user){
 // The user-managed properties (editable in Settings → Users); the rest are system-generated, read-only.
 // The user-managed properties when none are passed (Settings → Properties → Users has them).
 const OWNER_EDITABLE_PROPERTIES = [{key:'country', label:'Country', type:'Country'}, {key:'language', label:'Language', type:'Language'}, {key:'designation', label:'Designation', type:'Single Selection', options:[]}];
-/* An editable value in the panel's row, by its property's type: click to edit with the type's own
-   control; a pick (Country, a selection, True / False) saves at once; the others save
-   with Save or Enter (Esc cancels). An invalid value isn't saved — its error shows. */
-const SAVES_ON_PICK = ['Country', 'Single Selection', 'User', 'Boolean'];
-/* `pencil`: an edit icon beside the value opens the editor — 'always' shown, or on 'hover' of the
-   row (record side panels) — instead of clicking the value. `options`: labelled choices for the
-   input ({value, label}; the property's `options` hold the values). `display`: the value as shown. */
-function OwnerEditableValue({prop, value, onSave, options, display, pencil:pencilIn, align, valueStyle}){
-  // A URL that is a web address shows as the "Click here to access" button (propertyTypes.jsx UrlButton), edited from its pencil (2026-11-30).
-  const href = urlProp(prop) ? urlHref(value) : null, pencil = pencilIn || (href ? 'always' : null);
+/* An editable value in the panel's row, by its property's type (one click — 2026-12-23, Mohsin; it
+   was a pencil, the field, then a checkmark): the value itself is the button. A click opens the
+   type's own control straight away — a list or a calendar already open, the cursor in a text field.
+   A pick (a selection, a country, a date, True / False) saves at once; what's typed, and a value of
+   several parts, saves on Enter or on leaving the field; Escape leaves it as it was. An invalid value
+   isn't saved: its error shows and the field stays. */
+const SAVES_ON_PICK = ['Country', 'Single Selection', 'User', 'Boolean', 'Date'];
+/* `options`: labelled choices for the input ({value, label}; the property's `options` hold the
+   values). `display`: the value as shown. A URL that is a web address shows as the "Click here to
+   access" button (propertyTypes.jsx UrlButton, 2026-11-30), edited from the pencil beside it. */
+function OwnerEditableValue({prop, value, onSave, options, display, align, valueStyle}){
+  const href = urlProp(prop) ? urlHref(value) : null, onPick = SAVES_ON_PICK.includes(propertyTypeId(prop.type));
   const [editing, setEditing] = React.useState(false);
-  const [draft, setDraft] = React.useState('');
-  const [hover, setHover] = React.useState(false);
+  const [draft, setDraftState] = React.useState('');
   const [error, setError] = React.useState(null);
   const label = prop.label, shown = dateShown(display !== undefined ? display : formatPropertyValueOf(prop, value));
   // A value that changed — here, from Bulk Actions or a workflow — flashes light blue (motion.jsx, 600 ms).
   const flashRef = React.useRef(null), flashOf = useRecordAccess();
   useFlashOnChange(flashRef, typeof shown === 'string' || typeof shown === 'number' ? shown : JSON.stringify(value ?? null), `${flashOf ? flashOf.object : ''}:${flashOf && flashOf.record ? flashOf.record.id : ''}:${prop.key}`);
+  // The value being typed, read as it is now (a field gives its last value as it's left).
+  const typed = React.useRef(''), start = React.useRef(''), box = React.useRef(null), live = React.useRef(false);
+  const setDraft = (v) => { typed.current = v; setDraftState(v); setError(null); };
+  const close = () => { live.current = false; setEditing(false); setError(null); };
   const commit = (v) => {
+    if(!live.current) return;
+    if(sameJson(v, start.current)) return close();   // nothing changed
     const err = propertyValueError(prop, v, !!prop.mandatory);   // Mandatory holds here as in the Edit form
     if(err){ setError(err); return; }
-    setEditing(false); setError(null);
+    close();
     const stored = storePropertyValue(prop, v);
     if(!samePropertyValue(stored, value)) onSave(stored);
   };
-  const cancel = () => { setEditing(false); setError(null); };
-  /* With an edit icon: the field at the column's full width (a two-part field one part per row,
-     radio options one per row), its error, then a row of its own with a cross (discard) and a
-     checkmark (save at once), secondary icon buttons at the right. */
-  const pencilEditor = (fields, saved) => (
-    <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:8}}
-      onKeyDown={e=>{ if(e.key === 'Enter' && e.target.tagName === 'INPUT'){ e.preventDefault(); commit(saved); } if(e.key === 'Escape'){ e.stopPropagation(); cancel(); } }}>
-      {fields}
-      {error && <div style={{fontSize:12, color:T.red}}>{error}</div>}
-      <div style={{display:'flex', justifyContent:'flex-end', gap:6}}>
-        {[{icon:'close', title:'Cancel', aria:`Cancel editing ${label}`, on:cancel}, {icon:'check', title:'Save', aria:`Save ${label}`, on:()=>commit(saved)}].map(b => (
-          <button key={b.icon} onClick={b.on} title={b.title} aria-label={b.aria}
-            style={{width:26, height:26, borderRadius:6, border:`1px solid ${T.borderStrong}`, background:'#fff', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
-            <Icon name={b.icon} size={12} color={T.gray600}/>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-  // An amount (Deal Amount, a Currency property): its currency on one row, the amount on the next.
-  if(editing && pencil && propertyTypeId(prop.type) === 'Currency' && !prop.currencyOnly){
-    const m = {...ptMoney(draft), currency:ptMoney(draft).currency || defaultCurrency()};
-    const setM = (patch) => { setDraft({...m, ...patch}); setError(null); };
-    return pencilEditor(<>
-      <FormSelect value={m.currency} options={currencyOptions()} onChange={(c)=>c && setM({currency:c})} invalid={!!error} ariaLabel={`${label} currency`}/>
-      <input type="number" autoFocus value={m.amount ?? ''} onChange={e=>setM({amount:e.target.value})} placeholder="Amount" aria-label={`${label} amount`}
-        style={{...fieldInput, minWidth:0, borderColor: error ? T.red : T.borderStrong}}/>
-    </>, m);
-  }
-  if(editing && pencil) return pencilEditor(
-    <TypedPropertyInput prop={prop} value={draft} invalid={!!error} autoFocus options={options} stacked onChange={(v)=>{ setDraft(v); setError(null); }}/>, draft);
+  const last = React.useRef(null); last.current = () => { const a = document.activeElement; if(box.current && box.current.contains(a)) a.blur(); commit(typed.current); };
+  // Leaving the field — a click elsewhere (once that click is done), Tab — saves it. A list or calendar it opened is part of it.
+  const inside = (el) => !!el && ((box.current && box.current.contains(el)) || !!(el.closest && el.closest('[data-hof-floating]')));
+  React.useEffect(() => {
+    if(!editing) return;
+    let away = false;
+    const down = (e) => { away = !inside(e.target); }, up = () => { if(away){ away = false; const leave = last.current; setTimeout(() => leave()); } };
+    document.addEventListener('pointerdown', down, true); document.addEventListener('pointerup', up, true);
+    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('pointerup', up, true); };
+  }, [editing]);
+  // Opens ready to use: the cursor in its field; a list, already open.
+  React.useLayoutEffect(() => {
+    if(!editing || !box.current || box.current.contains(document.activeElement)) return;
+    const el = box.current.querySelector('input:not([type=radio]):not([type=file]):not([type=checkbox]), textarea'), list = !el && box.current.querySelector('button');
+    if(el){ el.focus(); if(el.select && /^(text|url|email|number)$/.test(el.type) && propertyTypeId(prop.type) !== 'Date') el.select(); }
+    else if(list && propertyTypeId(prop.type) !== 'Boolean'){ list.focus(); list.click(); }
+  }, [editing]);
+  const open = () => { live.current = true; typed.current = start.current = inputPropertyValue(prop, value); setDraftState(typed.current); setEditing(true); };
+  // Picking what's already chosen changes nothing: it closes.
+  const settle = () => { if(onPick) setTimeout(() => { if(live.current && box.current && !box.current.querySelector('[aria-expanded="true"]')) commit(typed.current); }); };
   if(editing) return (
-    <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:6}}
-      onKeyDown={e=>{ if(e.key === 'Enter' && e.target.tagName === 'INPUT'){ e.preventDefault(); commit(draft); } if(e.key === 'Escape'){ e.stopPropagation(); setEditing(false); setError(null); } }}>
-      <TypedPropertyInput prop={prop} value={draft} invalid={!!error} autoFocus options={options}
-        onChange={(v)=>{ setDraft(v); setError(null); if(SAVES_ON_PICK.includes(propertyTypeId(prop.type))) commit(v); }}/>
+    <div ref={box} style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:6, textAlign:'left'}}
+      onKeyDownCapture={e=>{ if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); close(); } }}
+      onKeyDown={e=>{ if(e.key !== 'Enter') return; if(onPick && propertyTypeId(prop.type) !== 'Date') settle(); else if(e.target.tagName === 'INPUT'){ e.preventDefault(); commit(typed.current); } }}
+      onClick={e=>{ if(e.target.closest && e.target.closest('[role="option"], label')) settle(); }}
+      onBlur={e=>{ if(e.relatedTarget && !inside(e.relatedTarget)){ const leave = last.current; setTimeout(() => leave()); } }}>
+      {/* A field of two parts (currency and amount, date and time …) one part per row, radio options one per row. */}
+      <TypedPropertyInput prop={prop} value={draft} invalid={!!error} autoFocus options={options} stacked onChange={(v)=>{ setDraft(v); if(onPick) commit(v); }}/>
       {error && <div style={{fontSize:12, color:T.red}}>{error}</div>}
-      {!SAVES_ON_PICK.includes(propertyTypeId(prop.type)) && (
-        <div style={{display:'flex', gap:6}}>
-          <button onClick={()=>commit(draft)} style={{padding:'4px 10px', borderRadius:6, border:'none', background:T.black, color:'#fff', fontSize:12.5, fontFamily:'inherit', cursor:'pointer'}}>Save</button>
-          <button onClick={()=>{ setEditing(false); setError(null); }} style={{padding:'4px 10px', borderRadius:6, border:`1px solid ${T.borderStrong}`, background:'#fff', fontSize:12.5, fontFamily:'inherit', cursor:'pointer'}}>Cancel</button>
-        </div>
-      )}
     </div>
   );
-  const open = () => { setDraft(inputPropertyValue(prop, value)); setEditing(true); };
-  if(pencil) return (
-    <span onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} style={{flex:1, minWidth:0, display:'flex', alignItems:'baseline', gap:6, justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
-      {href ? <span style={{minWidth:0, alignSelf:'center'}}><UrlButton href={href} small/></span>
-        : <span ref={flashRef} style={{minWidth:0, fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', textAlign: align === 'right' ? 'right' : 'left', borderRadius:4, ...(valueStyle || {})}}>{shown || '—'}</span>}
-      <button onClick={open} title={`Edit ${label}`} aria-label={`Edit ${label}`}
-        style={{border:'none', background:'transparent', padding:2, cursor:'pointer', display:'flex', alignSelf:'center', flexShrink:0,
-          opacity: pencil === 'always' || hover ? 1 : 0, transition:'opacity var(--hof-fast) var(--hof-out)'}}>
+  if(href) return (
+    <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:6, justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
+      <span style={{minWidth:0}}><UrlButton href={href} small/></span>
+      <button type="button" onClick={open} data-tip={`Edit ${label}`} aria-label={`Edit ${label}`} style={{border:'none', background:'transparent', padding:2, cursor:'pointer', display:'flex', flexShrink:0}}>
         <Icon name="edit" size={12} color={T.gray600}/>
       </button>
     </span>
   );
   return (
-    <button ref={flashRef} onClick={open} onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)} title={`Edit ${label}`}
-      style={{flex:1, minWidth:0, textAlign:'left', border:'none', background:'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
-        cursor:'text', fontFamily:'inherit', fontSize:13, color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere'}}>{shown || '—'}</button>
+    <span style={{flex:1, minWidth:0, display:'flex', justifyContent: align === 'right' ? 'flex-end' : 'flex-start'}}>
+      <button type="button" ref={flashRef} onClick={open} aria-label={`${label}: ${shown || 'empty'}. Edit`}
+        style={{minWidth:0, maxWidth:'calc(100% + 12px)', textAlign: align === 'right' ? 'right' : 'left', border:'none', background:'transparent', borderRadius:6, padding:'2px 6px', margin:'-2px -6px',
+          cursor:'pointer', fontFamily:'inherit', fontSize:13, lineHeight:'inherit', color: shown ? T.attioText : T.attioFaint, overflowWrap:'anywhere', ...(valueStyle || {})}}>{shown || '—'}</button>
+    </span>
   );
 }
-/* A record's property in its side panel: editable in place (hover → edit icon) when it's an
+/* A record's property in its side panel: editable in place (a click on it) when it's an
    editable property of the record type — not the name and owner (they have their own flows), not
    one the system sets, and only where the signed-in user may edit it (Records → Edit, its stage
    moves and property values). Pipeline and Stage pick from the record's pipelines and that pipeline's
@@ -1005,7 +1000,7 @@ function panelEditSpec(hub, object, record, key){
   if(!fieldEditCan(object, record, prop)) return null;
   const t = propertyTypeId(prop.type);
   // A record moved into a Lost stage here (its Stage, Pipeline or a property-based pipeline's value) asks for its Lost Reason first (board.jsx withLostReason).
-  const save = (patch) => withLostReason(hub.data, record, patch, (extra) => hub.updateRecord(object, record.id, {...patch, ...extra}), undefined, object);
+  const save = (patch) => withLostReason(hub.data, record, patch, (extra) => withUndo(hub, () => hub.updateRecord(object, record.id, {...patch, ...extra})), undefined, object);
   if(t === 'Pipeline'){
     const pls = recordPipelines(hub.data, object);
     return {prop:{...prop, type:'Single Selection', options:pls.map(p => p.id)}, options:pls.map(p => ({value:p.id, label:p.label})), value:record.pipeline,
@@ -1032,7 +1027,7 @@ function PanelPlainValue({object, k, value}){
 }
 // The row's value, editable in place when panelEditSpec allows it (`display`: as the panel shows it).
 function PanelEditableValue({spec, display}){
-  return <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={display} pencil="always" onSave={spec.save}/>;
+  return <OwnerEditableValue prop={spec.prop} value={spec.value} options={spec.options} display={display} onSave={spec.save}/>;
 }
 
 /* A user's profile: over a record (its Record Owner), or — `editable`, Settings → Users — with the
@@ -1087,7 +1082,7 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
               <div key={p.key} style={{display:'flex', alignItems:'baseline', gap:12, padding:'7px 0', borderBottom:`1px solid ${T.attioLine}`, minHeight:32}}>
                 <span style={{width:190, flexShrink:0, fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>{p.label}</span>
                 {canEdit(p.key)
-                  ? <OwnerEditableValue prop={p} value={valueOf(p)} pencil="always" onSave={(v)=>onSaveProfile && onSaveProfile({[p.key]:v})}/>
+                  ? <OwnerEditableValue prop={p} value={valueOf(p)} onSave={(v)=>onSaveProfile && onSaveProfile({[p.key]:v})}/>
                   : <span style={{fontSize:13, color: shown[p.key] ? T.attioText : T.attioFaint, minWidth:0, overflowWrap:'anywhere'}}>{shown[p.key] || '—'}</span>}
               </div>
             ))}
@@ -1102,15 +1097,59 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
   );
 }
 
+/* Next record (2026-12-23, Mohsin): a record opened from a list steps to the one before or after it in
+   that list — as its open view shows it: filtered, searched and sorted (a Board: down each stage, left
+   to right). The two list screens say what they show (`setListOrder`); the order is taken as the first
+   record opens on its full page and stays while going through it, so one that leaves the view as it's
+   changed doesn't lose the place; it's let go when the record closes. A record the list doesn't show
+   has no arrows. */
+const LIST_ORDER = {}, LIST_WALK = {}, LIST_WALKERS = {};
+const setListOrder = (object, idsNow) => { if(object) LIST_ORDER[object] = idsNow; };
+let LIST_STEP_AT = 0;   // stepping: the next record is there at once (a crossfade, no slide)
+let RECORD_TAB_NOW = null;   // the workspace tab open on the record, kept from one to the next
+function useListWalk(object, id, on, onStep){
+  const hub = useRecordHub(), visible = React.useContext(PageVisibleCtx), can = on && !!onStep;
+  React.useEffect(() => { if(!can) return; LIST_WALKERS[object] = (LIST_WALKERS[object] || 0) + 1;
+    return () => { LIST_WALKERS[object]--; setTimeout(() => { if(!LIST_WALKERS[object]) delete LIST_WALK[object]; }); }; }, [can, object]);
+  const seen = hub && hub.visible ? hub.visible[object] : null;
+  const ids = React.useMemo(() => { if(!can || !seen) return [];
+    const has = (list) => !!list && list.some(x => String(x) === String(id));
+    if(!has(LIST_WALK[object])) LIST_WALK[object] = LIST_ORDER[object] ? LIST_ORDER[object]() : [];
+    if(!has(LIST_WALK[object])) return [];
+    const live = new Set(seen.map(r => String(r.id))); return LIST_WALK[object].filter(x => live.has(String(x))); }, [can, object, id, seen]);
+  const at = ids.findIndex(x => String(x) === String(id));
+  const step = (d) => { const next = at < 0 ? undefined : ids[at + d]; if(next === undefined) return; LIST_STEP_AT = Date.now(); onStep(next, {id:RECORD_TAB_NOW || 'overview', nonce:Date.now()}); };
+  const go = React.useRef(step); go.current = step;
+  const walking = at >= 0 && ids.length > 1;
+  // ↑ and ↓ too — not while typing, in a list or menu, or with a panel or window open.
+  React.useEffect(() => { if(!walking || !visible) return;
+    const key = (e) => { if((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || ESCAPE_STACK.length) return;
+      const t = e.target; if(t && t.closest && t.closest('input, textarea, select, [contenteditable="true"], [aria-haspopup], [role="listbox"], [role="menu"], [role="slider"]')) return;
+      if(document.querySelector('[data-hof-floating], .hof-menu-in, .hof-menu-in-up, .hof-backdrop-in')) return;
+      e.preventDefault(); go.current(e.key === 'ArrowDown' ? 1 : -1); };
+    document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, [walking, visible]);
+  return walking ? {at, count:ids.length, step} : null;
+}
+function ListWalkButtons({walk, noun}){
+  const btn = (d, name) => { const off = d < 0 ? walk.at === 0 : walk.at === walk.count - 1;
+    return <button type="button" data-tip={off ? undefined : `${name} ${noun}`} aria-label={`${name} ${noun}`} disabled={off} onClick={()=>walk.step(d)} style={{...barIconBtn, opacity: off ? .35 : 1, cursor: off ? 'default' : 'pointer'}}>
+      <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={d < 0 ? {transform:'rotate(180deg)'} : undefined}/></button>; };
+  return <span style={{display:'inline-flex', alignItems:'center', gap:4, flexShrink:0}}>
+    <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', marginRight:4}}>{(walk.at + 1).toLocaleString('en-US')} of {walk.count.toLocaleString('en-US')}</span>
+    {btn(-1, 'Previous')}{btn(1, 'Next')}
+  </span>;
+}
+
 /* Another record (a Deal) uses the same shell, passing `backLabel`, `renderName(headerActions)`,
    `menu`, `body` and `workspace` in place of the contact's. */
 function ContactDetail({mode, contact, acts, properties, panelProperties, onClose, onExpand, onCollapse, onStub, onCopied, actions, profiles, requestedTab, panelSettings, onOpenPanelSettings, team, onUpdateActivity, onAddActivity, onReassignOwner,
-                        backLabel = 'Leads', renderName, menu, body, workspace, activityViews}){
+                        backLabel = 'Leads', renderName, menu, body, workspace, activityViews, onStep}){
   const full = mode === 'full';
   const ra = useRecordAccess();
   const openObject = ra ? ra.object : 'contacts', openId = ra && ra.record ? ra.record.id : contact && contact.id;
   const openRecord = React.useMemo(() => ({object:openObject, id:openId}), [openObject, openId]);
-  const [entered, setEntered] = React.useState(false);
+  const walk = useListWalk(openObject, openId, full, onStep);   // the record before and after it in its list
+  const [entered, setEntered] = React.useState(() => Date.now() - LIST_STEP_AT < 1000);
   React.useEffect(()=>{
     // Two frames so the off-screen start position is painted before the slide begins.
     let r2; const r1 = requestAnimationFrame(()=>{ r2 = requestAnimationFrame(()=>setEntered(true)); });
@@ -1176,6 +1215,7 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
           </button>
           <span style={{fontSize:13, color:T.attioFaint}}>/</span>
           <span style={{fontSize:13, color:T.attioText, fontWeight:500, flex:1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{contact.name}</span>
+          {walk && <ListWalkButtons walk={walk} noun={typeSingular(openObject, 'Record')}/>}
           {/* Layout Settings: the record type's Highlights and tabs (overviewSettings.jsx). */}
           <RecordViewSettings object={ra ? ra.object : 'contacts'}/>
           <button title="Back to side panel" onClick={onCollapse} style={barIconBtn}><Icon name="collapse" size={15} color={T.gray600}/></button>
@@ -1240,4 +1280,4 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
   );
 }
 
-Object.assign(window, {ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, WorkspaceTabPane, FloatingTabWindow, DetailFullCtx, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});
+Object.assign(window, {setListOrder, ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, WorkspaceTabPane, FloatingTabWindow, DetailFullCtx, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});

@@ -339,6 +339,16 @@ function exportViewCsv({schema, rows, columnOrder, search, sort, fileName, merge
   return list.length;   // how many went (Import & Export → History)
 }
 
+/* What a list's Export window says (importExport.jsx ExportViewModal, 2026-12-23): the view, how many
+   records it lists, its columns in their order, and every other property that can be added. */
+function exportViewInfo({schema, rows, columnOrder, search, sort, fileName, mergedColumns}){
+  const sc = resolveRecordSchema(schema || CONTACTS_SCHEMA);
+  const cols = columnOrder.filter(k => !isMergedKey(k) || mergedOf(mergedColumns, k)), used = new Set(cols.flatMap(k => { const m = mergedOf(mergedColumns, k); return m ? m.keys : [k]; }));
+  const label = (k) => { const m = mergedOf(mergedColumns, k); return m ? m.name : (sc.propByKey(k) || {}).label || k; };
+  return {name:fileName, count:gridRowsOf(rows, {columnOrder, search, sort, searchKeys:sc.searchKeys, ordered:sc.ordered, mergedColumns}).length,
+    columns:[...cols.map(k => ({key:k, label:label(k), enabled:true})), ...sc.properties.filter(p => !used.has(p.key)).map(p => ({key:p.key, label:p.label, enabled:false}))]};
+}
+
 const propMeta = (key, props = FILTER_PROPS) => props.find(p=>p.key===key);
 // A property's filter carries its type's operators (propertyFilterMeta); other filters use their kind's.
 const filterOperatorsOf = (m) => m ? (m.operators || FILTER_OPERATORS[m.type] || []) : [];
@@ -634,7 +644,7 @@ function FilterByField({value, autoOpen, onPick}){
     <div key={to} onClick={()=>setPane(to)} style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:8,
       padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}>
       <span>{text}</span>
-      <Icon name="chevDown" size={12} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
+      <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
     </div>
   );
   const scroll = {maxHeight:300, overflowY:'auto'};
@@ -676,7 +686,7 @@ function FilterByField({value, autoOpen, onPick}){
                   padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer',
                 }}>
                   <span>Filter by associated record</span>
-                  <Icon name="chevDown" size={12} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
+                  <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform:'rotate(-90deg)'}}/>
                 </div>
               </>)}
             </>)}
@@ -995,7 +1005,8 @@ function ThreeDotMenu({onMoveLeft, onMoveRight, onSortAsc, onSortDesc, onRename,
 /* `paid`: the record has payments recorded — it can't be deleted, so this says so, with Close only. */
 /* Delete a record (or several, BulkDeleteModal): typed "Delete" confirms. `paid`: it has payments
    recorded, so it can't be deleted — said so, with only Close. */
-function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, onCancel, onConfirm}){
+// `kept`: it goes to Recently Deleted (recentlyDeleted.jsx) — `kept={false}` for what doesn't.
+function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, kept = true, many, onCancel, onConfirm}){
   const [value, setValue] = React.useState('');
   const canDelete = value === 'Delete';
   if(paid) return (
@@ -1006,7 +1017,7 @@ function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, onCancel, o
   return (
     <StModal title={`Delete ${noun}`} primary={`Delete ${noun}`} danger canSubmit={canDelete} onCancel={onCancel} onSubmit={()=>canDelete && onConfirm()}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-        "{contactName}" will be deleted. {note && <>{note} </>}This can't be undone. Type <strong>Delete</strong> to confirm.
+        "{contactName}" will be deleted. {kept && <>{many ? RD_NOTE_MANY : RD_NOTE} </>}{note && <>{note} </>}{!kept && "This can't be undone. "}Type <strong>Delete</strong> to confirm.
       </div>
       <input autoFocus value={value} onChange={e=>setValue(e.target.value)} placeholder="Type Delete to confirm" aria-label="Type Delete to confirm"
         onKeyDown={e=>{ if(e.key === 'Enter' && canDelete) onConfirm(); }} style={fieldInput}/>
@@ -1961,7 +1972,7 @@ function FlashTd({flashId, flashValue, children, ...rest}){
 /* Table / Board switcher — the toolbar's segmented control. */
 function TableBoardSwitch({mode, onChange}){
   const row = React.useRef(null);
-  usePillSlide(row, mode);   // the selected segment's ground glides (motion.jsx)
+  usePillSlide(row, mode, 'tableBoard');   // the selected segment's ground glides (motion.jsx)
   return (
     <div ref={row} style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
       {[['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']].map(([m, icon, title]) => (
@@ -1987,13 +1998,13 @@ const viewRowCount = (rows, filters, search, schema) => viewRowsOf(rows, filters
 const viewPillStyle = (isActive) => ({
   border:`1px solid ${isActive ? T.black : T.borderStrong}`,
   background: isActive ? T.black : '#fff', cursor:'pointer', fontSize:13,
-  padding:'6px 12px', borderRadius:8, fontWeight: isActive ? 600 : 500,
+  padding:'6px 12px', borderRadius:8, fontWeight:500,   // one weight: a pill keeps its width when picked
   color: isActive ? '#fff' : T.gray800, flexShrink:0, fontFamily:'inherit',
 });
 /* A list's own search (2026-11-18): named for what it searches — "Search Contacts",
    "Search Calls", "Search Activity" — and, while it's focused, a dropdown with Ask Spring (what
    Spring does with it isn't defined yet: it opens Spring's placeholder panel). The header's
-   Find or Ask is the global search and stays as it is. Also on its own (Overview → Activity). */
+   own search is the global one (headerSearch.jsx). Also on its own (Overview → Activity). */
 const recordSearchLabel = (schema) => {
   const noun = (schema && schema.noun) || 'record', crm = {lead:'contacts', contact:'contacts', deal:'deals', customer:'customers'}[noun];
   const many = crm ? typePlural(crm, `${noun}s`) : (schema && schema.nounPlural) || `${noun}s`;
@@ -2036,7 +2047,8 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
    the row holds when it isn't views (the Templates pages' tabs). `subTabs` ({items, active, onSelect,
    noun, right}): a row of filled tabs under the first row, fitted the same way (Email Templates'
    folders, 2026-12-10). */
-function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false, moreNoun = 'Views', subTabs}){
+function RecordToolbar({inset = 'page', views, activeViewId:openViewId, onSelectView:onOpenView, viewControls, controls, search, onSearch, filters, setFilters, appliedFilterCount, filterControls, oneRow = false, searchPlaceholder, searchInRow = false, primaryViews = false, moreNoun = 'Views', subTabs}){
+  const [activeViewId, onSelectView] = useSmoothPick(openViewId, onOpenView);   // the tab answers at once, its list follows (motion.jsx)
   const [showFilters, setShowFilters] = React.useState(false);
   const pad = TOOLBAR_INSETS[inset] || TOOLBAR_INSETS.page;
   const pillRow = React.useRef(null);
@@ -2107,7 +2119,8 @@ function RecordToolbar({inset = 'page', views, activeViewId, onSelectView, viewC
 
 /* A row of filled tabs under a list's first row (Email Templates' folders): the ones that fit, the rest
    under "<n> More" with its search; `right`: its buttons at the right. Each item {id, name, count?}. */
-function SubTabsRow({items, active, onSelect, noun = 'Tabs', right, pad}){
+function SubTabsRow({items, active:open, onSelect:onOpen, noun = 'Tabs', right, pad}){
+  const [active, onSelect] = useSmoothPick(open, onOpen);
   const row = React.useRef(null);
   usePillSlide(row, active);
   return <div style={{display:'flex', alignItems:'center', gap:12, padding:(pad || TOOLBAR_INSETS.page).row2, borderBottom:`1px solid ${T.border}`}}>
@@ -2490,9 +2503,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
          Its links to Deals and Customers, as picked on the form (App's recordForms, 2026-11-27). */
       const before = recordOf(contactForm.id) || contactForm.initial || {}, id = contactForm.id;
       const typed = vals.lostReason && vals.lostReason !== before.lostReason ? vals.lostReason : undefined;
-      return withLostReason(dealData || {}, before, vals, (extra) => { updateContact(id, {...vals, ...extra});
-        if(links && hub && hub.recordForms) hub.recordForms.setLinks('contacts', id, linkFieldIds(editLinks, links));
-        showToast(`${typeSingular('contacts', 'Lead')} saved`); setContactForm(null); }, typed, 'contacts');
+      return withLostReason(dealData || {}, before, vals, (extra) => { withUndo(hub, () => { updateContact(id, {...vals, ...extra});
+        if(links && hub && hub.recordForms) hub.recordForms.setLinks('contacts', id, linkFieldIds(editLinks, links)); }, `${typeSingular('contacts', 'Lead')} saved`); setContactForm(null); }, typed, 'contacts');
     } else {
       /* What the form collects (the properties available during creation), plus Create Date, and
          its associated records — existing or new — saved as every Add form's are (App's
@@ -2500,7 +2512,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       if(hub && hub.recordForms) hub.recordForms.saveNew('contacts', vals, assoc);
       else saveNewLead(vals, assoc, {add:(record) => setContacts(cs => [...cs, record]), linkDeal:onLinkDeal, createDeal:onCreateDeal, linkCustomer:onLinkCustomer});
     }
-    showToast(`${typeSingular('contacts', 'Lead')} ${contactForm.mode === 'edit' ? 'saved' : 'added'}`);
+    showToast(`${typeSingular('contacts', 'Lead')} added`);
     setContactForm(null);
   };
   const appliedFilterCount = React.useMemo(()=>countAppliedFilters(filters, objectSchema.filterProps), [filters, objectSchema]);
@@ -2554,6 +2566,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const setContactViolationMode = (on) => engineCtx && engineCtx.setViolationMode(on ? 'contacts' : false);
   // What's on screen, for Spring Everywhere (springEverywhere.jsx): this view and the leads it lists.
   const springRoot = React.useRef(null);
+  // …and the order it lists them in, for a record's Previous / Next (contactDetail.jsx useListWalk).
+  setListOrder('contacts', () => (viewMode === 'board' ? boardOrder(filteredContacts, search, pipelineById(pipelineId)) : gridRowsOf(tableRows, {columnOrder, search, sort, searchKeys:resolveRecordSchema(objectSchema).searchKeys, mergedColumns})).map(r => r.id));
   useSpringScreen(springRoot, {label:activeView.name, noun:typeNoun('contacts', 'lead'), object:'contacts', search, filterCount:appliedFilterCount,
     rows:() => viewRowsOf(filterRows, filters, search, objectSchema)});
 
@@ -2606,7 +2620,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           {viewMode === 'board' && <PipelineSelector pipelineId={pipelineId} onChange={setPipelineId}/>}
           <TableBoardSwitch mode={viewMode} onChange={setViewMode}/>
           {/* Export: a menu — Export and Import (importExport.jsx RecordExportMenu, 2026-11-26). */}
-          <RecordExportMenu object="contacts" style={toolbarButton} onExport={()=>{ const n = exportViewCsv({schema:objectSchema, rows:tableRows, columnOrder, search, sort, fileName:activeView.name, mergedColumns}); logExport('contacts', n, `${typePlural('contacts', 'Leads')} → ${activeView.name}`); }}/>
+          <RecordExportMenu object="contacts" style={toolbarButton} exportInfo={()=>exportViewInfo({schema:objectSchema, rows:tableRows, columnOrder, search, sort, fileName:activeView.name, mergedColumns})}
+            onExport={(columns)=>{ const n = exportViewCsv({schema:objectSchema, rows:tableRows, columnOrder:columns, search, sort, fileName:activeView.name, mergedColumns}); logExport('contacts', n, `${typePlural('contacts', 'Leads')} → ${activeView.name}`); }}/>
           {recordCreateCan('contacts') && <NewButton label={`New ${typeSingular('contacts', 'Lead')}`} onClick={()=>setContactForm({mode:'add', initial:null})}/>}
         </>}
         search={search} onSearch={setSearch} filters={filters} setFilters={setFilters} appliedFilterCount={appliedFilterCount}
@@ -2631,7 +2646,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
             const c0 = contacts.find(c => c.id === contactId), pl = pipelineById(pipelineId);
             if(c0 && !stageMoveCan('contacts', c0, pipelineId)) return hub && hub.toast(`You can't move this ${typeNoun('contacts', 'lead')} between stages`);
             // Into a Lost stage: its Lost Reason first (board.jsx withLostReason).
-            withLostReason(dealData || {}, c0, withStage(pl, {}, stageId), (extra) => setContacts(cs => cs.map(c => c.id===contactId ? {...withStage(pl, c, stageId), ...extra} : c)), undefined, 'contacts');
+            withLostReason(dealData || {}, c0, withStage(pl, {}, stageId), (extra) => withUndo(hub, () => setContacts(cs => cs.map(c => c.id===contactId ? {...withStage(pl, c, stageId), ...extra} : c))), undefined, 'contacts');
           }}
           actions={tableRowActions} activities={shownActivities} onOpenContact={openContact}
           cardSettings={cardSettings} cardProperties={cardProperties}
@@ -2727,7 +2742,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           }}/>
       )}
       {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('contacts', 'Lead')} users={assignableUsers(users)} ownerName={userLabel}
-        onClose={()=>setChangingOwner(null)} onSave={(owner)=>{ updateContact(changingOwner.id, {owner}); setChangingOwner(null); }}/>}
+        onClose={()=>setChangingOwner(null)} onSave={(owner)=>{ withUndo(hub, () => updateContact(changingOwner.id, {owner})); setChangingOwner(null); }}/>}
       {/* Enrich contact is listed as an action, but what it does is not defined yet. */}
       {enrichFor && <StubPanel title={`Enrich ${typeNoun('contacts', 'lead')}`} onClose={()=>setEnrichFor(null)}/>}
 {(() => {
@@ -2742,10 +2757,10 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
           sources:{own:activityFilterRows([{acts:common.acts, contact:dc}], dealData)},
           schemaFor:(tabId) => activityFilterSchema(tabId, dealData),
         } : null;
-        return <RecordAccessCtx.Provider value={{object:'contacts', record:dc}}><ContactDetail key={dc.id} {...common} mode={detail.mode} actions={tableRowActions} activityViews={activityViews}
+        return <RecordAccessCtx.Provider value={{object:'contacts', record:dc}}><ContactDetail key={dc.id} {...common} onStep={(id, tab)=>setDetail({id, mode:'full', tab})} mode={detail.mode} actions={tableRowActions} activityViews={activityViews}
           profiles={profiles[dc.id]} requestedTab={detail.tab}
           team={ownerOptions} onUpdateActivity={updateActivity} onAddActivity={addActivity}
-          onReassignOwner={(id, owner)=>updateContact(id, {owner})}
+          onReassignOwner={(id, owner)=>withUndo(hub, () => updateContact(id, {owner}))}
           panelSettings={panelSettings} onOpenPanelSettings={panelEd.any ? panelEd.open : null}
           onClose={()=>setDetail(null)}
           onExpand={()=>setDetail({id:dc.id, mode:'full'})}
@@ -2791,5 +2806,5 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   );
 }
 
-Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, viewRowsOf, exportViewCsv, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, SubTabsRow, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
+Object.assign(window, {leadFormOptions, leadFormAdjust, leadListRow, leadFormAssociation, saveNewLead, ReferralLeadForm, ToolbarSearch, recordSearchLabel, viewPillStyle, viewRowCount, viewRowsOf, exportViewCsv, exportViewInfo, gridRowsOf, withScopeFilters, recordScopeFilterProps, newContactRecord, contactView, ownerUserOptions, assocFilterSchema, withAssocRecords, withAssocFilters, RecordToolbar, SubTabsRow, TableBoardSwitch, toolbarButton, toolbarIconButton, ContactsModule, RecordSchema, useRecordSchema, ContactsDataGrid, Pagination, SaveViewMenu, FilterModal,
   TableSettingsModal, MergeColumnsModal, isMergedKey, mergedOf, ViewSettingsDrawer, ConfirmOverwriteModal, SaveAsCopyModal, applyFilters, countAppliedFilters, EMPTY_FILTERS});

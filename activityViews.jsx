@@ -106,8 +106,8 @@ const associatedFeedRows = (hub, object, records) => records.flatMap(r =>
 
 const activityDateValue = (d) => d ? new Date(d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '';
 // Activity types (File change: listed for when file activity exists).
-const ACTIVITY_TYPE_VALUES = ['Email', 'Call', 'Meeting', 'Task', 'Note', 'File', 'File deleted', 'Quote', 'Owner change', 'Property change', 'Workflow'];
-const ACTIVITY_TYPE_LABEL = {email:'Email', call:'Call', meeting:'Meeting', task:'Task', note:'Note', file:'File', fileChange:'File deleted', quote:'Quote', document:'Document', ownerChange:'Owner change', propertyChange:'Property change', stageChange:'Stage change', customerCreated:'Customer created', taskReassigned:'Task reassigned', payment:'Payment', recordsMerged:'Records merged', recordsSplit:'Records split', workflow:'Workflow', formSubmitted:'Form submitted', recordCreated:'Record created', dealCreated:'Deal created', duplicateFound:'Duplicate found', sequence:'Sequence', meetingRescheduled:'Meeting rescheduled', profile:'Customer Profile', invoice:'Invoice issued'};
+const ACTIVITY_TYPE_VALUES = ['Email', 'Call', 'Meeting', 'Task', 'Note', 'File', 'File deleted', 'Call change', 'Quote', 'Owner change', 'Property change', 'Workflow'];
+const ACTIVITY_TYPE_LABEL = {email:'Email', call:'Call', meeting:'Meeting', task:'Task', note:'Note', file:'File', fileChange:'File deleted', callChange:'Call change', quote:'Quote', document:'Document', ownerChange:'Owner change', propertyChange:'Property change', stageChange:'Stage change', customerCreated:'Customer created', taskReassigned:'Task reassigned', payment:'Payment', recordsMerged:'Records merged', recordsSplit:'Records split', recordRestored:'Record restored', workflow:'Workflow', formSubmitted:'Form submitted', recordCreated:'Record created', dealCreated:'Deal created', duplicateFound:'Duplicate found', sequence:'Sequence', meetingRescheduled:'Meeting rescheduled', profile:'Customer Profile', invoice:'Invoice issued'};
 // An activity always has a type and a date, so no Is empty / Is not empty.
 const ACTIVITY_TYPE_OPS = ['is', 'isNot', 'isAnyOf'], ACTIVITY_DATE_OPS = ['is', 'isNot', 'isBefore', 'isAfter', 'isBetween'];
 /* The filters a tab offers: Activity Type (Activity tab) and Activity Date. */
@@ -132,7 +132,8 @@ function activityFilterRows(entries){
 
 /* The second navigation level (Emails, Meetings): smaller pills under the toolbar — what the
    first level shows, by record type. */
-function SubPills({items, active, onSelect}){
+function SubPills({items, active:open, onSelect:onOpen}){
+  const [active, onSelect] = useSmoothPick(open, onOpen);
   const row = React.useRef(null);
   usePillSlide(row, active);   // the selected pill's ground glides (motion.jsx)
   return (
@@ -147,7 +148,8 @@ function SubPills({items, active, onSelect}){
 /* The first level as tabs — Settings → Templates' tab strip (UtTab: icon, label, underline) —
    over the toolbar, whose pills are then the second level (Meetings). */
 // `right`: what sits at the right end of the strip (the Tools pages' "+ New …" — 2026-11-23).
-function PrimaryTabs({items, active, onSelect, inset = 'page', right}){
+function PrimaryTabs({items, active:open, onSelect:onOpen, inset = 'page', right}){
+  const [active, onSelect] = useSmoothPick(open, onOpen);   // the tab answers at once, its list follows
   return (
     <div role="tablist" style={{display:'flex', alignItems:'center', gap:4, padding: inset === 'settings' ? '8px 16px 0' : '12px 20px 0', borderBottom:`1px solid ${T.border}`}}>
       {items.map(it => <UtTab key={it.id} icon={it.icon} label={it.name} active={it.id === active} onClick={()=>onSelect(it.id)}/>)}
@@ -175,7 +177,8 @@ const RECORD_TAB_PRIMARY = {
 // A record tab's secondary tabs: filled pills on their own row, under the search and Filters (2026-11-23).
 // `inset` 'page': the Tools pages' wider side padding.
 // `right`: what sits at the row's right (a record tab's Add — the pills are its first row since 2026-11-26).
-function SecondaryPills({items, active, onSelect, inset, right}){
+function SecondaryPills({items, active:open, onSelect:onOpen, inset, right}){
+  const [active, onSelect] = useSmoothPick(open, onOpen);
   const row = React.useRef(null);
   usePillSlide(row, active);   // the selected pill's ground glides (motion.jsx)
   // Clear of the toolbar's line above them (Mohsin 2026-11-23: they stuck to it).

@@ -43,6 +43,14 @@ if(!document.getElementById('hof-motion-css')){
   const st = document.createElement('style'); st.id = 'hof-motion-css';
   st.textContent = [
     `:root{--hof-fast:${MOTION.fast}ms;--hof-base:${MOTION.base}ms;--hof-slow:${MOTION.slow}ms;--hof-out:${MOTION.out};--hof-inout:${MOTION.inout}}`,
+    // Tabs: while a ground glides (usePillSlide) no ground fades and the picked one's waits; an icon's colour fades with its label;
+    // a label that turns semibold keeps the semibold's width (`hof-stable`, data-label), so its neighbours never move.
+    `[data-hof-glide]>*{transition-property:color!important}[data-hof-glide-on]{background-color:transparent!important;box-shadow:none!important}`,
+    // Separate pills (slidePill below): the picked one looks unpicked under the ground passing over it.
+    `[data-hof-slide]>*{transition:none!important}[data-hof-slide-on]{background:var(--hof-slide-bg)!important;color:var(--hof-slide-fg)!important;border-color:var(--hof-slide-line)!important}`,
+    `[role="tab"] svg,[role="radio"] svg,[data-tab-on] svg,.hof-tab svg{transition:fill var(--hof-fast) var(--hof-out)}`,
+    `.hof-tab,.hof-tab span{transition:background-color var(--hof-fast) var(--hof-out),color var(--hof-fast) var(--hof-out)}`,
+    `.hof-stable{display:inline-grid;justify-items:center}.hof-stable::after{content:attr(data-label);font-weight:600;height:0;visibility:hidden;overflow:hidden;pointer-events:none}`,
     // Hover colours fade instead of snapping (an inline transition of the element's own wins).
     `button,a,[role="tab"],[role="row"],[role="radio"],[data-hof-hover],[data-hof-k]{transition-property:background-color,border-color,color,box-shadow,opacity,--hof-tint;transition-duration:var(--hof-fast);transition-timing-function:var(--hof-out)}`,
     // Press feedback.
@@ -129,6 +137,7 @@ function hoverTarget(t){
 }
 // How `el` shows its hover (see above), or null for none.
 function hoverKind(el){
+  if(el.matches('[data-tab-on="1"],[role="tab"][aria-selected="true"]')) return null;   // the open tab: a click does nothing (and its ground stays one colour as it lands)
   const cs = getComputedStyle(el);
   if(cs.cursor !== 'pointer' || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
   const r = el.getBoundingClientRect();
@@ -325,55 +334,115 @@ function SlidingIndicator({box, kind = 'line', color = '#15141B', radius = 6, in
 }
 
 /* A tab's underline gliding from the tab that was open to the one opened (200 ms) — UtTab and the
-   record's workspace tabs. `ref`: the underline; its tab row is two levels up. */
+   record's workspace tabs. `ref`: the underline; its tab row is two levels up. A tab opened while the
+   line is still moving takes it from where it is. */
 const TAB_LINES = new WeakMap();
 function useTabLine(ref, active){
   React.useLayoutEffect(() => {
     const el = ref.current, row = el && el.parentElement && el.parentElement.parentElement;
     if(!active || !row) return;
-    const rr = row.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const rr = row.getBoundingClientRect(), at = (r) => ({x:r.left - rr.left + row.scrollLeft, w:r.width});
+    const last = TAB_LINES.get(row), moving = last && last.el !== el && last.el.isConnected ? last.el.getBoundingClientRect() : null;
+    if(el.getAnimations) el.getAnimations().forEach(a => a.cancel());
+    const r = el.getBoundingClientRect();
     if(!r.width) return;
-    const now = {x:r.left - rr.left + row.scrollLeft, w:r.width}, was = TAB_LINES.get(row);
-    TAB_LINES.set(row, now);
+    const now = at(r), was = moving && moving.width ? at(moving) : last && last.now;
+    TAB_LINES.set(row, {el, now});
     if(!was || (Math.abs(was.x - now.x) < 1 && Math.abs(was.w - now.w) < 1)) return;
     el.style.transformOrigin = 'left center';
     motionAnimate(el, [{transform:`translateX(${was.x - now.x}px) scaleX(${was.w / now.w})`}, {transform:'none'}], {duration:MOTION.base, easing:MOTION.inout});
   }, [active]);
 }
-/* A filled pill's ground gliding from the pill that was selected to the one selected (200 ms) — view
-   pills, secondary pills, the Table / Board switch. `row`: the pills' container; the selected pill is a
-   direct child with aria-selected / aria-checked "true" or data-tab-on="1". While it moves, a copy of the
-   pill's ground slides under the pills and the pill itself waits transparent. */
-const PILL_LAST = new WeakMap();
-function usePillSlide(rowRef, key){
+/* A selected tab's ground, moving to the tab picked (redone 2026-12-23, Mohsin: "not perfect and clean").
+   Segments on one shared ground (Table / Board, KPIs / Graph, My Day's tabs): the ground glides (200 ms).
+   Separate pills, each with its own white ground (view pills, status tabs): the selected ground slides
+   over them, their names turning white exactly where it is (`slidePill` — it was a crossfade until later
+   that day, Mohsin: "not very smooth").
+   `rowRef`: the tabs' container; the selected one is a direct child with aria-selected / aria-checked
+   "true" or data-tab-on="1". While it glides a copy of the ground moves under the labels and the grounds'
+   own fade is off, so nothing blinks as the copy gives way; one picked meanwhile takes it from where it is.
+   `name`: a row that is built again by the pick itself (Table / Board on Tasks, whose toolbar changes
+   with it) starts from where the one just taken away had its ground. */
+const PILL_LAST = new WeakMap(), PILL_RUN = new WeakMap(), PILL_GONE = {};
+function usePillSlide(rowRef, key, name){
+  React.useLayoutEffect(() => { const row = rowRef.current;
+    return () => { if(name && row && PILL_LAST.get(row)) PILL_GONE[name] = {pos:PILL_LAST.get(row), at:performance.now()}; }; }, []);
   React.useLayoutEffect(() => {
     const row = rowRef.current; if(!row) return;
-    const el = [...row.children].find(c => c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || c.getAttribute('data-tab-on') === '1');
+    const running = PILL_RUN.get(row), rr = row.getBoundingClientRect();
+    const at = (r) => ({x:r.left - rr.left - row.clientLeft + row.scrollLeft, y:r.top - rr.top - row.clientTop + row.scrollTop, w:r.width, h:r.height});
+    const gone = name && !PILL_LAST.get(row) && PILL_GONE[name], from = running ? (running.at ? running.at() : at(running.fill.getBoundingClientRect())) : gone && performance.now() - gone.at < 100 ? gone.pos : PILL_LAST.get(row);
+    if(running) running.finish();
+    const kids = [...row.children], el = kids.find(c => c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || c.getAttribute('data-tab-on') === '1');
     if(!el) return;
-    const rr = row.getBoundingClientRect(), r = el.getBoundingClientRect();
-    if(!r.width) return;
-    const now = {x:r.left - rr.left + row.scrollLeft, y:r.top - rr.top + row.scrollTop, w:r.width, h:r.height}, was = PILL_LAST.get(row);
-    PILL_LAST.set(row, now);
-    if(!was || reduceMotion() || (Math.abs(was.x - now.x) < 1 && Math.abs(was.y - now.y) < 1)) return;
-    const cs = getComputedStyle(el), bg = cs.backgroundColor;
-    if(!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return;
-    const fill = document.createElement('span');
-    Object.assign(fill.style, {position:'absolute', left:`${now.x}px`, top:`${now.y}px`, width:`${now.w}px`, height:`${now.h}px`, background:bg, borderRadius:cs.borderRadius, zIndex:'0', pointerEvents:'none'});
-    const staticRow = getComputedStyle(row).position === 'static';
+    const r = el.getBoundingClientRect(); if(!r.width) return;
+    const now = at(r); PILL_LAST.set(row, now);
+    if(!from || reduceMotion() || (Math.abs(from.x - now.x) < 1 && Math.abs(from.y - now.y) < 1)) return;
+    const clear = (c) => !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)', other = kids.find(c => c !== el && c.tagName === el.tagName);
+    if(other && !clear(other.style.backgroundColor)) return slidePill(row, kids, el, other, from, now);   // separate pills
+    const bg = el.style.backgroundColor; if(clear(bg)) return;
+    const cs = getComputedStyle(el), staticRow = getComputedStyle(row).position === 'static';
+    const fill = document.createElement('span'); fill.setAttribute('aria-hidden', 'true');
+    Object.assign(fill.style, {position:'absolute', left:`${now.x}px`, top:`${now.y}px`, width:`${now.w}px`, height:`${now.h}px`, background:bg, borderRadius:cs.borderRadius, boxShadow:el.style.boxShadow, zIndex:'0', pointerEvents:'none'});
     if(staticRow) row.style.position = 'relative';
-    const kids = [...row.children], kept = kids.map(c => [c, c.style.position, c.style.zIndex]);
+    const kept = kids.map(c => [c, c.style.position, c.style.zIndex]);
     kids.forEach(c => { if(getComputedStyle(c).position === 'static') c.style.position = 'relative'; c.style.zIndex = '1'; });
-    const other = kids.find(c => c !== el && c.tagName === el.tagName), was2 = {bg:el.style.backgroundColor, bc:el.style.borderColor, color:el.style.color};
-    el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('border-color', 'transparent', 'important');
-    if(other) el.style.setProperty('color', getComputedStyle(other).color, 'important');
+    row.setAttribute('data-hof-glide', ''); el.setAttribute('data-hof-glide-on', '');   // the grounds: no fade, and the picked one's waits (CSS above)
     row.insertBefore(fill, row.firstChild);
-    const a = fill.animate([{transform:`translate(${was.x - now.x}px, ${was.y - now.y}px)`, width:`${was.w}px`, height:`${was.h}px`}, {transform:'none', width:`${now.w}px`, height:`${now.h}px`}], {duration:MOTION.base, easing:MOTION.inout});
-    const tColor = setTimeout(() => { el.style.color = was2.color; }, MOTION.base / 2);
     let done = false;
-    const finish = () => { if(done) return; done = true; clearTimeout(tColor); fill.remove(); el.style.backgroundColor = was2.bg; el.style.borderColor = was2.bc; el.style.color = was2.color;
+    const finish = () => { if(done) return; done = true; PILL_RUN.delete(row);
+      el.removeAttribute('data-hof-glide-on'); void el.offsetWidth;   // its own ground is there before the copy goes
+      fill.remove(); row.removeAttribute('data-hof-glide');
       kept.forEach(([c, p, z]) => { c.style.position = p; c.style.zIndex = z; }); if(staticRow) row.style.position = ''; };
+    PILL_RUN.set(row, {fill, finish});
+    const a = fill.animate([{transform:`translate(${from.x - now.x}px, ${from.y - now.y}px)`, width:`${from.w}px`, height:`${from.h}px`}, {transform:'none', width:`${now.w}px`, height:`${now.h}px`}], {duration:MOTION.base, easing:MOTION.inout, fill:'forwards'});
     a.onfinish = a.oncancel = finish; setTimeout(finish, MOTION.base + 400);
   }, [key]);
+}
+
+/* Separate pills: over the row lies a copy of it with every pill as the selected one looks, cut to the shape of
+   one pill, and the cut moves from the pill that was open to the one picked — one clean ground, the names under
+   it turning as it passes, nothing flashing in the gaps. A pick meanwhile goes on from where the cut is. */
+function slidePill(row, kids, el, other, from, now){
+  const W = row.scrollWidth, H = row.clientHeight, cs = getComputedStyle(el), radius = cs.borderRadius || '8px';
+  const cut = (p) => `inset(${p.y}px ${W - p.x - p.w}px ${H - p.y - p.h}px ${p.x}px round ${radius})`;
+  const rr = row.getBoundingClientRect(), layer = document.createElement('div');
+  layer.setAttribute('aria-hidden', 'true'); layer.inert = true;
+  Object.assign(layer.style, {position:'absolute', left:'0', top:'0', width:`${W}px`, height:`${H}px`, pointerEvents:'none', zIndex:'1', clipPath:cut(now)});
+  kids.filter(c => c.tagName === el.tagName).forEach(c => {
+    const r = c.getBoundingClientRect(), k = c.cloneNode(true);
+    ['id', 'data-tab-on', 'aria-selected', 'data-hof-k', 'data-hof-on', 'data-hof-down', 'data-hof-slide-on'].forEach(n => k.removeAttribute(n));
+    [...el.attributes].forEach(a => { if(/^data-/.test(a.name) && !/^data-(tab-on|hof-k|hof-on|hof-down)$/.test(a.name)) k.setAttribute(a.name, a.value); });
+    k.style.cssText = el.style.cssText;
+    Object.assign(k.style, {position:'absolute', boxSizing:'border-box', margin:'0', left:`${r.left - rr.left - row.clientLeft + row.scrollLeft}px`, top:`${r.top - rr.top - row.clientTop + row.scrollTop}px`, width:`${r.width}px`, height:`${r.height}px`, whiteSpace:'nowrap', transition:'none'});
+    layer.appendChild(k);
+  });
+  const staticRow = getComputedStyle(row).position === 'static'; if(staticRow) row.style.position = 'relative';
+  const os = other.style;
+  row.setAttribute('data-hof-slide', '');
+  el.style.setProperty('--hof-slide-bg', os.backgroundColor); el.style.setProperty('--hof-slide-fg', os.color); el.style.setProperty('--hof-slide-line', os.borderTopColor || 'transparent');
+  el.setAttribute('data-hof-slide-on', '');
+  row.appendChild(layer);
+  let done = false;
+  const finish = () => { if(done) return; done = true; PILL_RUN.delete(row);
+    el.removeAttribute('data-hof-slide-on'); ['--hof-slide-bg', '--hof-slide-fg', '--hof-slide-line'].forEach(v => el.style.removeProperty(v)); void el.offsetWidth;   // its own look is there before the copy goes
+    layer.remove(); if(staticRow) row.style.position = '';
+    requestAnimationFrame(() => { if(!PILL_RUN.get(row)) row.removeAttribute('data-hof-slide'); }); };
+  const where = () => { const m = String(getComputedStyle(layer).clipPath).match(/-?[\d.]+(?=px)/g); if(!m || m.length < 4) return now; const [t, r, b, l] = m.map(Number); return {x:l, y:t, w:W - l - r, h:H - t - b}; };
+  PILL_RUN.set(row, {fill:layer, finish, at:where});
+  const a = layer.animate([{clipPath:cut(from)}, {clipPath:cut(now)}], {duration:240, easing:'cubic-bezier(.3,.7,.2,1)', fill:'forwards'});
+  a.onfinish = a.oncancel = finish; setTimeout(finish, 700);
+}
+/* A tab answers at once, its list follows: the tab picked shows as open in the same frame while the page
+   behind it is worked out once the slide is nearly there (120 ms), without holding it up (a React
+   transition) — working it out at once froze the first half of the slide. → [the tab to show, pick] */
+function useSmoothPick(active, onSelect){
+  const [pick, setPick] = React.useState(null), timer = React.useRef(0), latest = React.useRef(onSelect);
+  latest.current = onSelect;
+  return [pick != null ? pick : active, (id) => { clearTimeout(timer.current);
+    if(id === active && pick == null) return latest.current(id);
+    setPick(id);
+    timer.current = setTimeout(() => React.startTransition(() => { latest.current(id); setPick(null); }), reduceMotion() ? 0 : MOTION.fast); }];
 }
 
 /* A CRM page's content fading in as the page opens (120 ms; no slide) — app.jsx, around the pages that
@@ -399,4 +468,4 @@ function useBriefFlag(ms = 1200){
   return [on, () => { setOn(true); clearTimeout(t.current); t.current = setTimeout(() => setOn(false), ms); }];
 }
 
-Object.assign(window, {useBriefFlag, PopCount, PageFade, useTabLine, usePillSlide, MOTION, reduceMotion, motionAnimate, ghostOut, useExitGhost, useCloseGhost, FLASH_FRAMES, useFlashOnChange, BUMP_POP, BELL_SWING, useBump, useCountUp, Collapse, useListMotion, SlidingIndicator});
+Object.assign(window, {useBriefFlag, PopCount, PageFade, useTabLine, usePillSlide, useSmoothPick, MOTION, reduceMotion, motionAnimate, ghostOut, useExitGhost, useCloseGhost, FLASH_FRAMES, useFlashOnChange, BUMP_POP, BELL_SWING, useBump, useCountUp, Collapse, useListMotion, SlidingIndicator});

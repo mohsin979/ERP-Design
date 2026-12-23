@@ -205,7 +205,7 @@ const SAMPLE_QUOTE_TEMPLATES = () => {
     discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, terms:SAMPLE_QUOTE_TERMS, createdBy:'Waleed bin Zaman', createdAt:new Date(2026, 8, 1, 10, 0)}];
 };
 const quoteTemplatesOf = (data) => data.quoteTemplates || (SEED ? SAMPLE_QUOTE_TEMPLATES() : []);
-const nextTemplateCode = (list) => `QT-${String((list || []).reduce((mx, t) => { const m = /(\d+)$/.exec(t.code || ''); return m ? Math.max(mx, Number(m[1])) : mx; }, 0) + 1).padStart(3, '0')}`;
+const nextTemplateCode = (list, prefix = 'QT') => `${prefix}-${String((list || []).reduce((mx, t) => { const m = /(\d+)$/.exec(t.code || ''); return m ? Math.max(mx, Number(m[1])) : mx; }, 0) + 1).padStart(3, '0')}`;
 
 /* Sample quotations for the sample records: drafts and sent quotes on a contact, deals and a customer. */
 const SAMPLE_QUOTES = (services) => {
@@ -976,8 +976,8 @@ function DeleteQuoteModal({quote, onCancel, onDeleted}){
   const hub = useRecordHub();
   return (
     <StModal title="Delete Quote" primary="Delete Quote" danger onCancel={onCancel}
-      onSubmit={()=>{ hub.setQuotes(qs => qs.filter(x => x.id !== quote.id)); hub.toast(`Quote ${quote.number} deleted`); onDeleted && onDeleted(); }}>
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{quote.number} · {quote.title} will be deleted. The record's activity keeps that it was {quote.status === 'sent' ? 'sent' : 'created'}. This can't be undone.</div>
+      onSubmit={()=>{ keepDeleted('quotes', [quote.id]); hub.setQuotes(qs => qs.filter(x => x.id !== quote.id)); hub.toast(`Quote ${quote.number} deleted`); onDeleted && onDeleted(); }}>
+      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{quote.number} · {quote.title} will be deleted. The record's activity keeps that it was {quote.status === 'sent' ? 'sent' : 'created'}. {RD_NOTE}</div>
     </StModal>
   );
 }
@@ -1178,7 +1178,7 @@ function QuotesPage(){
   const [deleting, setDeleting] = React.useState(null);
   const [newService, setNewService] = React.useState(false);   // New service: the Services panel
   const [publishSvc, publishSvcModal] = usePublishTemplate('services', 'Service');
-  const [scope, setScope] = React.useState('all');      // the record type (main tabs)
+  const [scope, setScope] = React.useState(() => mainRecordType('quotes'));   // the record type (main tabs): the one the person has the most access to, else All
   const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Signed, Draft, Expired
   // A quote saved from the builder: its status's tab, so it's in the list beside its panel.
   const [follow, setFollow] = React.useState(null);
@@ -1191,7 +1191,7 @@ function QuotesPage(){
   const open = mine.find(q => q.id === openId) || null;
   const edit = (qid) => { setOpenId(null); setBuilder({mode:'edit', id:qid}); };
   // Bulk Actions: Delete (as a quote's Delete).
-  const quoteBulk = useTableBulkDelete({rows:mine, noun:'quote', canDelete:(q) => q.status !== 'signed' && quoteCan(hub, q, 'delete'), skipNote:'already signed or not yours to delete',
+  const quoteBulk = useTableBulkDelete({rows:mine, kept:'quotes', noun:'quote', canDelete:(q) => q.status !== 'signed' && quoteCan(hub, q, 'delete'), skipNote:'already signed or not yours to delete',
     remove:(ids) => { hub.setQuotes(qs => qs.filter(q => !ids.includes(q.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'quote')} deleted`)});
   const schema = {
     // An empty status tab while other tabs have quotes: "No sent quotes" (as Accounting's "No paid payment plans").

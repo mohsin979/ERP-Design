@@ -127,7 +127,7 @@ const MODULE_ICON_SVG = {
 
 function ModuleIcon({id, size=26}){
   return (
-    <span
+    <span className="hof-module-icon"
       style={{width:size, height:size, display:'inline-flex', alignItems:'center', justifyContent:'center', lineHeight:0}}
       dangerouslySetInnerHTML={{__html: MODULE_ICON_SVG[id].replace('<svg ', `<svg width="${size}" height="${size}" `)}}
     />
