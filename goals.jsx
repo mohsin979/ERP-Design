@@ -313,7 +313,7 @@ const GOAL_PERIOD_OF_RANGE = {today:'daily', week:'weekly', month:'monthly'};
 const GOAL_WIDGET_GOALS = [{id:'cash', label:'Cash Received'}, {id:'calls', label:'Calls'}];
 const fmtCalls = (n) => Number(n || 0).toLocaleString('en-US');
 function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', level, userId, teamId}){
-  const hub = useRecordHub();
+  const hub = useRecordHub(), drill = useDrill();
   const [tab, setTab] = React.useState('teams');
   /* Cash Received | Calls (2026-12-21, Mohsin — on Goals, Team Goals and My Goals alike): the same
      figure, bar and rows for either goal, over the same period. Calls: the calls made against the
@@ -344,6 +344,9 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
   const amount = (x) => calls ? `${fmtCalls(x.received)} of ${fmtCalls(x.target)} calls` : `${fmtMoney(x.received)} of ${fmtMoney(x.target)}`;
   // No target: none set — or, for calls, a span with no working day in it (today on a day off).
   const none = (x) => calls ? !x.target : x.target == null;
+  // A figure opens what it counts (roleDashboards.jsx): the payments received, or the calls made, in the goal's period.
+  const span = {from:ymdOf(new Date(range[0])), to:ymdOf(new Date(range[1] - 1)), lab:goalPeriod(t.period).now};
+  const openList = drill && ((who) => drill.open(calls ? 'calls' : 'received', {...span, ...(who ? {who} : {})}, at));
   const noTarget = calls && cg.days === 0 ? 'Not a working day' : at === 'company' ? 'No company target set' : 'No target set';
   return (
     <DashWidgetCard title={title} right={<span style={{fontSize:12.5, color:T.attioMuted}}>{goalPeriod(t.period).now}</span>}>
@@ -354,7 +357,7 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
       </div>
       <div style={{display:'flex', flexDirection:'column', gap:6, paddingBottom:8}}>
         <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: none(company) ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums'}}>{fmtGoalPct(company.pct)}</span>
-        <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{none(company) ? noTarget : amount(company)}</span>
+        <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{none(company) ? noTarget : openList && company.received ? <button type="button" className="rd-text" onClick={()=>openList()}>{amount(company)}</button> : amount(company)}</span>
         <GoalBar pct={company.pct}/>
       </div>
       {at === 'company' && <div style={{display:'flex', gap:8, borderBottom:`1px solid ${T.borderStrong}`}}>
@@ -368,7 +371,7 @@ function GoalsWidget({data, settings, rangeId, onOpenUser, title = 'Goals', leve
               {r.user ? <ContactName name={r.name} onOpen={()=>onOpenUser && onOpenUser(r.id)} style={{fontSize:13, fontWeight:500}}/> : <span style={{fontSize:13, fontWeight:500, color:T.attioText}}>{r.name}</span>}
             </span>
             <GoalBar pct={r.pct}/>
-            <span title={none(r) ? 'No target' : amount(r)} style={{width:44, textAlign:'right', fontSize:12.5, color: none(r) ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{fmtGoalPct(r.pct)}</span>
+            <span title={none(r) ? 'No target' : amount(r)} style={{width:44, textAlign:'right', fontSize:12.5, color: none(r) ? T.attioFaint : T.attioText, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{openList && r.received ? <button type="button" className="rd-text" aria-label={`${r.name}, ${amount(r)}`} onClick={()=>openList(r.user ? String(r.id) : `team:${r.id}`)}>{fmtGoalPct(r.pct)}</button> : fmtGoalPct(r.pct)}</span>
           </div>
         ))}
         {!ranked.length && <div style={{fontSize:13, color:T.attioMuted, padding:'14px 0'}}>No {at === 'team' ? 'users' : tab} yet.</div>}

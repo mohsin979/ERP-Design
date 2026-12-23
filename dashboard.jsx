@@ -10,6 +10,9 @@
    Dashboard and My Day are two nav items since 2026-11-26, each its own permission (Edit Permissions
    → Dashboard, My Day): DashboardPage `part` 'day' is My Day (myDay.jsx MyDayPage — its KPI cards
    and Personal widgets drawn here). The Analytics page (2026-11-20) is gone.
+   Every number opens the list it counts, a row a glance of that record, the glance its full page
+   (2026-12-23): the lists and the glance are roleDashboards.jsx; the widgets that draw them and the
+   layout each role starts with are roleWidgets.jsx; the page holds where the person is (`sub` in the address).
    Layout — configurable, not a fixed set: each person's own, set in their Layout Settings (which
    KPIs, which widgets, Rearrange) from what their permissions give them:
      Greeting            — the time of day and the signed-in person; under it, Ask Spring (the AI
@@ -18,7 +21,7 @@
                            may have the same figures for the whole company); All KPIs (every KPI
                            and its value, in a side panel, level by level), Layout Settings and the
                            KPIs / Graph switcher.
-     KPIs                — one KPI pinned first (blue, twice as wide) and up to four more, from the KPI
+     KPIs                — one KPI pinned first (half the row, with a picture of its own) and up to four more, from the KPI
                            catalogue (DASH_KPI_DEFS) — or (Graph) a line graph of the three cash KPIs.
      Widgets             — a three-column grid (DashWidgetGrid) of the shown widgets from the widget
                            catalogue (DASH_WIDGET_DEFS), each spanning its width (1, 2 or 3 columns):
@@ -401,26 +404,6 @@ function CountUp({value, replay, suffix = '', duration = 400}){
   return <>{formatAmount(Math.round(v))}{suffix}</>;
 }
 
-/* The prominent card's finish: a clearly visible film grain (fine SVG fractal noise) and a coarser,
-   blotchy noise that warps the tone, over a blue bent by uneven light — bright at the top right, a
-   soft sheen across the middle, deep at the bottom left. Texture only; the type sits on top, crisp. */
-// Grey fractal noise; `contrast` (slope) pushes it toward hard light / dark specks.
-const dashNoise = (freq, octaves, size, contrast = 1) => `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='${freq}' numOctaves='${octaves}' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='${contrast}' intercept='${(1 - contrast) / 2}'/%3E%3CfeFuncG type='linear' slope='${contrast}' intercept='${(1 - contrast) / 2}'/%3E%3CfeFuncB type='linear' slope='${contrast}' intercept='${(1 - contrast) / 2}'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")`;
-const DASH_GRAIN = dashNoise(1.3, 3, 200, 2);      // the fine grain — even and clearly visible
-const DASH_WARP = dashNoise(.22, 2, 600, 1.3);     // a gentle tonal warp
-const DASH_HERO_BG = ['radial-gradient(85% 75% at 92% 4%, #8FA3FF 0%, rgba(143,163,255,0) 60%)',
-  'radial-gradient(70% 38% at 38% 46%, rgba(255,255,255,.14) 0%, rgba(255,255,255,0) 70%)',
-  'radial-gradient(90% 85% at 2% 102%, #1631C4 0%, rgba(22,49,196,0) 64%)',
-  'linear-gradient(160deg, #4466FF 0%, #3A5BF9 45%, #2F4EEA 100%)'].join(', ');
-
-/* The prominent figure in premium silver: a brushed-metal gradient through the type (bright highlight,
-   cool mid-greys, a second glint), lifted off the blue by a soft shadow. */
-const DASH_SILVER = {
-  backgroundImage:'linear-gradient(180deg, #FFFFFF 0%, #F3F5F9 38%, #DCE0E8 68%, #C4CAD5 100%)',
-  WebkitBackgroundClip:'text', backgroundClip:'text', WebkitTextFillColor:'transparent', color:'transparent',
-  filter:'drop-shadow(0 1px 2px rgba(10,20,90,.22))',
-};
-
 /* Live drag-to-reorder (Rearrange). While an item is dragged, the list already shows where it
    would land: the others slide aside (animated — FLIP on their layout positions) and the dragged one
    sits faded in its new place. Dropping keeps that order (onCommit(ids)); a drag that ends anywhere
@@ -477,59 +460,65 @@ function useLiveReorder(ids, onCommit){
   };
 }
 
-/* The KPI row (`items`: the slots shown, each with its level's context): the KPI pinned first (blue, twice as wide), then the others in their order — all the
-   same height; labels, figures and notes on the same lines across them. While rearranging
+/* The KPI row (`items`: the slots shown, each with its level's context): the KPI pinned first — half the
+   row, flat blue for money or violet for people, with a picture of its own (roleWidgets.jsx rdHeroParts) —,
+   then the others two by two, pastel. A number opens the list it counts (roleDashboards.jsx; 2026-12-23). While rearranging
    (`arrange`), the pinned card stays as it is — it can't move and nothing changes on it — and the
    other four drag among themselves (live, useLiveReorder); each has Pin as first. */
 function DashKpiRow({items, replay, arrange}){
   const pinned = items[0], others = items.slice(1);
   const live = useLiveReorder(others.map(x => x.key), (next) => arrange && arrange.onReorder(next));
   const byId = Object.fromEntries(others.map(x => [x.key, x]));
+  const drill = useDrill(), [box, first] = useRdFirst();
   // `x`: a slot — {key, def, ctx (its level's)}.
-  const card = (x, hero, props = {}) => {
+  const card = (x, hero, props = {}, at = 0, span = 1) => {
     const t = x.def, ctx = x.ctx;
     const ink = hero ? '#fff' : '#111113', v = t.read(ctx), movable = arrange && !hero, dragged = live.dragging === x.key;
+    // Blue for money, violet for people — flat; what the number opens (roleDashboards.jsx), and the first card's own picture (roleWidgets.jsx).
+    const money = t.kind === 'money', bg = hero ? RD_HERO_BG(t.id, t.kind, ctx.rd) : money ? RD.bluePale : RD.violetPale;
+    const goes = drill && !arrange ? rdKpiList(t.id) : null, open = goes ? () => drill.open(goes[0], goes[1], ctx.level) : null, parts = hero && !arrange && ctx.rd ? rdHeroParts(t.id, ctx.rd, drill) : {};
+    const figure = <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize: hero ? (t.kind === 'hours' ? 56 : 64) : t.kind === 'hours' ? 34 : 42, lineHeight:.95, color:ink, fontVariantNumeric:'tabular-nums', letterSpacing: hero ? -1.5 : -1, whiteSpace:'nowrap'}}>
+      {v == null ? '—' : t.kind === 'hours' ? fmtHours(v) : <CountUp value={v || 0} replay={replay} suffix={t.kind === 'percent' ? '%' : ''}/>}</span>;
+    const sub = t.sub ? t.sub(ctx) : money ? defaultCurrency() : '';
     return (
-      <div key={x.key} title={t.hint} {...props} style={{flex: hero ? '2 1 0' : '1 1 0', minWidth: hero ? 220 : 150, minHeight:240, borderRadius:22,
-        background: hero ? DASH_HERO_BG : '#fff', border:`1px solid ${hero ? DASH_BLUE : '#E4E4E7'}`, padding: hero ? '20px 24px 22px' : '20px 18px 22px',
-        display:'flex', flexDirection:'column', position:'relative', overflow:'hidden', isolation:'isolate',
-        cursor: movable ? 'grab' : 'default', opacity: dragged ? .4 : 1,
+      <div key={x.key} title={drill ? undefined : t.hint} {...props} {...(!hero && open ? rdTap(open, dashLabel(t, ctx.level)) : {})} className={`rd-tile ${hero ? 'rd-hero' : open ? 'rd-lift' : ''}`}
+        style={{gridColumn:`span ${span}`, minWidth:0, minHeight: hero ? 300 : 140, borderRadius:22,
+        background: bg, border:'1px solid transparent', padding: hero ? '20px 24px 22px' : '18px 20px 20px',
+        display:'flex', flexDirection:'column', color:ink,
+        cursor: movable ? 'grab' : !hero && open ? 'pointer' : 'default', opacity: dragged ? .4 : 1,
         outline: movable ? `2px dashed ${dragged ? T.attioBlue : T.borderStrong}` : 'none', outlineOffset: movable ? -6 : 0}}>
-        {hero && <>
-          <div aria-hidden="true" style={{position:'absolute', inset:0, backgroundImage:DASH_WARP, backgroundSize:'600px 600px', mixBlendMode:'soft-light', opacity:.35, zIndex:-1, pointerEvents:'none'}}/>
-          <div aria-hidden="true" style={{position:'absolute', inset:0, backgroundImage:DASH_GRAIN, backgroundSize:'200px 200px', mixBlendMode:'overlay', opacity:.5, zIndex:-1, pointerEvents:'none'}}/>
-        </>}
-        <span style={{display:'flex', alignItems:'flex-start', gap:8, fontSize: hero ? 14 : 13, fontWeight:500, color:ink, minWidth:0, lineHeight:'20px'}}>
-          <span style={{width:20, height:20, borderRadius:6, background: hero ? '#fff' : DASH_ICON_SOFT[0], display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
-            <Icon name={t.icon} size={11} color={hero ? DASH_BLUE : DASH_ICON_SOFT[1]}/>
-          </span>
-          {/* A label that doesn't fit wraps between words (the cards keep a minimum width; the row wraps instead). */}
+        <span data-tip={drill ? t.hint : undefined} style={{display:'flex', alignItems:'flex-start', gap:8, fontSize: hero ? 14 : 13, fontWeight:500, color:ink, minWidth:0, lineHeight:'20px', paddingRight: !hero && open ? 18 : 0}}>
+          {/* A label that doesn't fit wraps between words. */}
           <span style={{minWidth:0, overflowWrap:'normal', hyphens:'manual', flex:1}}>{dashLabel(t, ctx.level)}</span>
+          {parts.right}
           {movable && <Icon name="dragHandle" size={14} color={T.gray400}/>}
         </span>
+        {!hero && open && <RdArrow/>}
         {movable && (
           <button type="button" onClick={()=>arrange.onPin(x.key)}
             style={{alignSelf:'flex-start', marginTop:10, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8, padding:'5px 10px', fontSize:12, fontFamily:'inherit', color:T.attioText, cursor:'pointer'}}>
             Pin as first
           </button>
         )}
-        <div style={{marginTop:'auto', paddingTop:28}}>
-          <div style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize: t.kind === 'hours' ? (hero ? 44 : 32) : hero ? 56 : 42, lineHeight:.95, color:ink, fontVariantNumeric:'tabular-nums', letterSpacing: hero ? -1.5 : -1,
-            whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...(hero ? DASH_SILVER : {})}}>
-            {v == null ? '—' : t.kind === 'hours' ? fmtHours(v) : <CountUp value={v || 0} replay={replay} suffix={t.kind === 'percent' ? '%' : ''}/>}
+        {hero ? <>
+          <div style={{display:'flex', alignItems:'baseline', gap:10, flexWrap:'wrap', margin:'10px 0 16px', fontSize:14, ...(parts.body ? {} : {marginTop:'auto', marginBottom:0})}}>
+            {open ? <button type="button" className="rd-text" onClick={open} aria-label={dashLabel(t, ctx.level)}>{figure}</button> : figure}
+            {parts.unit !== undefined ? parts.unit : <span>{sub}</span>}
           </div>
-          <div style={{fontSize:10.5, fontWeight:800, color:ink, letterSpacing:.7, marginTop:9, textTransform:'uppercase', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>
-            {t.sub ? t.sub(ctx) : t.kind === 'money' ? defaultCurrency() : ''}
-          </div>
-        </div>
+          {parts.body && <div style={{marginTop:'auto', display:'flex', flexDirection:'column', minWidth:0}}>{parts.body}</div>}
+        </> : <div style={{marginTop:'auto', paddingTop:16, display:'flex', alignItems:'baseline', gap:8, minWidth:0}}>
+          {figure}<span style={{fontSize:12.5, color:'#4B4D58', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{sub}</span>
+        </div>}
       </div>
     );
   };
+  // The first card half the row; the others two by two beside it (one or two of them: one column; with three, the last is wide).
+  const rest = live.order.map(id => byId[id]).filter(Boolean), two = rest.length > 2;
   return (
-    // In a narrow window the cards wrap to another row rather than squeezing their labels.
-    <div ref={live.box} {...(arrange ? live.containerProps : {})} style={{position:'relative', display:'flex', flexWrap:'wrap', alignItems:'stretch', gap:14}}>
+    <div ref={(el) => { live.box.current = el; box.current = el; }} className={first} {...(arrange ? live.containerProps : {})} style={{position:'relative', display:'grid', gridTemplateColumns: rest.length ? 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))' : '1fr', gap:14}}>
       {pinned && card(pinned, true)}
-      {live.order.map(id => byId[id]).filter(Boolean).map((x, i) => card(x, false, {ref:live.register(x.key), ...(arrange ? live.itemProps(x.key) : {})}, i))}
+      {!!rest.length && <div style={{display:'grid', gridTemplateColumns: two ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)', gap:14}}>
+        {rest.map((x, i) => card(x, false, {ref:live.register(x.key), ...(arrange ? live.itemProps(x.key) : {})}, i, two && rest.length % 2 && i === rest.length - 1 ? 2 : 1))}</div>}
     </div>
   );
 }
@@ -765,7 +754,10 @@ function ViolationsValue({list, onOpen}){
    descending) on every column, and its pagination. Ten rows a page in a fixed-height body, so
    paging never resizes the dashboard; Speed's columns scroll sideways inside the card. */
 const FAME_PAGE = 10, FAME_ROW_H = 42;
-function FameTable({tab, rows, order, sort, onSort, onMove, onOpenUser, onOpenDeal, onOpenViolation}){
+// A person's figure opens the list it counts, narrowed to them (roleDashboards.jsx).
+const FAME_LISTS = {invoiced:['invoiced', {}], received:['received', {}], closed:['closed', {o:'deals'}], won:['closed', {o:'deals', out:'won'}], lost:['closed', {o:'deals', out:'lost'}], violations:['violations', {in:'1'}], contactToDeal:['velocity', {k:'0'}]};
+function FameTable({tab, rows, order, sort, onSort, onMove, onOpenUser, onOpenDeal, onOpenViolation, level}){
+  const drill = useDrill();
   const [hover, setHover] = React.useState(null);
   const byKey = Object.fromEntries(fameColumns(tab).map(c => [c.key, c]));
   const cols = order.map(k => byKey[k]).filter(Boolean);
@@ -801,7 +793,8 @@ function FameTable({tab, rows, order, sort, onSort, onMove, onOpenUser, onOpenDe
                 </span>
               ) : (
                 <span key={c.key} style={{fontSize:13, fontVariantNumeric:'tabular-nums', textAlign:'right', whiteSpace:'nowrap',
-                  fontWeight: sort.key === c.key ? 600 : 400, color: r[c.key] == null ? T.attioFaint : T.attioText}}>{c.render ? c.render(r, {openDeal:onOpenDeal, openViolation:onOpenViolation}) : c.fmt(r[c.key])}</span>
+                  fontWeight: sort.key === c.key ? 600 : 400, color: r[c.key] == null ? T.attioFaint : T.attioText}}>{drill && FAME_LISTS[c.key] && r[c.key] ? <button type="button" className={LINK_CLASS} onClick={()=>drill.open(FAME_LISTS[c.key][0], {...FAME_LISTS[c.key][1], who:String(r.id)}, level)} style={{border:'none', background:'transparent', padding:0, font:'inherit', color:'inherit', cursor:'pointer'}}>{c.fmt(r[c.key])}</button>
+                    : c.render ? c.render(r, {openDeal:onOpenDeal, openViolation:onOpenViolation}) : c.fmt(r[c.key])}</span>
               ))}
             </div>
           ))}
@@ -819,9 +812,9 @@ function FameTable({tab, rows, order, sort, onSort, onMove, onOpenUser, onOpenDe
    the company's sales professionals ranked, or the team's ranked among themselves — a ranking, so
    not offered at the Personal level (one's own row alone says nothing; 2026-11-17). */
 const KI_TABS = FAME_TABS.map(t => ({id:t.id, label:t.label}));
-function KeyIndicators({data, range, rangeKey, violations, onOpenUser, onOpenDeal, onOpenViolation, title = 'Key Indicator User'}){
+function KeyIndicators({data, range, rangeKey, violations, onOpenUser, onOpenDeal, onOpenViolation, level, title = 'Key Indicator User'}){
   // Revenue (cash) needs View Payment Terms; without it Volume leads.
-  const [tabId, setTabId] = React.useState(() => accountingViewAny() ? 'revenue' : 'volume');
+  const [tabId, setTabId] = React.useState(() => rdRoleOf() === 'Compliance' ? 'compliance' : accountingViewAny() ? 'revenue' : 'volume');   // Compliance's own dashboard opens on Compliance
   const [query, setQuery] = React.useState('');
   const [sorts, setSorts] = React.useState({});
   const [orders, setOrders] = React.useState({});
@@ -848,7 +841,7 @@ function KeyIndicators({data, range, rangeKey, violations, onOpenUser, onOpenDea
           {KI_TABS.filter(t => t.id !== 'revenue' || accountingViewAny()).map(t => <UtTab key={t.id} label={t.label} active={t.id === tabId} onClick={()=>setTabId(t.id)}/>)}
         </div>
         <FameTable tab={tab} rows={rows.slice((at - 1) * FAME_PAGE, at * FAME_PAGE)} order={order} sort={sort}
-          onSort={(s)=>setSorts(x => ({...x, [tabId]:s}))} onMove={move} onOpenUser={onOpenUser} onOpenDeal={onOpenDeal} onOpenViolation={onOpenViolation}/>
+          onSort={(s)=>setSorts(x => ({...x, [tabId]:s}))} onMove={move} onOpenUser={onOpenUser} onOpenDeal={onOpenDeal} onOpenViolation={onOpenViolation} level={level}/>
         {q && !rows.length && <div style={{fontSize:13, color:T.attioMuted, padding:'0 4px 12px'}}>No users match "{query.trim()}"</div>}
       </div>
       <Pagination page={at} totalPages={pages} onChange={setPage} totalRows={rows.length} noun="user"/>
@@ -902,7 +895,7 @@ function DashWidgetCard({title, right, children, icon}){
 }
 
 // Business Velocity: company-wide average durations for the range.
-function VelocityList({velocity}){
+function VelocityList({velocity, onOpen}){
   const rows = [
     // Contact to Deal only where the workspace has Contacts (not HOF Partners).
     ...(workspaceHasType('contacts') ? [{key:'contactToDeal', label:`Lead to ${dashDeal()}`, icon:'contacts', hint:`Average time from lead creation to ${dashDeal().toLowerCase()} creation`}] : []),
@@ -914,7 +907,7 @@ function VelocityList({velocity}){
   return (
     <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap:12}}>
       {rows.map(r => (
-        <div key={r.key} title={r.hint} style={{border:`1px solid ${T.attioLine}`, borderRadius:12, padding:'16px 18px', display:'flex', flexDirection:'column', gap:14}}>
+        <div key={r.key} {...(onOpen && velocity[r.key] != null ? {...rdTap(()=>onOpen(r.key), r.label), 'data-tip':r.hint} : {title:r.hint})} style={{cursor: onOpen && velocity[r.key] != null ? 'pointer' : 'default', border:`1px solid ${T.attioLine}`, borderRadius:12, padding:'16px 18px', display:'flex', flexDirection:'column', gap:14}}>
           <span style={{display:'flex', alignItems:'center', gap:10, fontSize:13, color:T.attioMuted}}>
             <span style={{width:28, height:28, borderRadius:8, background:T.headerBg, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
               <Icon name={r.icon} size={14} color={T.attioMuted}/>
@@ -929,7 +922,7 @@ function VelocityList({velocity}){
 
 /* Deal Won / Deal Lost: the deals that reached that outcome in the range (Actual Close Date) — the
    count, then each deal by name; picking one opens it. */
-function DealOutcomeList({deals, type, tone, range, now, onOpen}){
+function DealOutcomeList({deals, type, tone, range, now, onOpen, onAll}){
   const all = deals.filter(d => recordStageType('deals', d) === type).map(d => ({...d, at:dashTime(d.actualCloseDate) || d.stageEnteredAt})).filter(d => d.at != null && dashIn(d.at, range))
     .sort((a, b) => b.at - a.at);
   /* The count is the widget's level; the deals listed by name (and opened) only those the person may
@@ -938,7 +931,7 @@ function DealOutcomeList({deals, type, tone, range, now, onOpen}){
   const page = useDashList(list, d => d.name, `${range[0]}:${range[1]}`);
   return (<>
     <div style={{display:'flex', flexDirection:'column', paddingBottom:4}}>
-      <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize:44, lineHeight:1, color: all.length ? tone : T.attioFaint, padding:'4px 0 14px', fontVariantNumeric:'tabular-nums'}}>{all.length}</span>
+      <div style={{padding:'4px 0 14px'}}><RdFigure v={all.length} color={all.length ? tone : T.attioFaint} onClick={all.length ? onAll : null} label={`${all.length} ${dashDeals().toLowerCase()} ${type}`}/></div>
       {page.long && <div style={{paddingBottom:12}}><DashSearch value={page.query} onChange={page.setQuery} placeholder={`Search ${dashDeals().toLowerCase()}`}/></div>}
       {page.rows.map(d => (
         <div key={d.id} style={{display:'flex', alignItems:'center', gap:10, minHeight:44, borderTop:`1px solid ${T.attioLine}`}}>
@@ -1028,16 +1021,16 @@ function DashTimeClock({hub}){
 const DASH_WIDGET_DEFS = [
   {id:'keyIndicatorUser', label:'Key Indicator User', labels:{team:'Team Key Indicators'}, width:2, levels:['team', 'company'],
     render:(c) => <KeyIndicators title={c.title} data={c.data}
-      range={c.range} rangeKey={c.rangeKey} violations={c.violations} onOpenUser={c.onOpenUser} onOpenDeal={c.onOpenDeal} onOpenViolation={c.onOpenViolation}/>},
+      range={c.range} rangeKey={c.rangeKey} violations={c.violations} onOpenUser={c.onOpenUser} onOpenDeal={c.onOpenDeal} onOpenViolation={c.onOpenViolation} level={c.level}/>},
   {id:'tasks', label:'Total Tasks', labels:{personal:'My Tasks'}, width:1, levels:['personal'], render:(c) => <DueTasksWidget hub={c.hub} title={c.title}/>},
   // My Day (myDay.jsx): one sales professional's day — To Contact, Follow-ups, Contacted. It stands in for My Tasks (DASH_ALTERNATES).
   {id:'myDay', label:'My Day', labels:{personal:'My Day'}, width:2, levels:['personal'], render:(c) => <MyDayWidget hub={c.hub} title={c.title}/>},
   {id:'businessVelocity', label:'Business Velocity', labels:{personal:'My Velocity'}, width:1,
-    render:(c) => <DashWidgetCard title={c.title}><VelocityList velocity={companyVelocity(c.data, c.range)}/></DashWidgetCard>},
+    render:(c) => <DashWidgetCard title={c.title}><RdDrillCtx.Consumer>{(drill) => <VelocityList velocity={companyVelocity(c.data, c.range)} onOpen={drill && ((k) => drill.open('velocity', {k:String(RD_VELOCITY.indexOf(k))}, c.level))}/>}</RdDrillCtx.Consumer></DashWidgetCard>},
   {id:'dealWon', get label(){ return `${typeSingular('deals', 'Deal')} Won`; }, width:1,
-    render:(c) => <DashWidgetCard title={c.title}><DealOutcomeList deals={c.deals} type="won" tone={T.good} range={c.range} now={new Date(c.data.now)} onOpen={c.onOpenDeal}/></DashWidgetCard>},
+    render:(c) => <DashWidgetCard title={c.title}><DealOutcomeList deals={c.deals} type="won" tone={RD.greenText} range={c.range} now={new Date(c.data.now)} onOpen={c.onPeekDeal ? (d)=>c.onPeekDeal(d, 'won', c.level) : c.onOpenDeal} onAll={c.onDeals && (()=>c.onDeals('won', c.level))}/></DashWidgetCard>},
   {id:'dealLost', get label(){ return `${typeSingular('deals', 'Deal')} Lost`; }, width:1,
-    render:(c) => <DashWidgetCard title={c.title}><DealOutcomeList deals={c.deals} type="lost" tone={T.red} range={c.range} now={new Date(c.data.now)} onOpen={c.onOpenDeal}/></DashWidgetCard>},
+    render:(c) => <DashWidgetCard title={c.title}><DealOutcomeList deals={c.deals} type="lost" tone={RD.redText} range={c.range} now={new Date(c.data.now)} onOpen={c.onPeekDeal ? (d)=>c.onPeekDeal(d, 'lost', c.level) : c.onOpenDeal} onAll={c.onDeals && (()=>c.onDeals('lost', c.level))}/></DashWidgetCard>},
   // Goals (goals.jsx): Cash Received against the targets — needs View Payment Terms, as the cash KPIs.
   {id:'goals', label:'Goals', labels:{team:'Team Goals', personal:'My Goals'}, width:1, can:() => accountingViewAny(),
     render:(c) => <GoalsWidget title={c.title} data={c.data} settings={c.settings} rangeId={c.rangeId} onOpenUser={c.onOpenUser} level={c.level} userId={c.userId} teamId={c.teamId}/>},
@@ -1086,6 +1079,8 @@ const dashOfferLevels = (list) => DASH_LEVELS_WIDE.filter(l => list.some(sl => d
 const DASH_DEFAULT_PERIOD = 'month';
 const dashPeriodOf = (raw) => raw && DASH_PERIODS.some(p => p.id === raw.period) ? raw.period : DASH_DEFAULT_PERIOD;
 function dashDefaultConfig(offer){
+  const role = rdDefaultLayout(offer);   // the role's own (roleWidgets.jsx RD_LAYOUTS)
+  if(role) return role;
   const lead = dashOfferLevels(offer.widgets)[0] || dashOfferLevels(offer.kpis)[0] || 'personal';
   const first = DASH_KPI_DEFAULTS.map(id => dashSlot(lead, id)).filter(sl => offer.kpis.includes(sl)), kpis = first.length ? first : offer.kpis.slice(0, DASH_KPI_MAX_OTHERS + 1);
   const shown = [];
@@ -1096,7 +1091,7 @@ function dashDefaultConfig(offer){
     widgets:[...shown.map(id => ({id, hidden:false})), ...offer.widgets.filter(sl => !shown.includes(sl)).map(id => ({id, hidden:true}))], period:DASH_DEFAULT_PERIOD};
 }
 function normalizeDashConfig(raw, offer = dashOffer()){
-  if(!raw) return dashDefaultConfig(offer);
+  if(!raw || !Object.keys(raw).length) return dashDefaultConfig(offer);
   // Saved before levels: what joined shown then (Goals) still does, and it gains the Time Clock.
   const legacy = ![raw.prominent, ...(raw.kpis || []), ...(raw.widgets || []).map(w => w.id)].some(x => String(x || '').includes('/'));
   /* The KPI pinned first — where the person isn't offered it (a layout published for them by someone
@@ -1247,7 +1242,7 @@ function AllKpisPanel({ctxOf, offer, level: start, filter: initial, onClose}){
   const [filter, setFilter] = React.useState(initial);
   const levels = dashOfferLevels(offer.kpis);
   const [picked, setPicked] = React.useState(start);
-  const level = levels.includes(picked) ? picked : levels[0], ctx = ctxOf(level);
+  const level = levels.includes(picked) ? picked : levels[0], ctx = ctxOf(level), drill = useDrill();
   const at = {...ctx, range:dashRangeOf(filter, new Date(ctx.data.now))};
   const cell = {padding:'10px 20px', fontSize:13, borderTop:`1px solid ${T.attioLine}`};
   return (
@@ -1273,7 +1268,7 @@ function AllKpisPanel({ctxOf, offer, level: start, filter: initial, onClose}){
                 {list.map(k => (
                   <tr key={k.id} title={k.hint}>
                     <td style={{...cell, color:T.attioText}}>{dashLabel(k, level)}</td>
-                    <td style={{...cell, color:T.attioText, fontWeight:500, textAlign:'right', whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{fmtKpiValue(k, k.read(at))}</td>
+                    <td style={{...cell, color:T.attioText, fontWeight:500, textAlign:'right', whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{drill && rdKpiList(k.id) ? <button type="button" className={LINK_CLASS} onClick={()=>{ onClose(); drill.open(...rdKpiList(k.id), level, filter); }} style={{border:'none', background:'transparent', padding:0, font:'inherit', color:'inherit', cursor:'pointer'}}>{fmtKpiValue(k, k.read(at))}</button> : fmtKpiValue(k, k.read(at))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1499,6 +1494,7 @@ function UserPinModal({pool, pinned, onApply, onClose}){
    Day's Layout Settings. */
 /* `preview` (Settings → Layout Settings' Preview, 2026-12-21): the page drawn with that layout — the
    Dashboard's at the previewer's own levels, My Day's as saved — without its Layout Settings. */
+const DASH_SCROLL = {};   // where the Dashboard and My Day were scrolled to
 function DashboardPage({part, preview}){
   const mode = part === 'day' ? 'day' : 'full';
   const today = new Date();
@@ -1511,6 +1507,18 @@ function DashboardPage({part, preview}){
   const [allKpisOpen, setAllKpisOpen] = React.useState(false);
   const [arranging, setArranging] = React.useState(null);   // the configuration being rearranged, or null
   const [user, setUser] = React.useState(null);     // the sales professional whose profile is open
+  /* The list or the glance open over the dashboard (roleDashboards.jsx), as the address has it. Opening a
+     list or a glance is a step of its own (Back returns); narrowing a list or going to the next record isn't. */
+  const startSub = useRouteInitial('sub'), startDrill = preview ? null : rdParse(startSub);
+  const [sub, setSub] = React.useState(() => startDrill ? startSub : null), drill = rdParse(sub), steps = React.useRef([]), listed = React.useRef(null), filterSet = React.useRef(false);
+  if(!filterSet.current){ filterSet.current = true; if(startDrill && startDrill.period){ const f = rdPeriodFilter(startDrill.period, filter); if(f !== filter) setFilter(f); } }
+  const isStep = (a, b) => { const x = rdParse(a), y = rdParse(b); return !!y && (!x || x.q !== y.q || x.level !== y.level || (!x.row && !!y.row)); };
+  useRouteParam('sub', sub, {off:!!preview, isDefault:!sub, push:isStep, apply:(v) => { const d = rdParse(v); while(steps.current.length && steps.current[steps.current.length - 1] !== (d ? v : null)) steps.current.pop(); steps.current.pop(); if(d && d.period) setFilter(f => rdPeriodFilter(d.period, f)); setSub(d ? v : null); }});
+  const go = (d) => { const next = rdFormat(d); if(isStep(sub, next)) steps.current.push(sub); setSub(next); };
+  // One step out: the browser's own Back where that's where it leads, so the way back never grows.
+  const out = (d) => { const to = rdFormat(d), st = steps.current; if(st.length && st[st.length - 1] === to) window.history.back(); else setSub(to); };
+  const drillApi = {open:(q, a, level, f) => { if(f) setFilter(f); listed.current = null; go({q, level, a:a || {}, period: RD_LISTS[q].period && !(a && a.from) ? rdPeriodText(f || filter) : null, row:null}); },
+    glance:(row, level, q, a) => { listed.current = null; go({q:null, level, a:{...(a || {}), g:q}, row:row.id}); }};
   const deals = (hub && hub.records && hub.records.deals) || [];
   const data = useDashBusinessData(hub, true);
   const openDeal = (d) => hub && hub.openRecord('deals', d.id, 'panel');
@@ -1518,7 +1526,7 @@ function DashboardPage({part, preview}){
   const wf = useWorkflowEngineCtx();
   const violations = wf ? openViolations(wf, () => true).map(p => {
     const object = recordObjectOf(p.dealId), rec = (((hub && hub.records) || {})[object] || []).find(r => r.id === p.dealId);
-    return {id:p.id, object, recordName: rec ? rec.name : p.dealName, rule:violationRule(wf.data, p), owner: rec ? userLabel(rec.owner) : '', at:new Date(p.createdAt).getTime()};
+    return {id:p.id, object, recordId:p.dealId, recordName: rec ? rec.name : p.dealName, rule:violationRule(wf.data, p), owner: rec ? userLabel(rec.owner) : '', at:new Date(p.createdAt).getTime()};
   }) : [];
   const openViolation = (v) => hub && hub.openViolation(v.object, v.id);
   const range = dashRangeOf(filter, new Date(data.now));
@@ -1548,8 +1556,12 @@ function DashboardPage({part, preview}){
   const records = (hub && hub.records) || {};
   const scopes = React.useMemo(() => Object.fromEntries(DASH_LEVEL_IDS.map(l => [l, dashLevelScope({data, records, deals, users}, l, teamId)])),
     [data, records.contacts, records.deals, records.customers, users, teamId, me && me.id, me && me.teamId]);
-  const pageCtx = {hub, data, range, rangeKey:range.join('-'), rangeId:filter.id, records, deals, violations, users, settings:(hub && hub.data) || {}, onOpenUser:setUser, onOpenDeal:openDeal, onOpenViolation:openViolation};
-  const ctxOf = (level) => ({...pageCtx, ...scopes[level]});
+  const pageCtx = {hub, data, range, rangeKey:range.join('-'), rangeId:filter.id, records, deals, violations, users, settings:(hub && hub.data) || {}, onOpenUser:setUser, onOpenDeal:openDeal, onOpenViolation:openViolation,
+    ...(preview ? {} : {onDeals:(out, level) => drillApi.open('closed', {o:'deals', out}, level), onPeekDeal:(d, out, level) => drillApi.glance({id:`deals:${d.id}`}, level, 'closed', {o:'deals', out})})};
+  // Each level's lists (roleDashboards.jsx), kept while nothing they read changes.
+  const ix = hub ? rdIndex(hub) : null, seenViolations = violations.map(v => v.id).join();
+  const rd = React.useMemo(() => ix ? Object.fromEntries(DASH_LEVEL_IDS.map(l => [l, rdContext({hub, settings:hub.data, users, violations, range, rangeId:filter.id, filter}, scopes[l])])) : {}, [ix, scopes, seenViolations, range.join('-'), filter.id, hub && hub.data]);
+  const ctxOf = (level) => ({...pageCtx, ...scopes[level], rd:rd[level]});
   const lead = config.prominent ? dashSlotOf(config.prominent).level : dashOfferLevels(offer.widgets)[0] || 'personal';
   const kpiItems = [config.prominent, ...config.kpis].filter(Boolean).map(key => { const sl = dashSlotOf(key), def = dashKpiDef(sl.id);
     return dashKpiVisible(def) ? {key, def, ctx:ctxOf(sl.level)} : null; }).filter(Boolean);
@@ -1579,8 +1591,21 @@ function DashboardPage({part, preview}){
     const moved = new Set(ids); let k = 0;
     return {...c, widgets:c.widgets.map(w => { if(!moved.has(w.id)) return w; const id = ids[k++]; return c.widgets.find(x => x.id === id); })};
   })};
-  return (
-    <div style={{flex:1, minHeight:0, overflowY:'auto', ...WORKFLOW_CANVAS}}>
+  // Back from a list, the dashboard is where it was left.
+  const page = React.useRef(null), listOpen = !!(drill && drill.q), wasOpen = React.useRef(listOpen);
+  React.useLayoutEffect(() => { if(wasOpen.current && !listOpen && page.current){ const to = DASH_SCROLL[mode] || 0; page.current.scrollTop = to; requestAnimationFrame(() => { if(page.current) page.current.scrollTop = to; }); } wasOpen.current = listOpen; }, [listOpen]);
+  // The list or glance in the address: its rows, the record in the glance and what opens from it.
+  const open = drill && rd[drill.level] ? {...drill, c:rd[drill.level]} : null, listQ = open && (open.q || open.a.g), listA = open ? (({g, ...a}) => a)(open.a) : {};
+  const rows = open && listQ && RD_LISTS[listQ] ? listed.current || rdRun(open.c, listQ, listA).rows.filter(x => x.o && recordSeen(x.o, x.rid)) : [];
+  const row = open && open.row ? rows.find(x => x.id === open.row) || (() => { const x = open.c.ix.byId.get(open.row); return x && recordSeen(x.o, x.rid) ? x : null; })() : null;
+  const openFull = () => { LIST_WALK[row.o] = [...new Set(rows.filter(x => x.o === row.o).map(x => x.rid))]; hub.openRecord(row.o, row.rid, 'full'); };
+  return (<RdDrillCtx.Provider value={preview || arranging ? null : drillApi}>
+    {open && open.q && <RdListPage key={`${open.q}|${open.level}`} drill={{...open, a:listA}} c={open.c} filter={filter} backTo={mode === 'day' ? 'My Day' : 'Dashboard'} onBack={()=>out(null)}
+      setFilter={(f)=>{ setFilter(f); setSub(rdFormat({...drill, period:rdPeriodText(f)})); }} onNarrow={(a)=>{ listed.current = null; setSub(rdFormat({...drill, a})); }}
+      onGlance={(x, list)=>{ if(!x.o){ setUser(x.name); return; } listed.current = list; go({...drill, row:x.id}); }}/>}
+    {row && <RdGlance row={row} list={rows} c={open.c} tone={listQ ? rdOf(RD_LISTS[listQ].tone, listA) : 'people'} why={listQ && RD_LISTS[listQ].why && rows.includes(row) ? RD_LISTS[listQ].why(row) : null}
+      onStep={(x)=>x && setSub(rdFormat({...drill, row:x.id}))} onClose={()=>out(drill.q ? {...drill, row:null} : null)} onOpen={openFull}/>}
+    <div ref={page} onScroll={(e)=>{ if(e.currentTarget.offsetParent !== null) DASH_SCROLL[mode] = e.currentTarget.scrollTop; }} style={{flex:1, minHeight:0, overflowY:'auto', ...WORKFLOW_CANVAS, ...(open && open.q ? {display:'none'} : {})}}>
       <div style={{maxWidth:1280, margin:'0 auto', padding:'36px 56px 56px', display:'flex', flexDirection:'column', gap:28}}>
         {<div style={{display:'flex', alignItems:'flex-end', gap:16, flexWrap:'wrap'}}>
           <div style={{flex:1, minWidth:200}}>
@@ -1628,10 +1653,10 @@ function DashboardPage({part, preview}){
         onApply={(c)=>layoutEd.apply(normalizeDashConfig(c, offer))} layoutBar={layoutEd.picker} footerLeft={layoutEd.footerLeft}
         onRearrange={(c)=>{ setArrangeTarget(layoutEd.target); layoutEd.close(); setView('kpis'); setArranging(normalizeDashConfig(c, offer)); }}/>}
       {layoutEd.modals}
-      {user && <OwnerProfilePanel key={user} name={user} fixed onClose={()=>setUser(null)}/>}
       {stub && <StubPanel title={stub} onClose={()=>setStub(null)}/>}
     </div>
-  );
+    {user && <OwnerProfilePanel key={user} name={user} fixed onClose={()=>setUser(null)}/>}
+  </RdDrillCtx.Provider>);
 }
 
 /* Settings → Layout Settings (2026-12-21): the Dashboard's shared layouts — the one for Everyone and

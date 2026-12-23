@@ -241,6 +241,7 @@ const MYDAY_OUT_OF = {connected:'calls', qualified:'connected', quotes:'qualifie
 const MYDAY_METRIC_MARKS = {calls:{name:'call', color:'#2F6BFF'}, connected:{name:'user', color:'#0EA5A4'}, qualified:{name:'target', color:'#7C5CFC'}, quotes:{name:'quote', color:'#E8912D'}, won:{name:'deals', color:'#12A150'}};
 const MYDAY_KPI_MARK = {name:'gauge', color:'#8B8D98'};
 function MyDayCounts({hub, me, shown}){
+  const drill = useDrill();   // each number opens the calls, quotes or deals it counts (roleDashboards.jsx)
   const counts = React.useMemo(() => myDayCounts(hub, me), [hub.activities, hub.quotes, hub.records, me.id]);
   const target = Number(((typeof activityGoalTarget === 'function' && activityGoalTarget(hub.data, {level:'user', id:me.id})) || {}).calls) || 0;
   // The person's own KPIs, for today (dashboard.jsx DASH_KPI_DEFS at the Personal level).
@@ -270,7 +271,7 @@ function MyDayCounts({hub, me, shown}){
                   </span>
                   {m.text != null ? <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:30, lineHeight:'38px', fontWeight:600, color:T.attioText, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{m.text}</span>
                     : <span style={{display:'flex', alignItems:'baseline', gap:8, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>
-                        <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:38, lineHeight:1, fontWeight:600, color: done ? T.good : T.attioText}}><CountUp value={m.value}/></span>
+                        <span style={{fontFamily:DASH_FIGURE_FONT, fontSize:38, lineHeight:1, fontWeight:600, color: done ? T.good : T.attioText}}>{drill && m.value > 0 && m.id.startsWith('day:') ? <button type="button" className="rd-text" aria-label={`${m.label} ${m.value}`} onClick={()=>drill.open('trail', {k:String(MYDAY_METRICS.findIndex(x => `day:${x.id}` === m.id))}, 'personal')}><CountUp value={m.value}/></button> : <CountUp value={m.value}/>}</span>
                         {m.of > 0 && <span style={{fontSize:15, fontWeight:500, color:T.gray600}}>of {m.of.toLocaleString('en-US')}</span>}
                       </span>}
                   {m.text == null && m.of > 0 && <span role="progressbar" aria-valuemin={0} aria-valuemax={m.of} aria-valuenow={Math.min(m.value, m.of)} aria-label={`${m.label}: ${m.value} of ${m.of}`}
@@ -762,7 +763,14 @@ const myDayKpiCatalog = () => DASH_KPI_DEFS.filter(k => dashLevelsOf(k).includes
 const myDayWidgetCatalog = () => [MYDAY_WORK_TRAIL, ...MYDAY_WIDGETS,
   ...DASH_WIDGET_DEFS.filter(w => dashLevelsOf(w).includes('personal') && !['timeClock', 'myDay'].includes(w.id) && dashWidgetVisible(w)).map(w => ({id:`dash:${w.id}`, label:dashLabel(w, 'personal'), width:w.width, hidden:true}))];
 const myDayKpiOffer = () => myDayKpiCatalog().map(k => k.id).filter(id => myDayKpiCan(id));
+/* A layout saved before the roles had theirs (2026-12-23) with nothing changed in it — the old default,
+   applied as it was — says nothing of its own: the role's shows. */
+const MYDAY_OLD_SHOWN = 'workTrail timeClock myDay calendar commission noResponse payments';
+const myDayOldDefault = (raw) => raw.v === 2 && !(raw.kpis || []).length && !(raw.widgets || []).some(w => w.id === 'dash:openDeals') && (raw.widgets || []).filter(w => !w.hidden && w.id !== 'myCases').map(w => w.id).join(' ') === MYDAY_OLD_SHOWN;
 function myDayConfig(raw, kpiOffer, widgetOffer){
+  // Nothing laid out yet: the role's own (roleWidgets.jsx) — a case manager's or a sales professional's.
+  const role = raw && Object.keys(raw).length && !myDayOldDefault(raw) ? null : rdMyDayLayout(kpiOffer, widgetOffer);
+  if(role) return role;
   const old = raw && raw.v !== 2 && Array.isArray(raw.kpis) ? raw.kpis : null;
   const kpis = (old ? old.filter(id => id.startsWith('kpi:')).map(id => dashSlot('personal', id.slice(4))) : (raw && Array.isArray(raw.kpis) ? raw.kpis : []))
     .filter((id, i, list) => kpiOffer.includes(id) && list.indexOf(id) === i).slice(0, MYDAY_KPI_MAX);

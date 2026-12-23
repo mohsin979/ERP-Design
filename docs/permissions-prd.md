@@ -206,6 +206,8 @@ Per report: **View · Download & Export · Send · Share**, grouped as Leads, De
   - Names and click-through appear only for records the person may view; the rest show as "n deals you can't view".
   - A colleague's statistics need the Team or Company level.
 - **My Day:** a toggle, then ticks for the KPIs and widgets it may show. **My Cases** (a case manager's to-dos and the customers that need them) is off unless it was ticked; only the Case Manager preset has it.
+- **Lists behind the numbers:** a number on the Dashboard or My Day opens the list it counts. The number counts everything at its level; the list names, and opens, only the records the person may view and says how many more there are. Money lists need Payment Plans → View, as the cash KPIs do.
+- **Layout to start with:** someone with no layout of their own and none published for them sees their role's (Super Admin, Head SP, Team Lead SP, Head CM, Compliance on the Dashboard; Sales Professional and Case Manager on My Day), of what their ticks give them.
 - **Home page:** My Day for whoever has My Cases; else the Dashboard, else My Day.
 - **Tools pages** (Calls, Tasks, Emails, Meetings, Notes, Quotes, Invoices, Documents) open on the record type the person has the most access to: the widest View, Create, Edit and Delete on the records themselves. A Case Manager and Head CM: Customers. Two or more types alike (every other preset): All.
 

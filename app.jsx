@@ -791,7 +791,9 @@ function App(){
     // Call Reviews' Type by role (2026-12-18; usersTeams.jsx CALL_REVIEW_PRESET_SCOPES), once, in the sample CRM — the presets and everyone on them.
     const staff4 = SEED && loaded.callReviewScopes !== 1 ? withCallReviewPresetScopes(staff3) : staff3;
     // The Case Manager's My Day (2026-12-23; myCases.jsx), once, in the sample CRM — the preset and everyone on it.
-    const staff = SEED && loaded.caseManagerMyDay !== 1 ? withCaseManagerMyDay(staff4) : staff4;
+    const staff5 = SEED && loaded.caseManagerMyDay !== 1 ? withCaseManagerMyDay(staff4) : staff4;
+    // A Head of Sales and a Head of Cases for the Persona Switcher (2026-12-23; roleWidgets.jsx), once, in the sample CRM.
+    const staff = SEED && loaded.rolePersonas !== 1 ? withRolePersonas(staff5) : staff5;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -803,7 +805,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -1243,7 +1245,7 @@ function App(){
     if(contacts.some(differs)) setContacts(cs => cs.map(c => differs(c) ? {...c, ...next(c)} : c));
   }, [contacts, deals, customers, contactActivities, dealActivities, customerActivities]);
   // Overview Layout Settings per record type — pinned Highlights and Snapshots (overviewSettings.jsx).
-  const [overviewSettings, setOverviewSettings] = usePersistedState('overviewSettings', {}, withTabOrderV2);
+  const [overviewSettings, setOverviewSettings] = usePersistedState('overviewSettings', {}, (o) => SEED ? withRoleLayouts(withTabOrderV2(o)) : withTabOrderV2(o));
   // Layouts published for Teams & People, and each person's own record layout (layouts.jsx).
   const [layouts, setLayouts] = usePersistedState('layouts', {});
   // …and Mustafa's saved dashboard layout, once with it: the Time Clock first, My Day beside it.

@@ -1367,8 +1367,10 @@ function withSessionMember(people, session, preset = SUPER_ADMIN){
 /* Two employees since 2026-12-23 (Mohsin): the Sales Professional (Mustafa) and the Case Manager (Ahsan
    Iqbal, with sample cases of their own — myCases.jsx myCasesSamples). `short`: on the header's button;
    `page`: where switching to them opens (else the page that was open). */
-const PERSONAS = [{id:'waleed-bin-zaman', role:'Manager', name:'Waleed'}, {id:'ali-noor', role:'Team Lead', name:'Ali'}, {id:'mustafa', role:'Employee, Sales Professional', short:'Sales Professional', name:'Mustafa'},
-  {id:'ahsan-iqbal', role:'Employee, Case Manager', short:'Case Manager', name:'Ahsan', page:'myDay'}];
+/* Every role since 2026-12-23 (Mohsin: "the same persona switchers … see the different personas"), each
+   opening on its own dashboard: Omar and Nadia are sample users added for it (roleWidgets.jsx withRolePersonas). */
+const PERSONAS = [{id:'waleed-bin-zaman', role:'Super Admin', name:'Waleed', page:'dashboard'}, {id:'omar-siddiq', role:'Head of Sales', name:'Omar', page:'dashboard'}, {id:'ali-noor', role:'Team Lead', name:'Ali', page:'dashboard'},
+  {id:'mustafa', role:'Sales Professional', name:'Mustafa', page:'myDay'}, {id:'nadia-hussain', role:'Head of Cases', name:'Nadia', page:'dashboard'}, {id:'ahsan-iqbal', role:'Case Manager', name:'Ahsan', page:'myDay'}, {id:'abeera-rahim', role:'Compliance', name:'Abeera', page:'dashboard'}];
 const MOCK_PERSONAS_VERSION = 2;
 /* The Migration branch's eight presets (2026-12-01; migrationPresets.js — docs/permissions-prd.md):
    once, the sample CRM (Migration) takes them in place of the starting ones, and each user moves to
