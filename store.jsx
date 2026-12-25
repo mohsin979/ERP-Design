@@ -22,6 +22,10 @@
    `fresh(key)` reads one value again (something another tab saved). On its first run with SQLite,
    what this browser had saved comes along (localStorage is left as it was).
 
+   In localStorage a long value is kept packed (packText): a browser allows about 5 million
+   characters for everything, and one branch with the sample data is more than that. It's packed
+   and unpacked right here, so nothing else knows; a value saved before, unpacked, is read as it is.
+
    A value saved unchanged isn't written again. Saving can't go wrong silently:
      Another tab — when another tab (or, with SQLite, another browser) saves data this page holds,
        this page's copy is out of date: it stops saving that data (it would overwrite the newer
@@ -30,6 +34,59 @@
      A failed save (no server, storage full) is tried again until it goes through; the app says
        so (`hof-erp-save-failed`, then `hof-erp-save-ok`).
    A form's inbox, a document's signing inbox and a quote's view inbox take other pages' writes by design, so they're left out of this. */
+/* A long text packed into a shorter one, and back: what repeats is written once and pointed at
+   (LZ77 over its UTF-8 bytes), then the bytes go 15 bits to a character, all of them plain ones.
+   The sample data comes to less than a tenth. A short text stays as it is, and one with half a
+   character in it (UTF-8 can't hold that; JSON never has one). */
+const PACKED = '\u0001packed1:', PACK_FROM = 20000, PACK_MIN = 6, PACK_BITS = 17;
+function packText(text){
+  if(text.length < PACK_FROM || /\p{Cs}/u.test(text)) return text;
+  const src = new TextEncoder().encode(text), n = src.length;
+  let out = new Uint8Array(Math.max(1024, n >> 1)), o = 0;
+  const room = (k) => { if(o + k > out.length){ const b = new Uint8Array(Math.max(out.length * 2, o + k)); b.set(out); out = b; } };
+  const num = (v) => { while(v > 127){ out[o++] = (v & 127) | 128; v >>>= 7; } out[o++] = v; };
+  const seen = new Int32Array(1 << PACK_BITS).fill(-1);
+  const hash = (i) => (Math.imul(src[i] | src[i+1] << 8 | src[i+2] << 16 | src[i+3] << 24, 2654435761) ^ Math.imul(src[i+4] | src[i+5] << 8, 1540483477)) >>> (32 - PACK_BITS);
+  // One step: the bytes written as they are since `from`, then how many repeat and from how far back (0: none, the end).
+  const step = (from, to, len, back) => { room(to - from + 20); num(to - from); out.set(src.subarray(from, to), o); o += to - from; num(len); if(len) num(back); };
+  let i = 0, from = 0;
+  while(i + PACK_MIN <= n){
+    const h = hash(i), at = seen[h]; seen[h] = i;
+    let len = 0;
+    if(at >= 0) while(i + len < n && src[at + len] === src[i + len]) len++;
+    if(len < PACK_MIN){ i++; continue; }
+    step(from, i, len, i - at);
+    const end = i + len;
+    for(let k = i + 1; k < end && k + PACK_MIN <= n; k += 2) seen[hash(k)] = k;
+    i = from = end;
+  }
+  step(from, n, 0);
+  const chars = new Uint16Array(Math.ceil(o * 8 / 15));
+  let c = 0, bits = 0, held = 0;
+  for(let k = 0; k < o; k++){ held = held << 8 | out[k]; bits += 8; if(bits >= 15){ bits -= 15; chars[c++] = (held >>> bits) + 32; held &= (1 << bits) - 1; } }
+  if(bits) chars[c++] = (held << (15 - bits)) + 32;
+  const parts = [`${PACKED}${n}:${o}:`];
+  for(let k = 0; k < c; k += 8192) parts.push(String.fromCharCode.apply(null, chars.subarray(k, Math.min(c, k + 8192))));
+  const packed = parts.join('');
+  return packed.length < text.length ? packed : text;
+}
+function unpackText(text){
+  if(!text || !text.startsWith(PACKED)) return text;
+  const a = text.indexOf(':', PACKED.length), b = text.indexOf(':', a + 1);
+  const n = +text.slice(PACKED.length, a), m = +text.slice(a + 1, b), src = new Uint8Array(m), out = new Uint8Array(n);
+  for(let k = b + 1, s = 0, bits = 0, held = 0; s < m; k++){ held = held << 15 | (text.charCodeAt(k) - 32); bits += 15; while(bits >= 8 && s < m){ bits -= 8; src[s++] = held >>> bits; held &= (1 << bits) - 1; } }
+  let i = 0, o = 0;
+  const num = () => { let v = 0, sh = 0, x; do { x = src[i++]; v |= (x & 127) << sh; sh += 7; } while(x & 128); return v; };
+  while(i < m){
+    const plain = num(); out.set(src.subarray(i, i + plain), o); o += plain; i += plain;
+    const len = num(); if(!len) break;
+    const at = o - num();
+    if(at + len <= o) out.copyWithin(o, at, at + len); else for(let k = 0; k < len; k++) out[o + k] = out[at + k];
+    o += len;
+  }
+  return new TextDecoder().decode(out);
+}
+
 const DB = (() => {
   const ls = window.localStorage;
   const http = (method, url, body, async) => { const x = new XMLHttpRequest(); x.open(method, url, async); x.setRequestHeader('Content-Type', 'text/plain;charset=utf-8'); return [x, () => x.send(body == null ? null : body)]; };
@@ -55,23 +112,29 @@ const DB = (() => {
   } catch(e){}
   if(!cache){
     const waiting = new Map();   // key → the value still to be written (a failed save tries again)
+    // Each long value as it's kept (packed) with its text, so one unchanged isn't unpacked or packed again.
+    const known = new Map();
+    const read = (k) => { const kept = ls.getItem(k); if(!kept || !kept.startsWith(PACKED)) return kept;
+      const x = known.get(k); if(x && x.kept === kept) return x.text;
+      const text = unpackText(kept); known.set(k, {kept, text}); return text; };
+    const put = (k, text) => { const kept = packText(text); ls.setItem(k, kept); if(kept !== text) known.set(k, {kept, text}); else known.delete(k); };
     const write = (k) => {
       if(!waiting.has(k)) return;
       if(frozen(k)) return void waiting.delete(k);
-      try { ls.setItem(k, waiting.get(k)); waiting.delete(k); worked(); announce(k); }
+      try { put(k, waiting.get(k)); waiting.delete(k); worked(); announce(k); }
       catch(e){ failed(); setTimeout(() => write(k), 10000); }
     };
     return {sqlite:false,
-      getItem:(k) => { hold(k); return ls.getItem(k); },
-      setItem:(k, v) => { v = String(v); hold(k); if(frozen(k) || (!waiting.has(k) && ls.getItem(k) === v)) return;
+      getItem:(k) => { hold(k); return read(k); },
+      setItem:(k, v) => { v = String(v); hold(k); if(frozen(k) || (!waiting.has(k) && read(k) === v)) return;
         const again = waiting.has(k); waiting.set(k, v); if(!again) write(k); },
-      removeItem:(k) => { if(!frozen(k)){ waiting.delete(k); ls.removeItem(k); } },
-      keys:() => Object.keys(ls), flush(){}, fresh:(k) => ls.getItem(k), isStale:() => stale};
+      removeItem:(k) => { if(!frozen(k)){ waiting.delete(k); known.delete(k); ls.removeItem(k); } },
+      keys:() => Object.keys(ls), flush(){}, fresh:(k) => read(k), isStale:() => stale};
   }
   const IMPORTED = 'meta:imported-localstorage';
   if(!(IMPORTED in cache)){
     const take = {};
-    try { Object.keys(ls).filter(k => /^hof-erp/.test(k) && !(k in cache)).forEach(k => { take[k] = ls.getItem(k); }); } catch(e){}
+    try { Object.keys(ls).filter(k => /^hof-erp/.test(k) && !(k in cache)).forEach(k => { take[k] = unpackText(ls.getItem(k)); }); } catch(e){}
     take[IMPORTED] = new Date().toISOString();
     try { const [, go] = http('POST', '/api/kv', JSON.stringify(take), false); go(); Object.assign(cache, take); } catch(e){ console.warn('HOF ERP: could not bring saved data into SQLite', e); }
   }

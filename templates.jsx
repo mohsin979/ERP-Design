@@ -335,7 +335,7 @@ function EnrollmentPanel({entry, seq, onClose, onExit, onSave, zIndex}){
       onSave={(email)=>{ setEdits(x => ({...x, [edited.id]:{title:email.subject, html:email.html}})); setEditing(null); }}/>}
     {resending && <EmailComposer key={resending.id} object={entry.object} id={entry.record.id} resend={resending} title="Resend Email" placement="fixed" zIndex={(zIndex || 80) + 5} onClose={()=>setResending(null)}/>}
     {deleting && ReactDOM.createPortal(<div style={{position:'relative', zIndex:200}}>
-      <DeleteConfirmModal contactName={entry.record.name} noun={recNoun} paid={recordHasPayments(entry.object, entry.record.id)} onCancel={()=>setDeleting(false)}
+      <DeleteConfirmModal contactName={entry.record.name} noun={recNoun} paid={recordHasPayments(entry.object, entry.record.id)} plans={{object:entry.object, ids:[entry.record.id]}} onCancel={()=>setDeleting(false)}
         onConfirm={()=>{ setDeleting(false); hub.deleteRecord(entry.object, entry.record.id); hub.toast(`${recNoun} deleted`); onClose(); }}/>
     </div>, document.body)}
   </>);
@@ -822,7 +822,7 @@ function BuiltTemplatesTab({kit, data, setData, say, flushTop}){
         overlay={creating ? <Builder template={{templates:all, onSave:create}} onClose={()=>setCreating(false)}/>
           : edited ? <Builder key={edited.id} onClose={()=>setEditing(null)} template={{initial:edited, templates:all,
               onSave:(vals)=>publish(edited, (where) => { setList(ts => ts.map(t => t.id === edited.id ? {...t, ...vals, ...where, installments:undefined} : t)); setEditing(null); say('Template published'); })}}/>
-          : open && <DetailPanel title={open.name} width={PANEL_DOC} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
+          : open && <DetailPanel title={open.name} width={PANEL_DOC} switcher={switcherOf(list.map(t => ({id:t.id, name:t.name, meta:t.code, words:t.code})), open.id, kit.plural, setOpenId)} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
           fields={[['Code', open.code], ...kit.fields(open), ['Published For', publishedForLabel(open, data)], ['Created', fmtQuoteDate(open.createdAt)], ['Created By', creatorOf(open)]]}>
             {kit.preview(open)}
         </DetailPanel>}/>
@@ -998,7 +998,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
             overlay={form ? (form.kind === 'templates'
                 ? <TemplateFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} folders={folders} defaultFolder={folder === 'all' || folder === 'none' ? null : folder} onCancel={()=>setForm(null)} onSave={save}/>
                 : <SequenceFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} templates={templates} onCancel={()=>setForm(null)} onSave={save}/>)
-              : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)}
+              : open && <DetailPanel title={open.name} switcher={switcherOf(list.map(x => ({id:x.id, name:x.name, sub:isT ? x.subject : plural(x.emails.length, 'email')})), open.id, isT ? 'Email Templates' : 'Email Sequences', setOpenId)} onClose={()=>setOpenId(null)}
               menuItems={[...(can('edit', open) ? [{label:`Edit ${Noun}`, onClick:()=>setForm({kind:tab, initial:open})}] : []),
                 ...(isT && folders.length && can('edit', open) ? [{label:'Move to Folder', onClick:()=>setMoving({ids:[open.id], to:open.folderId && folders.some(f => f.id === open.folderId) ? open.folderId : 'none'})}] : []),
                 ...(!isT && can('create') ? [{label:'Clone Sequence', onClick:()=>clone(open)}] : []),
@@ -1006,7 +1006,7 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
               fields={[...(isT ? [['Subject', open.subject], ['Email Format', emailFormatLabel(templateContentOf(open).format)], ['Published For', publishedForLabel(open, data)]] : [['Emails', String(open.emails.length)], ['Published For', publishedForLabel(open, data)]]),
                 ...(isT && folders.length ? [['Folder', folderName(open.folderId) || '—']] : []),
                 ['Used By', usage(tab, open.id).length ? usage(tab, open.id).join(', ') : 'Not used'], ['Created By', creatorOf(open)]]}>
-                {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailPreview content={templateContentOf(open)} previewAs/></div>
+                {isT ? <div style={{display:'flex', flexDirection:'column', gap:8}}><EmailPreview key={open.id} content={templateContentOf(open)} previewAs/></div>
                   : <ol style={{margin:0, padding:0, listStyle:'none', display:'flex', flexDirection:'column', gap:10}}>
                       {open.emails.map((e, i) => (
                         <li key={i} style={{display:'flex', gap:10, alignItems:'baseline'}}>

@@ -115,7 +115,7 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
     let lastOut = null;
     [...((activities.deals || {})[d.id] || [])].sort((a, b) => dashTime(a.at) - dashTime(b.at)).forEach(a => {
       const t = dashTime(a.at);
-      const out = (a.type === 'email' && a.direction === 'sent') || (a.type === 'call' && a.direction === 'outbound');
+      const out = (a.type === 'email' && a.direction === 'sent' && !emailInternal(a)) || (a.type === 'call' && a.direction === 'outbound');
       const reply = (a.type === 'email' && a.direction === 'received') || (a.type === 'call' && a.direction === 'inbound');
       if(reply && lastOut != null && t > lastOut && t - lastOut < 14 * DASH_DAY){ p.ev.responses.push({at:t, hours:(t - lastOut) / 36e5}); lastOut = null; }
       if(out) lastOut = t;
@@ -132,7 +132,7 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
   const planById = new Map(accounting.map(sched => [sched.id, sched]));
   const issuedAt = new Map();   // a payment's invoice: when it was issued (Invoice to Cash)
   invoices.forEach(v => {
-    const sched = planById.get(v.planId), p = sched && person(ownerOf.get(String(sched.recordId))), at = dashDayTime(v.issueDate, 10);
+    const sched = planById.get(v.planId), p = sched && (v.status !== 'issued' || ownerOf.has(String(sched.recordId))) && person(ownerOf.get(String(sched.recordId))), at = dashDayTime(v.issueDate, 10);
     if(v.status !== 'archived') issuedAt.set(`${v.planId}|${v.instId}`, at);
     if(!p || at == null || (v.status === 'archived' && v.archivedReason !== 'partial')) return;
     p.ev.invoices.push({at, amount:toDefaultCurrency(v.status === 'archived' ? v.received || 0 : v.amount, v.currency)});
@@ -141,7 +141,8 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
     const p = person(ownerOf.get(String(sched.recordId))); if(!p) return;
     // A Lost or Postponed deal's installments aren't expected cash, nor a frozen plan's: left out of the forecast.
     const deal = sched.object === 'deals' && dealById.get(sched.recordId);
-    const forecast = !sched.frozen && (!deal || (recordStageType('deals', deal) !== 'lost' && !dealPostponed(deal)));
+    const forecast = !sched.frozen && ownerOf.has(String(sched.recordId)) && (   // nor a deleted record's (invoices.jsx recordStands)
+      !deal || (recordStageType('deals', deal) !== 'lost' && !dealPostponed(deal)));
     // Every amount in the default currency (Settings' exchange rates), so the totals add up.
     const cur = scheduleCurrency(sched), dflt = (n) => toDefaultCurrency(n, cur);
     (sched.installments || []).forEach(i => {
@@ -281,7 +282,7 @@ function DateFilter({value, onChange}){
   );
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
-      <div role="radiogroup" aria-label="Date range" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
+      <div role="radiogroup" data-hof-seg="" aria-label="Date range" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
         {DASH_FILTERS.map(seg)}
       </div>
       {value.id === 'custom' && (
@@ -477,12 +478,12 @@ function DashKpiRow({items, replay, arrange}){
     // Blue for money, violet for people — flat; what the number opens (roleDashboards.jsx), and the first card's own picture (roleWidgets.jsx).
     const money = t.kind === 'money', bg = hero ? RD_HERO_BG(t.id, t.kind, ctx.rd) : money ? RD.bluePale : RD.violetPale;
     const goes = drill && !arrange ? rdKpiList(t.id) : null, open = goes ? () => drill.open(goes[0], goes[1], ctx.level) : null, parts = hero && !arrange && ctx.rd ? rdHeroParts(t.id, ctx.rd, drill) : {};
-    const figure = <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize: hero ? (t.kind === 'hours' ? 56 : 64) : t.kind === 'hours' ? 34 : 42, lineHeight:.95, color:ink, fontVariantNumeric:'tabular-nums', letterSpacing: hero ? -1.5 : -1, whiteSpace:'nowrap'}}>
+    const figure = <span style={{fontFamily:DASH_FIGURE_FONT, fontWeight:700, fontSize: LOOK_ON ? (hero ? (t.kind === 'hours' ? 42 : 48) : t.kind === 'hours' ? 28 : 34) : hero ? (t.kind === 'hours' ? 56 : 64) : t.kind === 'hours' ? 34 : 42, lineHeight:.95, color:ink, fontVariantNumeric:'tabular-nums', letterSpacing: hero ? -1.5 : -1, whiteSpace:'nowrap'}}>
       {v == null ? '—' : t.kind === 'hours' ? fmtHours(v) : <CountUp value={v || 0} replay={replay} suffix={t.kind === 'percent' ? '%' : ''}/>}</span>;
     const sub = t.sub ? t.sub(ctx) : money ? defaultCurrency() : '';
     return (
       <div key={x.key} title={drill ? undefined : t.hint} {...props} {...(!hero && open ? rdTap(open, dashLabel(t, ctx.level)) : {})} className={`rd-tile ${hero ? 'rd-hero' : open ? 'rd-lift' : ''}`}
-        style={{gridColumn:`span ${span}`, minWidth:0, minHeight: hero ? 300 : 140, borderRadius:22,
+        style={{gridColumn:`span ${span}`, minWidth:0, minHeight: LOOK_ON ? (hero ? 226 : 106) : hero ? 300 : 140, borderRadius: LOOK_ON ? 18 : 22,
         background: bg, border:'1px solid transparent', padding: hero ? '20px 24px 22px' : '18px 20px 20px',
         display:'flex', flexDirection:'column', color:ink,
         cursor: movable ? 'grab' : !hero && open ? 'pointer' : 'default', opacity: dragged ? .4 : 1,
@@ -540,23 +541,23 @@ function SpringAsk({onAsk, placeholder = 'Ask Spring what’s wrong and what can
   const send = () => { if(!ready) return; onAsk(text.trim(), files); setText(''); setFiles([]); };
   return (
     <div onClick={()=>ref.current && ref.current.focus()} data-no-dictation="1" style={{background:'#fff', borderRadius:18, border:`1px solid ${focus ? '#C9CCD3' : T.borderStrong}`,
-      boxShadow: focus ? '0 0 0 4px rgba(58,91,249,.08), 0 8px 24px rgba(16,24,40,.06)' : '0 2px 10px rgba(16,24,40,.04)', padding:'18px 20px 12px', cursor:'text',
+      boxShadow: focus ? '0 0 0 4px rgba(58,91,249,.08), 0 8px 24px rgba(16,24,40,.06)' : '0 2px 10px rgba(16,24,40,.04)', padding: LOOK_ON ? '14px 14px 10px 16px' : '18px 20px 12px', cursor:'text',
       transition:'border-color var(--hof-fast) var(--hof-out), box-shadow var(--hof-fast) var(--hof-out)'}}>
       <div style={{display:'flex', alignItems:'flex-start', gap:12}}>
-        <span style={{width:28, height:28, borderRadius:8, border:`1px solid ${T.borderStrong}`, background:'#fff', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, marginTop:1}}>
-          <img src="assets/brand/spring-logo.svg" alt="Spring" width={18} height={9} style={{display:'block'}}/>
-        </span>
+        <span style={{display:'flex', flexShrink:0, paddingTop:10}}><SpringMark w={22}/></span>
         <textarea ref={ref} rows={2} value={text} onChange={e=>setText(e.target.value)} onFocus={()=>setFocus(true)} onBlur={()=>setFocus(false)}
           onKeyDown={e=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); } }}
           placeholder={placeholder} aria-label="Ask Spring"
           style={{flex:1, minWidth:0, border:'none', outline:'none', resize:'none', background:'transparent', fontFamily:'inherit', fontSize:15, lineHeight:1.55, color:T.attioText, padding:'4px 0', minHeight:52}}/>
       </div>
-      <div style={{paddingTop:10, marginTop:8, borderTop:`1px solid ${T.border}`}}>
+      <div style={LOOK_ON ? {marginTop:2} : {paddingTop:10, marginTop:8, borderTop:`1px solid ${T.border}`}}>
         <SpringControls blue voice={voice} files={files} setFiles={setFiles} ready={ready} onSend={send}/>
       </div>
     </div>
   );
 }
+
+SpringAsk.hofKeepSize = true;   // the compact look (look.jsx) leaves Spring's box its size
 
 /* KPIs / Graph — the view switcher (top right): icon segments, the active one filled. */
 function DashViewSwitch({value, onChange}){
@@ -564,7 +565,7 @@ function DashViewSwitch({value, onChange}){
   const row = React.useRef(null);
   usePillSlide(row, value);   // the selected segment's ground glides (motion.jsx)
   return (
-    <div ref={row} role="radiogroup" aria-label="Dashboard view" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
+    <div ref={row} role="radiogroup" data-hof-seg="" aria-label="Dashboard view" style={{display:'inline-flex', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', background:'#fff', flexShrink:0}}>
       {opts.map(o => {
         const on = value === o.id;
         return (
@@ -881,7 +882,7 @@ const dashNoMatch = (query) => <div style={{fontSize:13, color:T.attioMuted, pad
 // `icon` ({name, color}): the widget's mark before its title — its icon in its colour on a soft tint of it (My Day's widgets).
 function DashWidgetCard({title, right, children, icon}){
   return (
-    <section style={{...dashCard, borderRadius:22, padding:'20px 22px 22px', display:'flex', flexDirection:'column', gap:14, minWidth:0}}>
+    <section style={{...dashCard, borderRadius: LOOK_ON ? 18 : 22, padding:'20px 22px 22px', display:'flex', flexDirection:'column', gap:14, minWidth:0}}>
       <div style={{display:'flex', alignItems:'center', gap:10, minHeight:32, flexWrap:'wrap'}}>
         {/* The dashboard's icons are black on a quiet grey ground — no colour (Mohsin 2026-11-23; a mark's `color` isn't read). */}
         {icon && <span aria-hidden="true" style={{width:30, height:30, borderRadius:10, flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
@@ -1605,20 +1606,20 @@ function DashboardPage({part, preview}){
       onGlance={(x, list)=>{ if(!x.o){ setUser(x.name); return; } listed.current = list; go({...drill, row:x.id}); }}/>}
     {row && <RdGlance row={row} list={rows} c={open.c} tone={listQ ? rdOf(RD_LISTS[listQ].tone, listA) : 'people'} why={listQ && RD_LISTS[listQ].why && rows.includes(row) ? RD_LISTS[listQ].why(row) : null}
       onStep={(x)=>x && setSub(rdFormat({...drill, row:x.id}))} onClose={()=>out(drill.q ? {...drill, row:null} : null)} onOpen={openFull}/>}
-    <div ref={page} onScroll={(e)=>{ if(e.currentTarget.offsetParent !== null) DASH_SCROLL[mode] = e.currentTarget.scrollTop; }} style={{flex:1, minHeight:0, overflowY:'auto', ...WORKFLOW_CANVAS, ...(open && open.q ? {display:'none'} : {})}}>
-      <div style={{maxWidth:1280, margin:'0 auto', padding:'36px 56px 56px', display:'flex', flexDirection:'column', gap:28}}>
+    <div ref={page} onScroll={(e)=>{ if(e.currentTarget.offsetParent !== null) DASH_SCROLL[mode] = e.currentTarget.scrollTop; }} style={{flex:1, minHeight:0, overflowY:'auto', ...WORKFLOW_CANVAS, ...(LOOK_ON ? {backgroundImage:'none'} : {}), ...(open && open.q ? {display:'none'} : {})}}>
+      <div style={{maxWidth:1280, margin:'0 auto', padding: LOOK_ON ? '28px 44px 48px' : '36px 56px 56px', display:'flex', flexDirection:'column', gap: LOOK_ON ? 20 : 28}}>
         {<div style={{display:'flex', alignItems:'flex-end', gap:16, flexWrap:'wrap'}}>
-          <div style={{flex:1, minWidth:200}}>
-            <div style={{fontSize:15, color:T.gray600}}>{dashGreeting(today)},</div>
-            <div style={{fontSize:32, fontWeight:600, color:T.attioText, letterSpacing:-.5, marginTop:4}}>{firstName}</div>
+          <div style={{flex:1, minWidth:200, ...(LOOK_ON ? {display:'flex', alignItems:'baseline', gap:7, alignSelf:'center'} : {})}}>
+            <div style={LOOK_ON ? {fontSize:22, fontWeight:500, letterSpacing:-.4, color:T.gray600} : {fontSize:15, color:T.gray600}}>{dashGreeting(today)},</div>
+            <div style={{fontSize: LOOK_ON ? 22 : 32, fontWeight:600, color:T.attioText, letterSpacing: LOOK_ON ? -.4 : -.5, marginTop: LOOK_ON ? 0 : 4}}>{firstName}</div>
           </div>
           {/* My Day: Call Next Lead, on the greeting's right (myDay.jsx) — it calls To Contact's next lead, so only with the My Day widget (not a case manager's). */}
           {mode === 'day' && (preview || myDayWidgetCan('myDay')) && <MyDayCallNext hub={hub}/>}
         </div>}
         {/* Ask Spring under the greeting; a separator, 30px either side, before the dashboard's controls. */}
-        <div style={{display:'flex', flexDirection:'column', gap:30}}>
+        <div style={{display:'flex', flexDirection:'column', gap: LOOK_ON ? 20 : 30}}>
           {springCan('dashboard') && <SpringAsk onAsk={(q, files)=>openSpring(q, files)}/>}
-          {mode === 'full' && <div role="separator" style={{height:1, background:T.borderStrong}}/>}
+          {mode === 'full' && !LOOK_ON && <div role="separator" style={{height:1, background:T.borderStrong}}/>}
         {mode !== 'day' && <div style={{display:'flex', flexDirection:'column', gap:16}}>
           {/* The date filter on the left; Layout Settings and the KPIs / Graph switcher on the right of the same row. */}
           <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>

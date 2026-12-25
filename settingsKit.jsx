@@ -67,7 +67,7 @@ function SettingsModalShell({title, sections, order, onReorder, section, onSecti
   const root = React.useRef(null);
   useExitGhost(root, [{opacity:1}, {opacity:0}], 140);
   return (
-    <div ref={root} style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
+    <div ref={root} data-hof-window="" style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
       <div className="hof-backdrop-in" onClick={onClose} style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
       <div className="hof-card-in" style={{
         // Same box as Table Settings: 900 wide, and the height that modal settles at (its

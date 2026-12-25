@@ -461,7 +461,6 @@ function ListToolPage({pageId}){
     if(action.kind === 'meeting') return setAdding('Schedule Meeting');
     setSpringTask({title:action.title, taskType:'To-do'}); setAdding('Task'); };
   const pick = (what) => {
-    if(what === 'Start Meeting') return setStub('Start Meeting');   // a live meeting: not defined yet
     setCompose(null); setAdding(null); setMeetingOn(null); setSpringTask(null);
     if(what === 'Email') return setCompose({object: hubObjects().includes(scope) ? scope : hubObjects().includes(feed) ? feed : undefined});
     setAdding(what);
@@ -525,7 +524,7 @@ function ListToolPage({pageId}){
             return !ok.length ? <StModal title={`Can't Delete ${emails ? 'Emails' : recordWords.many}`} cancelLabel="Close" onCancel={()=>setBulkDelete(null)}>
                 <div style={{fontSize:13, color:T.gray600, lineHeight:1.5}}>None of the selected {plural} can be deleted.</div>
               </StModal>
-              : <BulkDeleteModal kept={!emails} count={ok.length} noun={noun} plural={plural} skipped={(emails ? pickedList : pickedRecords).length - may.length}
+              : <BulkDeleteModal kept={!emails} plans={!emails && ok.every(e => e.object === ok[0].object) ? {object:ok[0].object, ids:ok.map(e => e.record.id)} : undefined} count={ok.length} noun={noun} plural={plural} skipped={(emails ? pickedList : pickedRecords).length - may.length}
                 note={paid ? `${bulkPlural(paid, noun, plural)} with payments recorded will be kept.` : ''} onCancel={()=>setBulkDelete(null)} onConfirm={confirmBulkDelete}/>;
           })()}
           {spring && pickedList.length > 0 && <SpringNotesPanel items={pickedList} onClose={()=>setSpring(false)} onRun={runSpring} onSource={(act)=>openAct(act)}/>}
@@ -581,7 +580,7 @@ function TaskCard({e, onOpen, onDragStart, dragging, showAssignee}){
         {row('Due Date', a.due ? fmtTaskDue(a) : '', isOverdue(a) ? T.red : null)}
         {isOverdue(a) && <div style={{fontSize:12, color:T.red, textAlign:'right', marginTop:-4}}>Due date passed</div>}
         {time && row('Time Allowed', time.label, time.over ? T.red : T.attioMuted)}
-        {row('Assigned To', a.assignee)}
+        {row('Assigned To', a.assignee && <PersonLink name={a.assignee}/>)}
       </div>
       <div style={{borderTop:`1px solid ${T.attioLine}`}}>
         <button type="button" aria-expanded={open} onClick={ev=>{ ev.stopPropagation(); setOpen(o => !o); }}
@@ -590,9 +589,9 @@ function TaskCard({e, onOpen, onDragStart, dragging, showAssignee}){
           <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)', flexShrink:0}}/>Details
         </button>
         <Collapse open={open}><div style={{padding:'2px 16px 16px', display:'flex', flexDirection:'column', gap:10}}>
-          {row('Record', e.record.name)}
+          {row('Record', <span onMouseDown={ev=>ev.stopPropagation()} style={{display:'flex', minWidth:0}}><HubRecordLink object={e.object} id={e.recordId ?? e.record.id} name={e.record.name}/></span>)}
           {row('Record Type', HUB_NOUN[e.object])}
-          {row('Assigned By', byName(a))}
+          {row('Assigned By', byName(a) && <PersonLink name={byName(a)}/>)}
           {row('Created Date', fmtActDate(new Date(a.at)))}
         </div></Collapse>
       </div>
@@ -620,16 +619,19 @@ function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
     if(isPastDue(e.act)) return setRescheduling({e, date:'', time:'', status:state});
     onUpdate(e, withTaskStart(e.act, {status:state}));   // into In Progress for the first time: started now
   };
+  // Each status's own quiet ground and dot, as a pipeline's columns (board.jsx STATUS_TONES, 2026-12-25).
+  const toneOf = (k) => LOOK_ON ? STATUS_TONES[{inProgress:'blue', onHold:'orange', overdue:'red', completed:'green'}[k] || 'grey'] : null;
   const rs = rescheduling, rsDue = rs && rs.date ? taskDueValue(rs.date, rs.time) : null, rsOk = !!rsDue && !isPastDue(rsDue);
   return (
-    <div style={{flex:1, minWidth:0, overflowX:'auto', overflowY:'hidden', background:T.headerBg, display:'flex', gap:12, padding:16}}>
+    <div style={{flex:1, minWidth:0, overflowX:'auto', overflowY:'hidden', background: LOOK_ON ? '#fff' : T.headerBg, display:'flex', gap:12, padding:16}}>
       {TASK_STATES.map(st => {
         const col = ordered(entries.filter(e => taskState(e.act) === st.key)), canDrop = st.key !== 'overdue';
         return (
           <div key={st.key} onDragOver={ev=>{ if(!canDrop) return; ev.preventDefault(); if(over !== st.key) setOver(st.key); }} onDragLeave={()=>setOver(o => o === st.key ? null : o)} onDrop={()=>drop(st.key)}
-            style={{flex:'1 0 260px', minWidth:0, display:'flex', flexDirection:'column', minHeight:0, borderRadius:12, background: over === st.key ? '#EEF2FB' : '#F4F5F7',
-              border:`1px solid ${over === st.key ? T.attioBlue : T.attioLine}`}}>
+            style={{flex:'1 0 260px', minWidth:0, display:'flex', flexDirection:'column', minHeight:0, borderRadius:12, background: over === st.key ? '#EEF2FB' : toneOf(st.key) ? toneOf(st.key).ground : '#F4F5F7',
+              border:`1px solid ${over === st.key ? T.attioBlue : LOOK_ON ? 'transparent' : T.attioLine}`}}>
             <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 14px 8px'}}>
+              {toneOf(st.key) && <span aria-hidden="true" style={{width:7, height:7, borderRadius:9999, background:toneOf(st.key).dot, flexShrink:0}}/>}
               <span style={{fontSize:13, fontWeight:600, color: st.key === 'overdue' ? T.red : T.attioText}}>{st.label}</span>
               <span style={{fontSize:12, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{col.length}</span>
             </div>

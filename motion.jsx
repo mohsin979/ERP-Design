@@ -48,7 +48,7 @@ if(!document.getElementById('hof-motion-css')){
     `[data-hof-glide]>*{transition-property:color!important}[data-hof-glide-on]{background-color:transparent!important;box-shadow:none!important}`,
     // Separate pills (slidePill below): the picked one looks unpicked under the ground passing over it.
     `[data-hof-slide]>*{transition:none!important}[data-hof-slide-on]{background:var(--hof-slide-bg)!important;color:var(--hof-slide-fg)!important;border-color:var(--hof-slide-line)!important}`,
-    `[role="tab"] svg,[role="radio"] svg,[data-tab-on] svg,.hof-tab svg{transition:fill var(--hof-fast) var(--hof-out)}`,
+    `[role="tab"] svg,[role="radio"] svg,[data-tab-on] svg,.hof-tab svg{transition:fill var(--hof-fast) var(--hof-out),stroke var(--hof-fast) var(--hof-out)}`,
     `.hof-tab,.hof-tab span{transition:background-color var(--hof-fast) var(--hof-out),color var(--hof-fast) var(--hof-out)}`,
     `.hof-stable{display:inline-grid;justify-items:center}.hof-stable::after{content:attr(data-label);font-weight:600;height:0;visibility:hidden;overflow:hidden;pointer-events:none}`,
     // Hover colours fade instead of snapping (an inline transition of the element's own wins).
@@ -61,6 +61,9 @@ if(!document.getElementById('hof-motion-css')){
     // Surfaces arriving.
     `@keyframes hof-fade-in{from{opacity:0}}.hof-fade-in{animation:hof-fade-in var(--hof-fast) var(--hof-out)}.hof-fade-in-slow{animation:hof-fade-in 160ms var(--hof-out)}`,
     `@keyframes hof-panel-in{from{transform:translateX(100%)}}.hof-panel-in{animation:hof-panel-in 240ms var(--hof-out)}`,
+    /* A window opened inside a record lives in the record's layer (z70), under the header (z85): while one is
+       open the header steps under that layer, so the window covers the whole screen (2026-12-25). */
+    `body:has([data-hof-window]) :is([data-hof-topbar],[data-hof-springdock]){z-index:1!important}`,
     `@keyframes hof-backdrop-in{from{opacity:0}}.hof-backdrop-in{animation:hof-backdrop-in 180ms var(--hof-out)}`,
     `@keyframes hof-card-in{from{opacity:0;transform:scale(.96)}}.hof-card-in{animation:hof-card-in 180ms var(--hof-out)}`,
     `@keyframes hof-menu-in{from{opacity:0;transform:translateY(-4px) scale(.98)}}.hof-menu-in{transform-origin:top center;animation:hof-menu-in 140ms var(--hof-out)}`,

@@ -255,11 +255,26 @@ function DetailMoreMenu({items}){
   const footer = React.useContext(DetailFooterCtx);   // in the panel's footer: the menu opens upwards
   const del = useActivityDelete();
   const [confirm, setConfirm] = React.useState(null);   // the Delete item being confirmed
-  const run = (it) => { if(it.deleteAct && del) return setConfirm(it); it.onClick(); };
+  const hub = useRecordHub(), [reassign, setReassign] = React.useState(null);   // {item, to}
+  // The record the activity is on: the open one's, else (Tools pages) found by the activity.
+  const ra = useRecordAccess();
+  const onOf = (a) => ra ? {object:ra.object, id:ra.record.id} : (f => f && {object:f.object, id:f.recordId})(hub && hubFindActivity(hub, a.id));
+  const run = (it) => { if(it.deleteAct && del) return setConfirm(it);
+    if(it.copy != null) return copyText(it.copy).then(ok => hub && hub.toast(ok ? `${it.noun} copied` : 'Copy failed'));
+    if(it.profileOf){ const on = onOf(it.profileOf); return on && hub.runProfile(on.object, on.id); }
+    if(it.reassign) return setReassign({item:it, to:it.reassign.value || ''});
+    it.onClick(); };
+  // Run Customer Profile: only where the record has a person, for someone who may fill in answers.
+  items = items.filter(it => !it.profileOf || (hub && hub.runProfile && profileEditAny() && (on => on && hubProfileHolder(hub, on.object, on.id))(onOf(it.profileOf))));
+  if(!items.length) return null;
   return (<>
     {confirm && <StModal title={confirm.label} primary={confirm.label} danger onCancel={()=>setConfirm(null)}
       onSubmit={()=>{ const it = confirm; setConfirm(null); del(it.deleteAct); }}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>It will be removed from the record. This can't be undone.{meetingStillAhead(confirm.deleteAct) ? ' Everyone in the meeting will get an email that it’s cancelled.' : ''}</div>
+    </StModal>}
+    {reassign && <StModal title="Reassign Task" primary="Reassign Task" width={424} canSubmit={!!reassign.to && reassign.to !== reassign.item.reassign.value} onCancel={()=>setReassign(null)}
+      onSubmit={()=>{ const {item, to} = reassign; setReassign(null); item.reassign.save(to); if(hub) hub.toast(`Task reassigned to ${to}`); }}>
+      <div><label style={fieldLabel}>Assigned To<Req/></label><Select value={reassign.to} options={reassign.item.reassign.options} placeholder="Select person" onChange={(v)=>v && setReassign(x => ({...x, to:v}))}/></div>
     </StModal>}
     <div style={{position:'relative'}}>
       {/* The ⋯ every other menu uses: a plain 28px trigger, items without icons. */}
@@ -276,12 +291,16 @@ function DetailMoreMenu({items}){
 const pinItem = (a, onUpdate) => a.pinned
   ? {label:'Unpin Activity', onClick:()=>onUpdate(a.id, {pinned:false})}
   : {label:'Pin Activity',   onClick:()=>onUpdate(a.id, {pinned:true})};
+// A text as it's copied: its paragraphs and list items on lines of their own.
+const copyLines = (v) => { const s = String(v || ''); if(!/<[a-z][\s\S]*>/i.test(s)) return s.trim();
+  const d = document.createElement('div'); d.innerHTML = sanitizeRichText(s).replace(/<\/(p|li|div|h\d)>|<br\s*\/?>/gi, (m) => `${m}\n`);
+  return d.textContent.replace(/\n{3,}/g, '\n\n').trim(); };
 const stubItem = (label, onStub, icon, danger) => ({label, icon, danger, onClick:()=>onStub(label)});
 /* One arrangement for every activity's ⋯ menu: the type's own actions, then
-   Run Customer Profile (where offered), Pin / Unpin, and Delete last. Only Pin works yet. */
+   Run Customer Profile (where offered: notes and emails), Pin / Unpin, and Delete last. */
 const detailMenu = ({a, onUpdate, onStub, own = [], runProfile = false, deleteLabel = null}) => [
   ...own,
-  ...(runProfile ? [stubItem('Run Customer Profile', onStub, 'profile')] : []),
+  ...(runProfile ? [{label:'Run Customer Profile', profileOf:a}] : []),
   pinItem(a, onUpdate),
   // Delete asks first, then removes the activity from its record (ActivityDeleteCtx).
   ...(deleteLabel ? [{...stubItem(deleteLabel, onStub, 'trash', true), deleteAct:a}] : []),
@@ -298,7 +317,7 @@ function ActivityEditBar({a, onEdit, menu}){
   const ra = useRecordAccess();
   const canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit'), canDelete = !ra || activityCan(ra.object, ra.record, a, 'delete');
   // Pin / Unpin changes the activity: Edit, as its Edit button (2026-12-01, the audit).
-  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^(Pin|Unpin) Activity/.test(it.label)));
+  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^((Pin|Unpin) Activity|Reassign Task)/.test(it.label)));
   return (<>
     {canEdit && onEdit && headerBtn('Edit', onEdit)}
     {items.length > 0 && <DetailMoreMenu items={items}/>}
@@ -471,7 +490,7 @@ function NoteDetail({a, contact, calls, onUpdate, onStub, across}){
   const dirty = !richIsEmpty(text) && (sanitizeRichText(text) !== sanitizeRichText(richHtmlOf(a.body || '')) || noteType !== noteTypeOf(a));
   return (
     <DetailFrame editing={editing} head={detailHead(a, contact, across)} actions={editing ? saveBar(cancel, save, dirty)
-      : activityEditBar(a, ()=>setEditing(true), detailMenu({a, onUpdate, onStub, own:[stubItem('Copy Note', onStub, 'copy')], runProfile:true, deleteLabel:'Delete Note'}))}>
+      : activityEditBar(a, ()=>setEditing(true), detailMenu({a, onUpdate, onStub, own:[{label:'Copy Note', copy:copyLines(a.body), noun:'Note'}], runProfile:true, deleteLabel:'Delete Note'}))}>
       <div style={{display:'flex', flexDirection:'column', gap:12}}>
         {!editing && <NoteTypeTag a={a}/>}
         {/* A HubSpot note keeps its type. */}
@@ -578,11 +597,15 @@ function ActivityNotes({a, contact, notes, link, onUpdate, onAdd, own}){
 const meetingHref = (url) => /^https?:\/\//i.test(url) ? url : `https://${url}`;
 
 /* A Call back request's date and time (Log Call, a call log's edit, a workflow's Log Call): both asked, and still to come. */
-function CallBackFields({value, onChange}){
+// `stacked` (a workflow's Log Call, 2026-12-25): the labels above their fields, as that form's others; the date and time side by side.
+const StackedField = ({label, children}) => <div style={{flex:'1 1 0', minWidth:0}}><label style={fieldLabel}>{label}<Req/></label>{children}</div>;
+function CallBackFields({value, onChange, stacked}){
   const set = (p) => onChange({...value, ...p});
+  const date = <DateField required value={value.date} onChange={v=>set({date:v})} ariaLabel="Call back date"/>;
+  const time = <><TimeField required value={value.time} onChange={v=>set({time:v})} ariaLabel="Call back time"/><ClientTimeHint date={value.date} time={value.time}/></>;
   return (<>
-    <Field label="Call Back Date" required><DateField required value={value.date} onChange={v=>set({date:v})} ariaLabel="Call back date"/></Field>
-    <Field label="Call Back Time" required><TimeField required value={value.time} onChange={v=>set({time:v})} ariaLabel="Call back time"/><ClientTimeHint date={value.date} time={value.time}/></Field>
+    {stacked ? <div style={{display:'flex', gap:8}}><StackedField label="Call Back Date">{date}</StackedField><StackedField label="Call Back Time">{time}</StackedField></div>
+      : <><Field label="Call Back Date" required>{date}</Field><Field label="Call Back Time" required>{time}</Field></>}
     {value.date && value.time && !callBackReady(value) && <div style={{fontSize:12, color:T.red}}>Choose a date and time that haven't passed.</div>}
   </>);
 }
@@ -593,9 +616,10 @@ const notQualifiedReasonOptions = (data) => { const p = ((data && data.propertie
   return p && (p.options || []).length ? p.options : NOT_QUALIFIED_REASONS; };
 // Asked only while Leads' Not Qualified Reason is switched on (Settings → Properties, 2026-11-27).
 const notQualifiedAsked = (data) => !data || propertyOn(data, 'contacts', 'notQualifiedReason');
-function NotQualifiedReasonField({value, onChange, data}){
-  const hub = useRecordHub();
-  return <Field label="Not Qualified Reason" required><Select value={value} options={notQualifiedReasonOptions(data || (hub && hub.data))} placeholder="Select reason" onChange={onChange} ariaLabel="Not Qualified Reason"/></Field>;
+function NotQualifiedReasonField({value, onChange, data, stacked}){
+  const hub = useRecordHub(), options = notQualifiedReasonOptions(data || (hub && hub.data));
+  if(stacked) return <StackedField label="Not Qualified Reason"><FormSelect value={value || ''} options={options} placeholder="Select reason" onChange={v=>onChange(v || null)} ariaLabel="Not Qualified Reason"/></StackedField>;
+  return <Field label="Not Qualified Reason" required><Select value={value} options={options} placeholder="Select reason" onChange={onChange} ariaLabel="Not Qualified Reason"/></Field>;
 }
 /* The reason goes on the lead — the record the call is on (`on`: {object, record}), or a deal's or
    customer's person (its first lead); none: nothing. Through the record's own update
@@ -727,7 +751,7 @@ function EmailDetail({a, contact, acts, onStub, onUpdate, across}){
       </>)}
     </DetailFrame>
     {deleting && whereRec && ReactDOM.createPortal(<div style={{position:'relative', zIndex:200}}>
-      <DeleteConfirmModal contactName={whereRec.name} noun={recNoun} paid={recordHasPayments(where.object, whereRec.id)} onCancel={()=>setDeleting(false)}
+      <DeleteConfirmModal contactName={whereRec.name} noun={recNoun} paid={recordHasPayments(where.object, whereRec.id)} plans={{object:where.object, ids:[whereRec.id]}} onCancel={()=>setDeleting(false)}
         onConfirm={()=>{ setDeleting(false); hub.deleteRecord(where.object, whereRec.id); hub.toast(`${recNoun} deleted`); }}/>
     </div>, document.body)}
   </>);
@@ -775,11 +799,12 @@ function TaskDetail({a, contact, team, comments = [], onUpdate, onAdd, onStub, a
   const [d, setD] = React.useState(blank);
   const set = (p) => setD(x => ({...x, ...p}));
   const cancel = () => { setD(blank()); setEditing(false); };
+  // A new assignee is kept in the record's history (Task reassigned: from → to) — from Edit and Reassign Task alike.
+  const keepReassigned = (taskTitle, to) => { if(!hub) return; const [object, id] = a.customerId != null ? ['customers', a.customerId] : a.dealId != null ? ['deals', a.dealId] : ['contacts', a.contactId];
+    hub.add(object, id, {type:'taskReassigned', taskId:a.id, taskTitle, from:a.assignee || null, to:to || null, source:'you', by:CURRENT_USER.name}); };
   const save = () => { const {dueDate, dueTimeOfDay, allowedMin, ...rest} = d;
     onUpdate(a.id, withTaskStart(a, {...rest, ...taskDueValue(dueDate, dueTimeOfDay), allowedMin:allowedMin || undefined, title:d.title.trim(), description:d.description.trim()}));
-    // A new assignee is kept in the record's history (Task reassigned: from → to).
-    if(hub && d.assignee !== a.assignee){ const [object, id] = a.customerId != null ? ['customers', a.customerId] : a.dealId != null ? ['deals', a.dealId] : ['contacts', a.contactId];
-      hub.add(object, id, {type:'taskReassigned', taskId:a.id, taskTitle:d.title.trim(), from:a.assignee || null, to:d.assignee || null, source:'you', by:CURRENT_USER.name}); }
+    if(d.assignee !== a.assignee) keepReassigned(d.title.trim(), d.assignee);
     setEditing(false); };
   const orig = blank();
   const dirty = Object.keys(d).some(k => (typeof d[k] === 'string' ? d[k].trim() : d[k]) !== orig[k]);
@@ -794,7 +819,9 @@ function TaskDetail({a, contact, team, comments = [], onUpdate, onAdd, onStub, a
   return (
     <DetailFrame editing={editing} head={activityHead(a, contact)} actions={editing ? saveBar(cancel, save, !!d.title.trim() && !!d.dueDate && dirty)
       : <>{steps.map(([label, status]) => <React.Fragment key={label}>{headerBtn(label, ()=>onUpdate(a.id, withTaskStart(a, {status})))}</React.Fragment>)}
-        {activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, own:[stubItem('Reassign Task', onStub, 'userSwitch'), stubItem('Copy Task Description', onStub, 'copy')], deleteLabel:'Delete Task'}))}</>}>
+        {activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, own:[
+          {label:'Reassign Task', reassign:{value:a.assignee, options:team, save:(to)=>{ onUpdate(a.id, {assignee:to}); keepReassigned(a.title || '', to); }}},
+          ...(String(a.description || '').trim() ? [{label:'Copy Task Description', copy:copyLines(a.description), noun:'Task description'}] : [])], deleteLabel:'Delete Task'}))}</>}>
       {stack(<>
         {!editing && recordFirst(across)}
         {/* Its type first, as its tag (2026-11-23). */}
@@ -1048,7 +1075,7 @@ function askOfficeHost(hub, ctx, object, record, a, hostId, suggestedBy){
       ...(a.description ? [a.description] : [])].map(p).join('') + '<p><a data-cta="primary" href="#">Review Request</a></p>'}, orgBrand());
     hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Office host request: ${record.name} · ${when}`,
       body:`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}\n\nReview Request: accept or reject it in Pulse.`, html,
-      to:[host.email], source:'team', by:'System', officeMeetingId:a.id});
+      to:[host.email], source:'team', by:'System', officeMeetingId:a.id, internal:true});
   }
 }
 /* The signed-in host answers: 'accept', or 'reject' (with `suggestId`, a user to ask in their place). */
@@ -1087,7 +1114,7 @@ function officeHostAnswer(hub, ctx, object, record, a, answer, suggestId){
     if(tell.length){
       hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Client visit: ${record.name} · ${when}`,
         ...plainEmail(`${record.name} is coming to the office on ${when}, hosted by ${me.name}, requested by ${r.requestedBy}.\n\nAddress: ${a.location}${r.note ? `\n\nNote: ${r.note}` : ''}`),
-        to:tell, source:'team', by:'System', officeMeetingId:a.id});
+        to:tell, source:'team', by:'System', officeMeetingId:a.id, internal:true});
       notify(office.notifyUserIds || [], `${record.name} is coming to the office on ${when}, hosted by ${me.name}.`);
     }
   }
@@ -1361,7 +1388,7 @@ function ContentSidePanel({width, zIndex = 80, style, children}){
   useExitGhost(root, host ? [{opacity:1}, {opacity:0}] : [{transform:'translateX(0)'}, {transform:'translateX(100%)'}], host ? 140 : 180);
   const w = host && typeof width === 'string' ? width.replace(/vw/g, '%') : width;
   return ReactDOM.createPortal(
-    <div ref={root} className="hof-panel-in" onMouseDown={e=>e.stopPropagation()} onPointerDownCapture={host ? undefined : front.raise}
+    <div ref={root} className="hof-panel-in" data-hof-panel={host ? undefined : 'side'} onMouseDown={e=>e.stopPropagation()} onPointerDownCapture={host ? undefined : front.raise}
       style={{position: host ? 'absolute' : 'fixed', top: host ? 0 : APP_HEADER_H, right:0, bottom:0, width:w, maxWidth:'100%', zIndex: front.z != null ? front.z : zIndex, ...style,
       ...(host ? {pointerEvents:'auto'} : {}), ...(visible ? {} : {display:'none'})}}>{children}</div>,
     host || document.body);
@@ -1623,12 +1650,12 @@ const ACTIVITY_TAB_TYPES = {activity:null, calls:'call', email:'email', tasks:'t
 /* The tab's add action, at the right of the toolbar: a primary button. Where a tab offers more
    than one type, it still opens the list of types. */
 const ACTIVITY_ADD = {
-  activity: {label:'Add',       menu:['Note', 'Call', 'Log Call', 'Start Meeting', 'Schedule Meeting', 'Log Meeting', 'Task', 'Email', 'Log Email']},
+  activity: {label:'Add',       menu:['Note', 'Call', 'Log Call', 'Schedule Meeting', 'Log Meeting', 'Task', 'Email', 'Log Email']},
   calls:    {label:'Add Call',  menu:['Call', 'Log Call']},
   notes:    {label:'Add Note',  pick:'Note'},
   email:    {label:'Add Email', menu:['Email', 'Log Email']},
   tasks:    {label:'Add Task',  pick:'Task'},
-  meetings: {label:'Add Meeting', menu:['Start Meeting', 'Schedule Meeting', 'Log Meeting']},
+  meetings: {label:'Add Meeting', menu:['Schedule Meeting', 'Log Meeting']},
 };
 /* `iconOnly`: just the + (the toolbar icon button, its name as the tooltip) — the Tools pages. */
 function ActivityAddButton({tabId, onPick, iconOnly}){
@@ -1693,7 +1720,7 @@ const CALL_UNANSWERED = /no answer|voicemail|disconnected|call back request/i;
    scheduled email aren't counted): the only call and emails whose row carries the action. */
 const trailLatest = (acts) => {
   const pick = (keep) => { let best = null; (acts || []).forEach(a => { if(keep(a) && (!best || new Date(a.at) > new Date(best.at))) best = a; }); return best ? best.id : null; };
-  const sent = (a) => a.type === 'email' && !a.logged && a.status !== 'scheduled' && !emailFailed(a);
+  const sent = (a) => a.type === 'email' && !emailInternal(a) && !a.logged && a.status !== 'scheduled' && !emailFailed(a);
   return {call:pick(a => a.type === 'call'), sent:pick(a => sent(a) && a.direction !== 'received'), received:pick(a => sent(a) && a.direction === 'received')};
 };
 // A meeting that has happened: a logged one, or a scheduled one whose time is over.
@@ -1952,9 +1979,13 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
       {selected && (() => {
         const on = recordOf && recordOf(selected);
         const title = (ACTIVITY_TYPES[selected.type] || {}).label || 'Activity';
+        // A quote or document: its number, switching to the record's others (headerSearch.jsx QuickSwitch) — each once, by its latest activity.
+        const paperId = (a) => a.type === selected.type && (a.quoteId || a.documentId), paperName = (a) => String(a.title || '').split(' · ')[0];
+        const papers = paperId(selected) ? list.filter((a, i) => paperId(a) && paperId(a) !== paperId(selected) && list.findIndex(b => paperId(b) === paperId(a)) === i) : [];
+        const switcher = papers.length ? switcherOf(papers.map(a => ({id:a.id, name:paperName(a), sub:String(a.title || '').split(' · ').slice(1).join(' · ')})), selected.id, selected.type === 'quote' ? 'Quotes' : 'Documents', (id)=>{ setIntent(null); setSelectedId(id); }) : null;
         const view = on && {...on.record, owner:userLabel(on.record.owner) || on.record.owner};
         return (
-          <PageSidePanel width={activitySideW(selected)} title={title} onClose={()=>{ setSelectedId(null); setIntent(null); }}>
+          <PageSidePanel width={activitySideW(selected)} title={switcher ? paperName(selected) : title} switcher={switcher} onClose={()=>{ setSelectedId(null); setIntent(null); }}>
             <DetailFooterCtx.Provider value={true}><DetailIntentCtx.Provider value={intent}><DetailPrimaryCtx.Provider value={primaryOf(selected)}>
               <div key={`${selected.id}:${intent || ''}`} style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
                 {!on ? <ActivityDetail key={selected.id} a={selected} contact={contact} team={team} acts={allActs || acts}

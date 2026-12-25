@@ -173,6 +173,7 @@ function DocumentSheet({doc, brand, body}){
     </BrandedDocument>
   );
 }
+DocumentSheet.hofOwnLook = true;   // the client's page keeps its own look
 function DocumentView({doc}){
   const brand = quoteBrand(doc);
   return <DocumentSheet doc={doc} brand={brand} body={<DocumentBodyView doc={doc} brand={brand}/>}/>;
@@ -604,6 +605,11 @@ function DocumentActivityDetail({a, contact}){
   );
 }
 
+// The open document's title switches to another, as a quote's does (quotes.jsx quoteSwitcher).
+const documentSwitcher = (hub, list, open, onPick) => { const same = (d) => d.object === open.object && sameId(d.recordId, open.recordId) ? 0 : 1;
+  return switcherOf([...list].sort((a, b) => same(a) - same(b) || String(b.number).localeCompare(String(a.number), undefined, {numeric:true})).map(d => { const r = docRecordOf(hub, d);
+    return {id:d.id, name:d.number, sub:r ? r.name : d.title || '', meta:DOCUMENT_STATUS[d.status].label, words:`${d.title || ''} ${(d.recipients || []).map(x => x.name).join(' ')}`}; }), open.id, 'Documents', onPick); };
+
 /* ── Tools → Documents ── every document in the workspace (as Tools → Quotes). */
 const DOCUMENT_COLUMNS = [
   {key:'number', label:'Document', width:150}, {key:'title', label:'Title', width:260}, {key:'recordName', label:'Record', width:200}, {key:'objectLabel', label:'Record Type', width:130},
@@ -647,8 +653,8 @@ function DocumentsPage(){
         defaultViews={[{id:'docv-all', name:'All Documents', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['docv-draft', 'docv-sent'], {id:'docv-all', name:'All Documents'})}
         overlay={builder ? <DocumentBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); setFollow(saved.id); } }}/>
-          : open && <PageSidePanel width={PANEL_DOC} title={open.number} onClose={()=>setOpenId(null)} menuItems={documentActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSend:setSending})}>
-            <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView doc={open}/></div>
+          : open && <PageSidePanel width={PANEL_DOC} title={open.number} switcher={documentSwitcher(hub, docs, open, setOpenId)} onClose={()=>setOpenId(null)} menuItems={documentActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSend:setSending})}>
+            <div key={open.id} style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView doc={open}/></div>
           </PageSidePanel>}/>
       {docBulk.bulkModal}
       {deleting && <DeleteDocumentModal doc={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ if(openId === deleting.id) setOpenId(null); setDeleting(null); }}/>}
@@ -780,5 +786,5 @@ function DocumentSignInbox(){
   return null;
 }
 
-Object.assign(window, {documentTemplatesOf, DOCUMENT_STATUS, documentNumber, upgradeDocument, DocumentView, DocumentBuilder, RecordDocumentsTab, DocumentActivityDetail, DocumentsPage, sendDocumentVia,
+Object.assign(window, {documentSwitcher, documentTemplatesOf, DOCUMENT_STATUS, documentNumber, upgradeDocument, DocumentView, DocumentBuilder, RecordDocumentsTab, DocumentActivityDetail, DocumentsPage, sendDocumentVia,
   documentSignRoute, PublicSignPage, DocumentSignInbox, plansFromDocument});

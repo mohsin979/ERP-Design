@@ -33,7 +33,7 @@
    ⋯ menu): the Add Deal form under that title, empty (its Associated Lead — an existing lead or a
    new one — is the referred person, never the source deal's); the saved deal keeps the deal it was
    created from (`referredBy`) — its Referred By, and a row on that deal's Referrals tab.
-   Export downloads the current view as CSV. Not defined yet (placeholder): Enrich, calling,
+   Export downloads the current view as CSV. Not defined yet (placeholder): calling,
    email and meetings from a deal, what Smart Actions recommend, how Deal Health and Deal Score are calculated (sample
    values only). */
 
@@ -240,6 +240,7 @@ function RecordCard({kind, record, row, acts = [], settings, properties, onQuick
               <span style={{fontSize:12.5, color:T.attioMuted, flexShrink:0}}>{p.label}</span>
               {p.key === 'mergeStatus' && record.mergeStatus
                 ? <span {...stop} style={{fontSize:12.5, color:T.attioText, minWidth:0}}><MergeStatusValue object={kind.object} id={record.id} value={record.mergeStatus}/></span>
+                : (p.key === 'owner' || p.key === 'ownerAssignedBy') && formatPropertyValueOf(p, r[p.key]) ? <PersonLink name={formatPropertyValueOf(p, r[p.key])}/>
                 : urlProp(p) && urlHref(r[p.key]) ? <UrlButton href={urlHref(r[p.key])} small/>
                 : <span style={{fontSize:12.5, color:T.attioText, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{(p.extended ? extendedValueText(p.key, record) : formatPropertyValueOf(p, r[p.key])) || '—'}</span>}
             </div>
@@ -398,7 +399,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
     // Create Referral Deal: the Add Deal form, empty — the referral is another person's deal; the new deal keeps this one as its referrer.
     onCreateReferral={()=>setForm({mode:'add', initial:null, referredBy:{object:'deals', id:d.id}})}
     onEdit={()=>setForm({mode:'edit', id:d.id, initial:byId.get(d.id)})} onOwner={()=>setChangingOwner(byId.get(d.id))}
-    onEnrich={()=>setStub(`Enrich deal · ${d.name}`)} onDelete={()=>recordCan('deals', byId.get(d.id) || d, 'delete') ? setPendingDelete(byId.get(d.id)) : showToast(`You can't delete this ${typeNoun('deals', 'deal')}`)}
+    onDelete={()=>recordCan('deals', byId.get(d.id) || d, 'delete') ? setPendingDelete(byId.get(d.id)) : showToast(`You can't delete this ${typeNoun('deals', 'deal')}`)}
     onStub={(t)=>setStub(`${t} · ${d.name}`)} onCopied={showToast} onViewSettings={onViewSettings}/>;
   /* Tools in the ⋯ menu: Task and Note open the deal on that tab with its form; File and Quote, on
      the Files and Quotes tabs. Calling, Email and Meeting aren't defined for deals yet (placeholder). */
@@ -431,7 +432,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
       ids.forEach(id => onRecordDeleted && onRecordDeleted('deals', id));
       if(detail && ids.includes(detail.id)) setDetail(null);
     }});
-  const fullSchema = {...schema, mergeColumns:true, recordObject:'deals', pipelineLabel:(id) => (pipelineOf(id) || pipelines[0] || {}).label || '',
+  const fullSchema = {...schema, mergeColumns:true, recordObject:'deals', hover:{onOpen:openDeal, onQuick, menu:(r)=>dealMenu(r)}, pipelineLabel:(id) => (pipelineOf(id) || pipelines[0] || {}).label || '',
     // The name with the deal's workflow violations beside it.
     renderCell: (key, r) => key === 'name' ? <span data-deal-id={r.id} style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%'}}>
         <ContactName name={r.name} onOpen={()=>openDeal(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
@@ -550,7 +551,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
         onSave={(owner) => { changeOwner(changingOwner.id, owner); setChangingOwner(null); }}/>}
       {dealBulk.bulkModal}
       {/* Delete Deal: its activity goes with it; its customers stay, no longer linked to it. */}
-      {pendingDelete && <DeleteConfirmModal contactName={pendingDelete.name} noun={typeSingular('deals', 'Deal')} paid={recordHasPayments('deals', pendingDelete.id)}
+      {pendingDelete && <DeleteConfirmModal contactName={pendingDelete.name} noun={typeSingular('deals', 'Deal')} paid={recordHasPayments('deals', pendingDelete.id)} plans={{object:'deals', ids:[pendingDelete.id]}}
         note={associatedNote([['customer', 'customers', customersOf(pendingDelete.id).length]], typeNoun('deals', 'deal'))}
         onCancel={()=>setPendingDelete(null)}
         onConfirm={()=>{

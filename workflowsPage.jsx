@@ -55,7 +55,7 @@ function WorkflowsPage({data, setData, previewOnly}){
   const [editing, setEditing] = React.useState(() => !previewOnly && routeSub && routeSub !== 'all' ? savedWorkflow(routeSub) : null);     // a workflow
   const sub = editing ? ((data.workflows || []).some(w => w.id === editing.id) ? editing.id : 'new') : view === 'list' ? 'all' : null;
   useRouteParam('sub', sub, {off:!!previewOnly, isDefault:!sub, push:(a, b) => a !== 'new',   // a new workflow's first save isn't a place of its own
-    apply:(x) => { setView(x ? 'list' : 'home'); setEditing(x && x !== 'all' && x !== 'new' ? savedWorkflow(x) : null); }});
+    apply:(x) => x !== sub && leaveAsk(() => { setView(x ? 'list' : 'home'); setEditing(x && x !== 'all' && x !== 'new' ? savedWorkflow(x) : null); })});
   const [reverting, setReverting] = React.useState(null);   // Revert Workflow, asked first (2026-12-22)
   const [deleting, setDeleting] = React.useState(null);   // a workflow
   const [renaming, setRenaming] = React.useState(null);   // a workflow
@@ -114,7 +114,7 @@ function WorkflowsPage({data, setData, previewOnly}){
             adaptSaved={withAppliesToColumn}
             actions={() => workflowCan('create') && <NewButton label="New Workflow" onClick={()=>setView('home')}/>}/>}
       {/* The builder: a full section over the page, as from a pipeline stage; closed, the list shows. */}
-      {editing && <WorkflowEditorOverlay data={data} setData={setData} workflow={editing} onClose={()=>{ setEditing(null); setView('list'); }} onStub={setStub}/>}
+      {editing && <WorkflowEditorOverlay data={data} setData={setData} workflow={editing} switcher={switcherOf(rows.map(r => ({id:r.id, name:r.name, sub:r.objectName, meta:r.status})), editing.id, 'Workflows', (id)=>setEditing(savedWorkflow(id)))} onClose={()=>{ setEditing(null); setView('list'); }} onStub={setStub}/>}
       {renaming && <RenameWorkflowModal name={renaming.raw.name || renaming.name} onCancel={()=>setRenaming(null)}
         onSave={(name)=>{ renameWorkflowIn(setData, renaming.id, name); setRenaming(null); }}/>}
       {reverting && <RevertWorkflowModal workflow={reverting} onClose={()=>setReverting(null)}/>}

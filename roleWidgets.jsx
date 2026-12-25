@@ -119,7 +119,7 @@ function RdWatch({title, c, q, a = {}}){
   run.rows.forEach(x => { const id = run.def.by === 'who' ? x.who : x.owner, k = q === 'noOwner' ? x.o : byTeam ? (x.teamId ? `team:${x.teamId}` : 'none') : id || 'none'; m.set(k, (m.get(k) || 0) + (run.sum ? x.amt : 1)); });
   const parts = [...m].sort((x, y) => y[1] - x[1]), shown = parts.slice(0, 4), rest = parts.slice(4), more = rest.reduce((s, [, v]) => s + v, 0), [dark, pale] = tone === 'wrong' ? [RD.red, RD.redPale] : [RD.orange, RD.orangePale];
   const nameOf = (k) => q === 'noOwner' ? DASH_RECORD_NOUN[k] : k === 'none' ? (byTeam ? 'No team' : 'No owner') : k.startsWith('team:') ? c.ix.teamOf.get(k.slice(5)) : rdPersonName(c, k);
-  return <section ref={ref} className={`rd-tile rd-lift rd-watch ${first}`} {...rdTap(drill ? ()=>open({}) : null, `${title} ${rdNum(run.v)}`)} style={{...dashCard, borderRadius:22, padding:'20px 22px 22px', cursor: drill ? 'pointer' : 'default'}}>
+  return <section ref={ref} className={`rd-tile rd-lift rd-watch ${first}`} {...rdTap(drill ? ()=>open({}) : null, `${title} ${rdNum(run.v)}`)} style={{...dashCard, borderRadius: LOOK_ON ? 18 : 22, padding:'20px 22px 22px', cursor: drill ? 'pointer' : 'default'}}>
     <RdArrow/><div style={{...dashTitle, fontSize:15, minHeight:22}}>{title}</div>
     <div style={{margin:'10px 0 14px', display:'flex', alignItems:'baseline', gap:6}}>{run.sum && !!run.v && <span style={{fontSize:13, color:T.attioMuted}}>{defaultCurrency()}</span>}<RdFigure v={run.v} size={38}/></div>
     <div className="rd-seg" style={{display:'flex', gap:2, height:6}}>

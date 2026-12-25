@@ -117,7 +117,7 @@ const ACTIVITY_TRIGGER_TYPES = {
     {value:'emailSent',      label:'Email Sent',      event:'emailSent',      template:'sent'},
     {value:'emailSentAgo',   label:'Email Sent Ago',  event:'emailSent',      template:'sent', ago:true},
     {value:'emailScheduled', label:'Email Scheduled', event:'emailScheduled', template:'scheduled'},
-    {value:'sentEmails',     label:'Number of Emails Sent',     event:'emailSent',     noun:'sent emails',     counts:(a) => a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled'},
+    {value:'sentEmails',     label:'Number of Emails Sent',     event:'emailSent',     noun:'sent emails',     counts:(a) => a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !emailInternal(a)},
     {value:'scheduledEmails', label:'Number of Scheduled Emails', event:'emailScheduled', noun:'scheduled emails', counts:(a) => a.type === 'email' && a.status === 'scheduled'},
     {value:'receivedEmails', label:'Number of Emails Received', event:'emailReceived', noun:'received emails', counts:(a) => a.type === 'email' && a.direction === 'received'},
   ]},
@@ -1144,11 +1144,12 @@ const sidePanelIconBtn = {width:30, height:30, borderRadius:8, border:'none', ba
 /* `titleStyle` overrides the title's type (e.g. the pipeline panel's navigation-level heading);
    `subtitle` may be any node. */
 // A panel's header: its title (15px, as every panel and modal — no subtitle), its ⋯, then × at the far right.
-function SidePanelHeader({title, onClose, menuItems, titleStyle}){
+// `switcher` (headerSearch.jsx switcherOf): the title is a field that switches to another of the same — quotes, invoices, templates …
+function SidePanelHeader({title, onClose, menuItems, titleStyle, switcher}){
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, minWidth:0, padding:'16px 14px 12px 20px', flexShrink:0}}>
       <div style={{minWidth:0, flex:1}}>
-        <div style={{fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...titleStyle}}>{title}</div>
+        {switcher ? <QuickSwitch strong current={{name:title}} {...switcher}/> : <div style={{fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...titleStyle}}>{title}</div>}
       </div>
       <div style={{display:'flex', alignItems:'center', gap:2, flexShrink:0}}>
         {menuItems && menuItems.length > 0 && <RowActionsMenu title="More Actions" width={MENU_W} items={menuItems}/>}
@@ -2212,7 +2213,7 @@ function RenameWorkflowModal({name, onSave, onCancel}){
 }
 /* `canEdit` / `canStop` / `canRevert`: the signed-in person's workflow permissions (canWorkflow).
    Without Edit the builder is view-only: everything can be opened and read, nothing changes. */
-function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, onStub, onSetActive, onRestore, canEdit = true, canStop = true, canRevert = true}){
+function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, onStub, onSetActive, onRestore, canEdit = true, canStop = true, canRevert = true, switcher}){
   const [draft, setDraftRaw] = React.useState(() => normalizeWorkflow(JSON.parse(JSON.stringify(initial))));
   const readOnly = !canEdit;
   const setDraft = readOnly ? () => {} : setDraftRaw;
@@ -2228,7 +2229,13 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
   const configOf = (w) => { const {name, active:_a, ...rest} = w; return JSON.stringify(rest); };
   const openedAs = React.useRef(configOf(draft)).current;
   const [discarding, setDiscarding] = React.useState(false);
+  // Another page, a record, Back — anything that would leave the builder asks the same way (router.jsx leaveAsk).
+  useLeaveGuard(!readOnly && configOf(draft) !== openedAs, (go) => setDiscarding({go}));
   const requestClose = () => readOnly || configOf(draft) === openedAs ? onCancel() : setDiscarding(true);
+  // Its name switches to another workflow (headerSearch.jsx QuickSwitch); with changes not saved, asked first as Close is.
+  // Applies To as saved: an edit may leave it, whoever it's for; a new workflow has none (its id isn't saved yet).
+  const keptAppliesTo = initial && (data.workflows || []).some(w => w.id === initial.id) ? initial.appliesTo || [] : null;
+  const switchTo = (id) => readOnly || configOf(draft) === openedAs ? switcher.onPick(id) : setDiscarding({to:id});
   const [adding, setAdding] = React.useState(false);                     // the branch whose Add Action menu is open (its id), else false
   const [choosingTrigger, setChoosingTrigger] = React.useState(false);   // the branch whose trigger menu is open (its id), else false
   const [selBranch, setSelBranch] = React.useState(IF_BRANCH_ID);        // the branch of a 'trigger' / 'actions' selection (no trigger / action picked)
@@ -2469,9 +2476,9 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
             </div>
           ))}
           {/* Applies To — the records of these owners (people, or members of teams); none: everyone's. */}
-          {cfgPart('Applies To', <>
+          {cfgPart(<>Applies To{!workflowAppliesOptions(data).all && <Req/>}</>, <>
             {picker(draft.appliesTo || [], (list)=>set({appliesTo:list}), 'All people and teams', workflowAppliesOptions(data))}
-            {!appliesToAllowed(draft.appliesTo, data, initial && initial.id ? initial.appliesTo || [] : null) && <div style={{fontSize:12.5, color:T.red, marginTop:8}}>Choose who it applies to.</div>}
+            {!appliesToAllowed(draft.appliesTo, data, keptAppliesTo) && <div style={{fontSize:12.5, color:T.red, marginTop:8}}>Choose who it applies to.</div>}
             {/* People an identical workflow applies to instead (settled when they overlapped). */}
             {(draft.excludedUsers || []).length > 0 && <div style={{...stTextB, fontSize:12.5, marginTop:8}}>
               Not applied to {(draft.excludedUsers || []).map(id => userName(data, id)).join(', ')} — an identical workflow applies to them.</div>}
@@ -2524,14 +2531,14 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
       {/* Header — the pipeline panel's: 56px, the title at the Add User label (15/600) with ⋯
           beside it, Close at the top right. */}
       <div style={{display:'flex', alignItems:'center', gap:8, height:56, padding:'0 14px 0 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
-        <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{draft.name || 'Workflow'}</span>
+        {switcher ? <QuickSwitch strong width={260} current={{name:draft.name || 'Workflow'}} {...switcher} onPick={switchTo}/> : <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{draft.name || 'Workflow'}</span>}
         {((onRename && canEdit) || onDelete || (canRevert && draft.version)) && <RowActionsMenu title="Workflow Actions" width={MENU_W} items={[
           ...(onRename && canEdit ? [{label:'Rename Workflow', onClick:()=>setRenaming(true)}] : []),
           // Undo what it did, everywhere (2026-12-22); it goes on running while it's on.
           ...(canRevert && draft.version ? [{label:'Revert Workflow', onClick:()=>setReverting(true)}] : []),
           ...(onDelete ? [{label:'Delete workflow', danger:true, onClick:onDelete}] : [])]}/>}
         {/* A saved workflow is renamed at once (the draft keeps the new name for its next save). */}
-        {discarding && <StModal title="Discard Changes" primary="Discard" danger onCancel={()=>setDiscarding(false)} onSubmit={()=>{ setDiscarding(false); onCancel(); }}>
+        {discarding && <StModal title="Discard Changes" primary="Discard" danger onCancel={()=>setDiscarding(false)} onSubmit={()=>{ setDiscarding(false); discarding.go ? discarding.go() : discarding.to ? switcher.onPick(discarding.to) : onCancel(); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Changes to this workflow haven't been saved.</div>
         </StModal>}
         {reverting && <RevertWorkflowModal workflow={draft} onClose={()=>setReverting(false)}/>}
@@ -2750,7 +2757,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
         <StSecondary label={readOnly ? 'Close' : 'Cancel'} onClick={requestClose}/>
         {/* Context and Triggers: Move to Action (once every trigger is ready). Actions: Go to Workflow
             Control (once there's an action and none needs attention). Workflow Control: Save. */}
-        {readOnly ? null : onControlStep ? <StCta label="Save" disabled={!workflowReady(draft, data) || !appliesToAllowed(draft.appliesTo, data, initial && initial.id ? initial.appliesTo || [] : null)} onClick={save}/>
+        {readOnly ? null : onControlStep ? <StCta label="Save" disabled={!workflowReady(draft, data) || !appliesToAllowed(draft.appliesTo, data, keptAppliesTo)} onClick={save}/>
           : onActionStep ? <StCta label="Go to Workflow Control" disabled={!actionsReady(draft, data)} onClick={goToControl}/>
           : <StCta label="Move to Action" disabled={!triggersReady(draft, data)} onClick={moveToAction}/>}
       </div>
@@ -2786,7 +2793,7 @@ const workflowOriginLabel = (data, origin) => {
 // The builder with its saving: each save a new version; on / off and delete for a saved workflow.
 // Permissions apply to a saved workflow; a new one is its creator's to configure. A restored
 // version opens as the builder's new starting point (keyed by version).
-function WorkflowEditorHost({data, setData, workflow, onClose, onStub}){
+function WorkflowEditorHost({data, setData, workflow, onClose, onStub, switcher}){
   const live = (data.workflows || []).find(w => w.id === workflow.id);
   const [overlap, setOverlap] = React.useState(null);   // {w, newTemplates, overlaps}
   const finish = (w, newTemplates) => { saveWorkflowIn(setData, w, newTemplates); onClose(); };
@@ -2808,7 +2815,7 @@ function WorkflowEditorHost({data, setData, workflow, onClose, onStub}){
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   return <>
     <WorkflowEditor key={`${workflow.id}:${isSaved ? live.version : 'new'}`} data={data} initial={live || workflow} onStub={onStub}
-      canEdit={may('edit')} canStop={may('stop')} canRevert={may('revert')}
+      canEdit={may('edit')} canStop={may('stop')} canRevert={may('revert')} switcher={isSaved ? switcher : null}
       onCancel={onClose} onSave={save}
       onSetActive={isSaved ? (v) => setWorkflowActiveIn(setData, workflow.id, v) : null}
       onDelete={isSaved && may('delete') ? () => setConfirmDelete(true) : null}

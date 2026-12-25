@@ -749,7 +749,10 @@ function FilterRow({row, autoOpen, onChange, onRemove}){
   let valueField = null;
   // A property: its type's value control (options from the property, or the schema's values).
   // A person filter (a User property, or a list of users' names): the teams first, then the people.
-  const withTeams = (list) => [...teamFilterOptions(), ...list.map(o => typeof o === 'string' ? {value:o, label:o, section:'Users'} : {...o, section:'Users'})];
+  // `others` on the filter property: values that aren't people (Violated By: a timer, a workflow …) — listed first, not under Users.
+  const others = (meta && meta.others) || [];
+  const withTeams = (list) => [...list.filter(o => others.includes(o)).map(o => ({value:o, label:o})), ...teamFilterOptions(),
+    ...list.filter(o => !others.includes(o)).map(o => typeof o === 'string' ? {value:o, label:o, section:'Users'} : {...o, section:'Users'})];
   if(meta && meta.ptype && op){
     const isUser = propertyTypeId((meta.prop || {}).type || meta.ptype) === 'User';
     const base = (meta.prop && meta.prop.options) || selectValues(row.prop, values);
@@ -1006,9 +1009,10 @@ function ThreeDotMenu({onMoveLeft, onMoveRight, onSortAsc, onSortDesc, onRename,
 /* Delete a record (or several, BulkDeleteModal): typed "Delete" confirms. `paid`: it has payments
    recorded, so it can't be deleted — said so, with only Close. */
 // `kept`: it goes to Recently Deleted (recentlyDeleted.jsx) — `kept={false}` for what doesn't.
-function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, kept = true, many, onCancel, onConfirm}){
+// `plans`: {object, ids} — the records deleted, whose unpaid payment plans are named (accounting.jsx unpaidPlansNote).
+function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, plans, kept = true, many, onCancel, onConfirm}){
   const [value, setValue] = React.useState('');
-  const canDelete = value === 'Delete';
+  const canDelete = value === 'Delete', owed = plans ? unpaidPlansNote(plans.object, plans.ids, String(noun).toLowerCase()) : '';
   if(paid) return (
     <StModal title={`Can't Delete ${noun}`} cancelLabel="Close" onCancel={onCancel}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>"{contactName}" has payments recorded.</div>
@@ -1017,7 +1021,7 @@ function DeleteConfirmModal({contactName, note, noun = 'Lead', paid, kept = true
   return (
     <StModal title={`Delete ${noun}`} primary={`Delete ${noun}`} danger canSubmit={canDelete} onCancel={onCancel} onSubmit={()=>canDelete && onConfirm()}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>
-        "{contactName}" will be deleted. {kept && <>{many ? RD_NOTE_MANY : RD_NOTE} </>}{note && <>{note} </>}{!kept && "This can't be undone. "}Type <strong>Delete</strong> to confirm.
+        "{contactName}" will be deleted. {kept && <>{many ? RD_NOTE_MANY : RD_NOTE} </>}{note && <>{note} </>}{owed && <>{owed} </>}{!kept && "This can't be undone. "}Type <strong>Delete</strong> to confirm.
       </div>
       <input autoFocus value={value} onChange={e=>setValue(e.target.value)} placeholder="Type Delete to confirm" aria-label="Type Delete to confirm"
         onKeyDown={e=>{ if(e.key === 'Enter' && canDelete) onConfirm(); }} style={fieldInput}/>
@@ -1032,7 +1036,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                            frozenLeft=0, frozenRight=0, actionsFrozen=true, rowsPerPage=25, resetKey, columnWidths, setColumnWidths, loading,
                            mergedColumns, onRenameMerged}){
   const {propByKey:schemaPropByKey, colWidth:schemaColWidth, renderCell, renderActions, noun, nounPlural, searchKeys, selectable, fillWidth, onRowReorder,
-         pinGutter = true, paginate = true, ordered = false, bulkActions, actionsWidth, recordObject, noActions = false, emptyTitle} = useRecordSchema();
+         pinGutter = true, paginate = true, ordered = false, bulkActions, actionsWidth, recordObject, hover, noActions = false, emptyTitle} = useRecordSchema();
   /* `recordObject` (Contacts, Deals, Customers — 2026-11-19): the name starts with the record's
      avatar (its Avatar property: photo, else first letter); the email and phone are blue links — a
      new email to the record, a call to it. */
@@ -1201,6 +1205,14 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
   // when it matters. Tracked via scroll position on the scrolling wrapper.
   const [hScrolled, setHScrolled] = React.useState(false);
   const stickyBorderColor = hScrolled ? T.gray400 : T.borderStrong;
+  /* Frozen columns (2026-12-25, Mohsin): the ones on the left and on the right sit on the same quiet
+     gray, with one line where they meet the columns that move — there at rest and while scrolling,
+     a little darker on a side that has columns under it. The lines stay with their cells because the
+     table's borders are `separate` (collapsed ones belong to the table and scrolled away). */
+  const [moreRight, setMoreRight] = React.useState(false);
+  const readScroll = (el) => { setHScrolled(el.scrollLeft > 0); setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
+  React.useEffect(() => { if(scrollRef.current) readScroll(scrollRef.current); });
+  const frozenBg = T.headerBg, freezeLine = (under) => `1px solid ${under ? '#CBCED8' : T.borderStrong}`;
 
   // Which column header the cursor is over — drives the hover-only three-dot trigger.
   const [hoverCol, setHoverCol] = React.useState(null);
@@ -1244,6 +1256,8 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
   ) : isExtendedKey(key) ? (extendedValueText(key, row) || '—') : (dateShown(formatValue(row[key])) || (row[key] === 0 ? 0 : '—'));
   const cellContent = (key, row) => {
     const content = plainContent(key, row), own = renderCell && renderCell(key, row) !== undefined;
+    // Resting on it: the record's hover card (recordHover.jsx) — `hover` {onOpen, onQuick, menu} on the page's schema.
+    if(recordObject && key === 'name' && hover && hub) return <RecordHoverName object={recordObject} row={row} {...hover}><RecordAvatar name={row.name} photo={row.photo}/>{content}</RecordHoverName>;
     if(recordObject && key === 'name') return <span style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%', verticalAlign:'middle'}}><RecordAvatar name={row.name} photo={row.photo}/>{content}</span>;
     // Merge Status with its action — Merge or Split (merge.jsx MergeStatusValue, 2026-11-27).
     if(recordObject && hub && !own && key === 'mergeStatus' && row.mergeStatus) return <MergeStatusValue object={recordObject} id={row.id} value={row.mergeStatus}/>;
@@ -1261,9 +1275,9 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
 
   const cellFreeze = (i, isHeader) => {
     if(isFrozenLeft(i))  return {position:'sticky', left:leftOffsetOf(i),  zIndex:isHeader?5:2,
-      background:T.headerBg, borderRight:`${i===frozenLeft-1?2:1}px solid ${i===frozenLeft-1?stickyBorderColor:T.attioLine}`};
+      background:frozenBg, borderRight: LOOK_ON ? (i===frozenLeft-1 ? freezeLine(hScrolled) : '1px solid transparent') : `${i===frozenLeft-1?2:1}px solid ${i===frozenLeft-1?stickyBorderColor:T.attioLine}`};
     if(isFrozenRight(i)) return {position:'sticky', right:rightOffsetOf(i), zIndex:isHeader?5:2,
-      background:T.headerBg, borderLeft:`${i===lastIdx-frozenRight+1?2:1}px solid ${i===lastIdx-frozenRight+1?stickyBorderColor:T.attioLine}`};
+      background:frozenBg, borderLeft: LOOK_ON ? (i===lastIdx-frozenRight+1 ? freezeLine(moreRight) : '1px solid transparent') : `${i===lastIdx-frozenRight+1?2:1}px solid ${i===lastIdx-frozenRight+1?stickyBorderColor:T.attioLine}`};
     return {};
   };
 
@@ -1271,19 +1285,19 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
     <div style={{flex:1, display:'flex', flexDirection:'column', minHeight:0, background:'#fff', position:'relative'}}>
       {/* `loading` (2026-11-19): what's shown is being replaced — the bar along the top, the rows dimmed until the new ones arrive. */}
       <LoadingBar on={!!loading}/>
-      <div ref={setScrollEl} style={{flex:1, overflow:'auto'}} onScroll={e=>setHScrolled(e.currentTarget.scrollLeft > 0)}>
+      <div ref={setScrollEl} style={{flex:1, overflow:'auto'}} onScroll={e=>readScroll(e.currentTarget)}>
       {/* `table-layout: fixed` with an explicit total width is what makes frozen columns line
           up. Under the default auto layout a declared width is only a minimum: long values
           (a 30-character email) stretch their column, so sticky offsets computed from the
           declared widths drift and open transparent slivers between adjacent frozen columns.
           Fixed layout makes the declared width the actual width, so the offsets are exact. */}
-      <table style={{borderCollapse:'collapse', tableLayout:'fixed', width:tableWidth, fontSize:14}}>
+      <table data-hof-grid="" style={{...(LOOK_ON ? {borderCollapse:'separate', borderSpacing:0} : {borderCollapse:'collapse'}), tableLayout:'fixed', width:tableWidth, fontSize:14}}>
         <thead>
           <tr>
             {/* Selection gutter — structural, always first and always pinned, so selection
                 survives Contact being removed or unfrozen. Not a column, not counted frozen. */}
             {gutterOn && <th style={{
-              position:'sticky', left: pinGutter ? 0 : undefined, top:0, zIndex:6, background: pinGutter ? T.headerBg : '#fff',
+              position:'sticky', left: pinGutter ? 0 : undefined, top:0, zIndex:6, background: pinGutter ? frozenBg : '#fff',
               width:SELECT_GUTTER, minWidth:SELECT_GUTTER, height:T.attioRowH,
               borderBottom:`1px solid ${T.attioLine}`, padding:'0 0 0 14px', textAlign:'left',
             }}>
@@ -1303,7 +1317,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                     position:'sticky', top:0, zIndex: isDragging ? 7 : 4,
                     background: isDragging ? T.blueLight : '#fff',
                     width:colWidth(key), minWidth:colWidth(key), height:T.attioRowH,
-                    borderBottom:`1px solid ${T.attioLine}`, borderRight:`1px solid ${T.attioLine}`,
+                    borderBottom:`1px solid ${T.attioLine}`, borderRight: LOOK_ON ? '1px solid transparent' : `1px solid ${T.attioLine}`,
                     padding:'0 12px', textAlign:'left',
                     cursor: ordered ? 'default' : isDragging ? 'grabbing' : 'grab', userSelect:'none',
                     outline: isDragging ? `2px solid ${T.blue}` : 'none', outlineOffset:-2,
@@ -1334,11 +1348,11 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
             {/* `noActions` (a report's tables, 2026-11-20): no Actions column. */}
             {!noActions && <th style={{
               position: actionsFrozen ? 'sticky' : 'static', right:0, top:0,
-              zIndex: actionsFrozen ? 5 : 4, background: actionsFrozen ? T.headerBg : '#fff',
+              zIndex: actionsFrozen ? 5 : 4, background: actionsFrozen ? frozenBg : '#fff',
               width:ACTIONS_W, minWidth:ACTIONS_W, height:T.attioRowH,
               borderBottom:`1px solid ${T.attioLine}`,
               borderLeft: actionsFrozen && frozenRight===0
-                ? `2px solid ${stickyBorderColor}` : `1px solid ${T.attioLine}`,
+                ? (LOOK_ON ? freezeLine(moreRight) : `2px solid ${stickyBorderColor}`) : LOOK_ON ? '1px solid transparent' : `1px solid ${T.attioLine}`,
               padding:'0 12px', textAlign:'left', transition:'border-color var(--hof-fast) var(--hof-out)',
             }}>
               <span style={{fontWeight:500, color:T.attioMuted, whiteSpace:'nowrap'}}>Actions</span>
@@ -1350,7 +1364,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
             <tr key={row.id} ref={isFocusRow(row) ? focusRowRef : undefined} {...(onRowReorder ? rowDrag.props(rowIdx) : {})}
               style={onRowReorder && rowDrag.over === rowIdx ? {background:T.blueLight} : isFocusRow(row) ? {background:VIOLATION_TONE.bg, outline:`1px solid ${VIOLATION_TONE.color}`, outlineOffset:-1} : undefined}>
               {gutterOn && <td style={{
-                position: pinGutter ? 'sticky' : 'static', left:0, zIndex:3, background: pinGutter ? T.headerBg : 'transparent',
+                position: pinGutter ? 'sticky' : 'static', left:0, zIndex:3, background: pinGutter ? frozenBg : 'transparent',
                 width:SELECT_GUTTER, minWidth:SELECT_GUTTER, height:ROW_H,
                 borderBottom:`1px solid ${T.attioLine}`, padding:'0 0 0 14px', cursor: onRowReorder ? 'grab' : undefined, ...focusBg(row),
               }}>
@@ -1363,7 +1377,7 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
                 return (
                 <FlashTd key={key} flashId={`${row.id}:${key}`} flashValue={merged ? mc.keys.map(k => row[k]) : row[key]} style={{
                   width:colWidth(key), minWidth:colWidth(key), height:ROW_H,
-                  borderBottom:`1px solid ${T.attioLine}`, borderRight:`1px solid ${T.attioLine}`,
+                  borderBottom:`1px solid ${T.attioLine}`, borderRight: LOOK_ON ? '1px solid transparent' : `1px solid ${T.attioLine}`,
                   padding: merged ? '6px 12px' : '0 12px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis',
                   ...(moneyCol(key) ? {textAlign:'right', fontVariantNumeric:'tabular-nums'} : {}),
                   color: merged ? T.attioText : !row[key] ? T.attioFaint : (key==='email' || (recordObject && key==='phone') ? T.attioBlue : T.attioText),
@@ -1382,11 +1396,11 @@ function ContactsDataGrid({rows, columnOrder, setColumnOrder, sort, setSort, sea
 
               {!noActions && <td style={{
                 position: actionsFrozen ? 'sticky' : 'static', right:0,
-                zIndex: actionsFrozen ? 2 : 1, background: actionsFrozen ? T.headerBg : '#fff',
+                zIndex: actionsFrozen ? 2 : 1, background: actionsFrozen ? frozenBg : '#fff',
                 width:ACTIONS_W, minWidth:ACTIONS_W, height:ROW_H,
                 borderBottom:`1px solid ${T.attioLine}`,
                 borderLeft: actionsFrozen && frozenRight===0
-                  ? `2px solid ${stickyBorderColor}` : `1px solid ${T.attioLine}`,
+                  ? (LOOK_ON ? freezeLine(moreRight) : `2px solid ${stickyBorderColor}`) : LOOK_ON ? '1px solid transparent' : `1px solid ${T.attioLine}`,
                 padding:'0 12px', transition:'border-color var(--hof-fast) var(--hof-out)', ...focusBg(row),
               }}>
                 {renderActions ? renderActions(row) : <ContactActionsMenu contact={row} {...actions}/>}
@@ -1592,7 +1606,7 @@ function TableSettingsModal({draft, setDraft, onApply, onClose}){
   };
 
   return (
-    <div style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
+    <div data-hof-window="" style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
       <div onClick={onClose} style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
       <div style={{
         position:'relative', width:900, maxWidth:'94vw', maxHeight:'88vh', background:'#fff',
@@ -2102,7 +2116,7 @@ function RecordToolbar({inset = 'page', views, activeViewId:openViewId, onSelect
         </div>
       </div>
     ) :
-    <div style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
+    <div data-hof-toolrow="" style={{display:'flex', alignItems:'center', gap:16, padding:pad.row1, borderBottom:`1px solid ${T.border}`}}>
       <FitTabs items={views} active={activeViewId} onSelect={onSelectView} look="pill" noun={moreNoun} rowRef={pillRow}
         renderTab={(v, isActive) => <button key={v.id} data-tab-on={isActive ? '1' : undefined} onClick={()=>onSelectView(v.id)} style={viewPillStyle(isActive)}>{v.spring && <img src="assets/brand/spring-logo.svg" alt="" width={18} height={9} style={{display:'inline-block', marginRight:6, verticalAlign:'middle'}}/>}{v.name}{v.count != null && <TabCount tab={v} on={isActive}/>}</button>}/>
       {viewControls && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{viewControls}</div>}
@@ -2111,7 +2125,7 @@ function RecordToolbar({inset = 'page', views, activeViewId:openViewId, onSelect
 
     {subTabs && <SubTabsRow {...subTabs} pad={pad}/>}
     {/* Row 2: Search + Filters */}
-    <div style={{display:'flex', alignItems:'center', gap:10, padding:pad.row2, borderBottom:`1px solid ${T.border}`}}>
+    <div data-hof-toolrow="" style={{display:'flex', alignItems:'center', gap:10, padding:pad.row2, borderBottom:`1px solid ${T.border}`}}>
       <ToolbarSearch search={search} onSearch={onSearch} placeholder={searchPlaceholder}/>
       {filterButton}
       {filterControls && <div style={{marginLeft:'auto', display:'flex', alignItems:'center', gap:8}}>{filterControls}</div>}
@@ -2125,7 +2139,7 @@ function SubTabsRow({items, active:open, onSelect:onOpen, noun = 'Tabs', right, 
   const [active, onSelect] = useSmoothPick(open, onOpen);
   const row = React.useRef(null);
   usePillSlide(row, active);
-  return <div style={{display:'flex', alignItems:'center', gap:12, padding:(pad || TOOLBAR_INSETS.page).row2, borderBottom:`1px solid ${T.border}`}}>
+  return <div data-hof-toolrow="" style={{display:'flex', alignItems:'center', gap:12, padding:(pad || TOOLBAR_INSETS.page).row2, borderBottom:`1px solid ${T.border}`}}>
     <FitTabs items={items} active={active} onSelect={onSelect} look="pill" noun={noun} rowRef={row}
       renderTab={(t, on) => <button key={t.id} data-tab-on={on ? '1' : undefined} onClick={()=>onSelect(t.id)} style={viewPillStyle(on)}>{t.name}{t.count != null && <span style={{marginLeft:6, opacity:.7, fontWeight:500}}>{t.count.toLocaleString('en-US')}</span>}</button>}/>
     {right && <div style={{display:'flex', alignItems:'center', gap:8, flexShrink:0}}>{right}</div>}
@@ -2275,7 +2289,6 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const [contactForm, setContactForm] = React.useState(null);   // {mode:'add'|'edit', initial, id?}
   const [pendingDelete, setPendingDelete] = React.useState(null);
   const [changingOwner, setChangingOwner] = React.useState(null);   // the contact whose owner is being changed
-  const [enrichFor, setEnrichFor] = React.useState(null);
   const [activityStub, setActivityStub] = React.useState(null);
   /* Customer Profile Builder (prototype). Facts are shared per contact across templates;
      profiles are per contact per template (a snapshot of the values used and the score). */
@@ -2391,7 +2404,6 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     // Edit and Delete only for someone whose Records → Edit / Delete covers this lead (the menu hides them too — contactActions.jsx).
     onEdit:    (c) => recordCan('contacts', recordOf(c.id) || c, 'edit') ? setContactForm({mode:'edit', id:c.id, initial:recordOf(c.id)}) : showToast(`You can't edit this ${typeNoun('contacts', 'lead')}`),   // the record: owner as its ID
     onDelete:  (c) => recordCan('contacts', recordOf(c.id) || c, 'delete') ? setPendingDelete(c) : showToast(`You can't delete this ${typeNoun('contacts', 'lead')}`),
-    onEnrich:  (c) => setEnrichFor(c),
     onCopied:  showToast,
     onCall:    (c) => startCallFor(c.id),
     // Edit Contact Owner: the owner modal (the change is recorded as an owner-change activity).
@@ -2441,6 +2453,9 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   /* The Table's row menu also carries the activity actions. Call opens the call interface;
      the others are not defined yet and open the same placeholder the Board card's icons do. */
   const tableRowActions = {...contactActions, onActivity: (title, c) => title === 'Call' ? startCallFor(c.id) : setActivityStub(title)};
+  // A name's hover card in the table (recordHover.jsx): opens the lead, runs its quick actions, its ⋯ menu.
+  const nameHover = {onOpen:(r)=>openContact(r), menu:(r)=><ContactActionsMenu contact={r} {...tableRowActions}/>,
+    onQuick:(key, r)=>runQuickAction(key, contactQuickHandlers(contacts.find(c => sameId(c.id, r.id)) || r, tableRowActions, setActivityStub), quickActionLabel('contacts', key))};
   /* Tools in the ⋯ menu: Call opens the call window; Task and Note open the contact on that tab
      with its form; File and Quote, on the Files and Quotes tabs. Email and Meeting aren't defined
      yet (placeholder), as everywhere else. */
@@ -2604,7 +2619,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     return pc && <div style={{padding:16}}><div style={{background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:10, padding:'16px 14px'}}>
       {panelKind.renderPreview(withContactPanelProperties(panelSettingsSaved, contactProperties), {contact:pc, acts:visibleActivities('contacts', pc, activities[pc.id])})}</div></div>; };
   return (
-    <RecordSchema.Provider value={{...objectSchema, noun:typeNoun('contacts', 'lead'), bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts',
+    <RecordSchema.Provider value={{...objectSchema, noun:typeNoun('contacts', 'lead'), bulkActions:contactBulkActions, mergeColumns:true, recordObject:'contacts', hover:nameHover,
       // Referred By: the referrer's name, opening that record. Status: the pill Deals and Customers show.
       renderCell:(key, r) => key === 'name' ? <span data-contact-id={r.id} style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%'}}>
           <ContactName name={r.name} onOpen={()=>openContact(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
@@ -2728,7 +2743,7 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       {referralFor && <ReferralLeadForm source={{object:'contacts', id:referralFor.id}} onClose={()=>setReferralFor(null)} onSaved={()=>showToast(`${typeSingular('contacts', 'Lead')} added`)}/>}
       {contactBulkModal}
       {pendingDelete && (
-        <DeleteConfirmModal contactName={pendingDelete.name} paid={recordHasPayments('contacts', pendingDelete.id)}
+        <DeleteConfirmModal contactName={pendingDelete.name} paid={recordHasPayments('contacts', pendingDelete.id)} plans={{object:'contacts', ids:[pendingDelete.id]}}
           noun={typeSingular('contacts', 'Lead')}
           note={associatedNote([[typeNoun('deals', 'deal'), typePlural('deals', 'Deals').toLowerCase(), dealsFor ? dealsFor(pendingDelete.id).length : 0], [typeNoun('customers', 'customer'), typePlural('customers', 'Customers').toLowerCase(), customersFor ? customersFor(pendingDelete.id).length : 0]], typeNoun('contacts', 'lead'))}
           onCancel={()=>setPendingDelete(null)}
@@ -2745,8 +2760,6 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
       )}
       {changingOwner && <ChangeOwnerModal record={changingOwner} noun={typeSingular('contacts', 'Lead')} users={assignableUsers(users)} ownerName={userLabel}
         onClose={()=>setChangingOwner(null)} onSave={(owner)=>{ withUndo(hub, () => updateContact(changingOwner.id, {owner})); setChangingOwner(null); }}/>}
-      {/* Enrich contact is listed as an action, but what it does is not defined yet. */}
-      {enrichFor && <StubPanel title={`Enrich ${typeNoun('contacts', 'lead')}`} onClose={()=>setEnrichFor(null)}/>}
 {(() => {
         const dc = detail && contacts.find(x => x.id === detail.id);
         if(!dc) return null;

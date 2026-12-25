@@ -142,13 +142,15 @@ const rptAgeBucket = (r) => { if(!r.lastAt) return {key:'9', label:'No activity 
    'amount', 'average' (of `minutes`), 'rate' ({num, den, numLabel, denLabel}), 'goal', 'pivot' ({colOf}), 'list' (the
    records themselves); headline: the figure above the chart. */
 const REPORT_GROUPS = [{id:'leads', icon:'leads', get label(){ return typePlural('contacts', 'Leads'); }}, {id:'deals', icon:'deals', label:'Deals'}, {id:'customers', icon:'customers', get label(){ return typePlural('customers', 'Customers'); }}, {id:'accounting', icon:'coins', label:'Accounting'}, {id:'activities', icon:'activity', label:'Activities'}];
+// Type of Lead's stages as this branch has them (one added in Settings too), else the standard ones.
+const leadStageOrder = (data) => { const p = data && objectPipelines(data, 'contacts').find(x => x.id === 'typesOfContact'), s = ((p || {}).stages || []).map(st => st.value); return s.length ? s : LEAD_STAGE_VALUES; };
 const won = (r) => r.stageType === 'won', lost = (r) => r.stageType === 'lost';
 const REPORTS = [
   // Leads
   {id:'leadsTotal', group:'leads', name:'Total Leads Created', source:'contacts', by:'time', time:'createdAt', unit:'month', headline:'total'},
   {id:'leadsByMonth', group:'leads', name:'Leads Created by Month', source:'contacts', by:'time', time:'createdAt', unit:'month'},
   {id:'leadsBySource', group:'leads', name:'Leads by Lead Source', source:'contacts', by:(r) => r.source || 'No Lead Source'},
-  {id:'leadsByStage', group:'leads', name:'Leads by Lead Stage', source:'contacts', by:(r) => r.stage || 'No Type of Lead', order:() => LEAD_STAGE_VALUES},
+  {id:'leadsByStage', group:'leads', name:'Leads by Type of Lead', source:'contacts', by:(r) => r.stage || 'No Type of Lead', order:(data) => leadStageOrder(data)},
   {id:'leadsByJobTitle', group:'leads', name:'Leads by Job Title', source:'contacts', by:(r) => r.jobTitle || 'No Job Title'},
   {id:'leadsAssigned', group:'leads', name:'New Leads Assigned vs Unassigned', source:'contacts', by:(r) => r.owner ? 'Assigned' : 'Unassigned', order:() => ['Assigned', 'Unassigned'], recent:30},
   {id:'leadsByOwner', group:'leads', name:'Leads by Owner', source:'contacts', by:(r) => r.owner || 'No Owner'},
@@ -230,7 +232,7 @@ function runReport(def, hub, opt = {}){
     map.get(g.key).rows.push(r);
   });
   let groups = [...map.values()];
-  const order = def.order && def.order();
+  const order = def.order && def.order(hub.data);
   if(def.by === 'time') groups.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   else if(order) groups.sort((a, b) => { const i = order.indexOf(a.label), j = order.indexOf(b.label); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || b.rows.length - a.rows.length; });
   else groups.sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label));

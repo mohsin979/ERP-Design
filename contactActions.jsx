@@ -99,7 +99,7 @@ const viewSettingsItem = (onViewSettings) => onViewSettings && {label:'Side Pane
                     2026-11-23, a menu item only (not a quick action), for whoever may create that
                     record type (recordCreateCan); `onCreateReferral` opens its form; then Go to
                     <Type> for each type the record has linked records of (goToLinked, 2026-11-27)
-     Record         Copy Email, Edit <Record>, Edit <Record> Owner, Copy Phone Number, Copy <Record>, Enrich <Record>,
+     Record         Copy Email, Edit <Record>, Edit <Record> Owner, Copy Phone Number, Copy <Record>,
                     Split <Record> (a record others were merged into, with the Merge permission — merge.jsx)
      Layout Settings  (only where the menu opens from the record)
      Delete         Delete <Record>
@@ -112,7 +112,7 @@ const recordCreateCan = (object) => { if(!ACCESS.user || !ACCESS.perms) return t
 const referralTypeOf = (object) => object === 'deals' ? 'deals' : 'contacts';
 const createReferralLabel = (object) => `Create Referral ${typeSingular(referralTypeOf(object), referralTypeOf(object) === 'deals' ? 'Deal' : 'Lead')}`;
 function StandardRecordMenu({object, record, noun, email, phone, copyText:copied, onTool, onCreateDeal, createDealDisabled, onCreateCustomer, onGoToDeal, onCreateReferral,
-                             onEdit, onOwner, onEnrich, onDelete, onCopied, onViewSettings, visible = true}){
+                             onEdit, onOwner, onDelete, onCopied, onViewSettings, visible = true}){
   const hub = useRecordHub();
   const [splitting, setSplitting] = React.useState(null);   // the merge being split
   const merged = record && recordCan(object, record, 'merge') ? mergeSplitEntry(hub, object, record.id) : null;
@@ -133,7 +133,6 @@ function StandardRecordMenu({object, record, noun, email, phone, copyText:copied
        onOwner && (!record || ownerChangeCan(object, record)) && {label:`Edit ${noun} Owner`, onClick:onOwner},   // Administrative → Assign <Record> Owner (2026-12-01)
        {label:'Copy Phone Number', onClick:copyAction(phone, 'phone number', onCopied)},
        {label:`Copy ${noun}`, onClick:copyAction(copied, noun.toLowerCase(), onCopied)},
-       onEnrich && {label:`Enrich ${noun}`, onClick:onEnrich},
        merged && {label:`Split ${noun}`, onClick:()=>setSplitting(merged)}],
       [viewSettingsItem(onViewSettings)],
       [onDelete && (!record || recordCan(object, record, 'delete')) && {label:`Delete ${noun}`, danger:true, onClick:onDelete}],
@@ -141,14 +140,14 @@ function StandardRecordMenu({object, record, noun, email, phone, copyText:copied
     {splitting && <SplitRecordPanel object={object} entry={splitting} onClose={()=>setSplitting(null)}/>}
   </>);
 }
-function ContactActionsMenu({contact, onEdit, onDelete, onEnrich, onCopied, onTool, onOwner, onCreateRecord, onCreateReferral, onViewSettings, visible=true}){
+function ContactActionsMenu({contact, onEdit, onDelete, onCopied, onTool, onOwner, onCreateRecord, onCreateReferral, onViewSettings, visible=true}){
   return (
     <StandardRecordMenu object="contacts" record={contact} noun={typeSingular('contacts', 'Lead')} email={contact.email} phone={contact.phone} copyText={contactCopyText(contact)}
       onTool={onTool && ((k) => onTool(k, contact))}
       onCreateDeal={onCreateRecord && (() => onCreateRecord('Create deal', contact))}
       onCreateCustomer={onCreateRecord && (() => onCreateRecord('Create customer', contact))}
       onCreateReferral={onCreateReferral && (() => onCreateReferral(contact))}
-      onEdit={onEdit && (() => onEdit(contact))} onOwner={onOwner && (() => onOwner(contact))} onEnrich={onEnrich && (() => onEnrich(contact))}
+      onEdit={onEdit && (() => onEdit(contact))} onOwner={onOwner && (() => onOwner(contact))}
       onDelete={onDelete && (() => onDelete(contact))} onCopied={onCopied} onViewSettings={onViewSettings} visible={visible}/>
   );
 }
@@ -488,7 +487,11 @@ const associationMissing = (options, list) => (list || []).some(a => {
    label}]}. Single: one record or none. Multiple: any number — each shown with a remove button,
    then a picker for one more. Every link is optional. */
 function RecordLinkField({link, value, onChange}){
-  const label = `Associated ${sentenceCase(link.noun)}${link.multiple ? 's' : ''}`;
+  const label = `Associated ${sentenceCase(link.noun)}${link.multiple ? 's' : ''}`, hub = useRecordHub();
+  /* Linked records the person may not view (2026-12-25): said by their number, never named, and kept —
+     they can't be removed here, and saving leaves them (app.jsx setRecordLinks). */
+  const unseen = hub && link.self ? linkedOf(hub.records, link.object, link.self, link.key).filter(r => !recordSeen(link.key, r.id)) : [];
+  const unseenText = unseen.length ? `${unseen.length} ${unseen.length > 1 ? typePlural(link.key, link.noun + 's').toLowerCase() : link.noun} you can’t view` : '';
   /* None left to link (each already at its limit — e.g. every deal has its lead): the picker stays,
      empty and greyed, saying so (2026-11-27, every type pair alike). */
   const noneLeft = `No ${typePlural(link.key, link.noun + 's').toLowerCase()} can be linked`;
@@ -497,33 +500,34 @@ function RecordLinkField({link, value, onChange}){
       <label style={{...actFieldLabel, paddingTop:9}}>{label}</label>
       <div style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:6}}>
         <div style={{flex:1, minWidth:0}}>
-          <SearchableSelect value={value || ''} options={link.options} onChange={onChange} disabled={!value && !link.options.length}
-            placeholder={!link.options.length ? noneLeft : `Select ${link.noun}`} searchPlaceholder={`Search ${link.noun}s`}/>
+          <SearchableSelect value={unseenText ? '' : value || ''} options={link.options} onChange={onChange} disabled={!!unseenText || (!value && !link.options.length)}
+            placeholder={unseenText ? unseenText : !link.options.length ? noneLeft : `Select ${link.noun}`} searchPlaceholder={`Search ${link.noun}s`}/>
         </div>
-        {value && <button type="button" title={`Remove ${link.noun}`} onClick={()=>onChange(null)} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
+        {value && !unseenText && <button type="button" title={`Remove ${link.noun}`} onClick={()=>onChange(null)} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
           <Icon name="close" size={13} color={T.gray600}/></button>}
       </div>
     </div>
   );
-  const ids = value || [];
+  const all = value || [], ids = all.filter(id => !unseen.some(r => sameId(r.id, id)));
   const rest = link.options.filter(o => !ids.includes(o.value));
   return (
     <div style={{gridColumn:'1 / -1', minWidth:0, display:'flex', alignItems:'flex-start', gap:12}}>
       <label style={{...actFieldLabel, paddingTop:9}}>{label}</label>
       <div style={{flex:1, minWidth:0}}>
-      {ids.length > 0 && (
+      {(ids.length > 0 || unseenText) && (
         <div style={{display:'flex', flexWrap:'wrap', gap:6, marginBottom:8}}>
+          {unseenText && <span style={{padding:'3px 9px', borderRadius:6, background:T.headerBg, border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioMuted}}>{unseenText}</span>}
           {ids.map(id => (
             <span key={id} style={{display:'inline-flex', alignItems:'center', gap:4, maxWidth:'100%', padding:'3px 4px 3px 9px', borderRadius:6, background:T.headerBg,
               border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioText}}>
               <span style={{whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{(link.options.find(o => o.value === id) || {}).label || id}</span>
-              <button type="button" title={`Remove ${link.noun}`} onClick={()=>onChange(ids.filter(x => x !== id))} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:2}}>
+              <button type="button" title={`Remove ${link.noun}`} onClick={()=>onChange(all.filter(x => x !== id))} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:2}}>
                 <Icon name="close" size={11} color={T.gray600}/></button>
             </span>
           ))}
         </div>
       )}
-      <SearchableSelect value="" options={rest} onChange={(id)=>onChange([...ids, id])} disabled={!rest.length}
+      <SearchableSelect value="" options={rest} onChange={(id)=>onChange([...all, id])} disabled={!rest.length}
         placeholder={rest.length ? `Add ${link.noun}` : noneLeft} searchPlaceholder={`Search ${link.noun}s`}/>
       </div>
     </div>
@@ -541,7 +545,7 @@ function recordLinkFields(records, object, self, others){
     const countOf = (r) => st.holder === object ? counts.get(String(r.id)) || 0 : linkedOf(records, o, r, object).length;
     const options = (records[o] || []).filter(r => isLinked(object, self, o, r) || countOf(r) < rule.perY)
       .map(r => recordOption(r));
-    return {key:o, noun:typeNoun(o, o === 'contacts' ? 'lead' : o.replace(/s$/, '')), multiple:rule.perX > 1, options};
+    return {key:o, noun:typeNoun(o, o === 'contacts' ? 'lead' : o.replace(/s$/, '')), multiple:rule.perX > 1, options, object, self};
   });
 }
 /* The Add and Edit forms' links (2026-11-27 — Leads, Deals and Customers alike; App saves them:

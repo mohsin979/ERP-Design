@@ -645,7 +645,7 @@ function myDayNoResponse(hub, me){
   const leads = (R.contacts || []).filter(l => l.owner === me.id && !open.some(d => contactIdsOf(d).some(i => sameId(i, l.id))));
   const rows = [];
   [['deals', open], ['contacts', leads]].forEach(([object, list]) => list.forEach(record => {
-    const last = ((A[object] || {})[record.id] || []).filter(a => ['email', 'call', 'meeting'].includes(a.type) && a.status !== 'scheduled' && new Date(a.at).getTime() <= now)
+    const last = ((A[object] || {})[record.id] || []).filter(a => ['email', 'call', 'meeting'].includes(a.type) && !emailInternal(a) && a.status !== 'scheduled' && new Date(a.at).getTime() <= now)
       .sort((a, b) => new Date(b.at) - new Date(a.at))[0];
     if(!last) return;
     const channel = last.type === 'email' && last.direction !== 'received' ? 'Email' : last.type === 'call' && MYDAY_UNANSWERED.test(last.outcome || '') ? 'Call' : null;

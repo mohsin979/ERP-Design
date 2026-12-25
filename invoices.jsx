@@ -75,12 +75,14 @@ function invoiceIssueDay(s, inst){
 // The plan's payments as an invoice shows them (kept on it as they were when it was issued).
 const invoiceStructure = (s) => (s.installments || []).filter(x => !(s.installments || []).some(b => b.parentId === x.id))
   .map(x => ({id:x.id, description:x.description, amount:x.amount, dueDate:x.dueDate || '', tentative:x.tentative || ''}));
+// Its due date: the payment's, never before the day the invoice is issued (2026-12-25); none set: that day.
+const invoiceDueOn = (inst, on) => { const due = dayOf(inst.dueDate) || on; return due < on ? on : due; };
 // A new invoice for a payment of plan `s`, issued `on` (a day), as it stands now.
 function buildInvoice(hub, s, inst, {on, number, brandId}){
   const person = hubRecordPerson(hub, s.object, s.recordId) || {name:'', email:''};
   return {id:acId('inv'), number, planId:s.id, planNumber:s.number || '', revision:s.revision || 1, instId:inst.id, object:s.object, recordId:s.recordId,
     description:inst.description, paymentType:paymentTypeOf(s), amount:r2(inst.amount), currency:scheduleCurrency(s),
-    issueDate:on, dueDate:dayOf(inst.dueDate) || on, plannedIssue:dayOf(inst.invoiceDate) || '', issuedAt:new Date().toISOString(),
+    issueDate:on, dueDate:on ? invoiceDueOn(inst, on) : dayOf(inst.dueDate) || '', plannedIssue:dayOf(inst.invoiceDate) || '', issuedAt:new Date().toISOString(),
     billTo:{name:person.name || '', email:person.email || ''}, brandId, structure:invoiceStructure(s), ongoing:planOngoing(s.plan), status:'issued'};
 }
 /* Scheduled (2026-12-14, ERP-865): a payment whose invoice isn't issued yet — an amount, nothing paid
@@ -96,8 +98,12 @@ function scheduledInvoiceOf(hub, s, inst){
 const isScheduledPayment = (s, inst, invoices) => !s.frozen && Number(inst.amount) > 0 && !(inst.payments || []).length
   && !(s.installments || []).some(x => x.parentId === inst.id) && !currentInvoiceOf(invoices, s.id, inst.id)
   && !(s.cancelledOn && dayOf(inst.invoiceDate) && dayOf(inst.invoiceDate) > s.cancelledOn);
+/* A deleted record's plan stops (2026-12-25, Mohsin): no invoice goes out on it, and its unpaid ones
+   are no longer listed or owed; the record restored, both are back (what fell due meanwhile is
+   issued then) — read from whether the record is there, nothing is written on the plan. */
+const recordStands = (hub, object, id) => { const list = (hub.records || {})[object]; return !list || id == null || list.some(r => sameId(r.id, id)); };
 // Every scheduled invoice of `plans` (the CRM's, to start with), the soonest first — the undated last.
-const scheduledInvoicesOf = (hub, plans = hub.accounting) => (plans || []).flatMap(s => (s.installments || []).filter(inst => isScheduledPayment(s, inst, hub.invoices))
+const scheduledInvoicesOf = (hub, plans = hub.accounting) => (plans || []).filter(s => recordStands(hub, s.object, s.recordId)).flatMap(s => (s.installments || []).filter(inst => isScheduledPayment(s, inst, hub.invoices))
   .map(inst => scheduledInvoiceOf(hub, s, inst))).sort((a, b) => (a.issueDate || '9999').localeCompare(b.issueDate || '9999'));
 // An invoice's dates as shown: the date, else a scheduled one's Day N, else Not set.
 const invoiceIssueText = (v) => fmtQuoteDate(v.issueDate) || v.issueTentative || (v.scheduled ? 'Not set' : '');
@@ -176,7 +182,7 @@ function archiveChangedInvoices(list, s){
   return list.map(v => {
     if(v.planId !== s.id || v.status !== 'issued') return v;
     const inst = (s.installments || []).find(x => x.id === v.instId);
-    const changed = !inst || r2(inst.amount) !== r2(v.amount) || (dayOf(inst.dueDate) || '') !== (v.dueDate || '') || (!!inst.invoiceDate && dayOf(inst.invoiceDate) !== v.plannedIssue && !!v.plannedIssue);
+    const changed = !inst || r2(inst.amount) !== r2(v.amount) || invoiceDueOn(inst, v.issueDate || '') !== (v.dueDate || '') || (!!inst.invoiceDate && dayOf(inst.invoiceDate) !== v.plannedIssue && !!v.plannedIssue);
     return changed ? {...v, status:'archived', archivedAt:at, archivedReason:'superseded', archivedRevision:(s.revision || 2) - 1} : v;
   });
 }
@@ -184,7 +190,7 @@ function archiveChangedInvoices(list, s){
    day has passed, numbered in date order; a paid one Paid, a part-paid one archived (its balance
    has its own). */
 function backfillInvoices(hub, today){
-  const items = (hub.accounting || []).flatMap(s => (s.installments || []).filter(i => i.amount > 0 && !currentInvoiceOf(hub.invoices, s.id, i.id))
+  const items = (hub.accounting || []).filter(s => recordStands(hub, s.object, s.recordId)).flatMap(s => (s.installments || []).filter(i => i.amount > 0 && !currentInvoiceOf(hub.invoices, s.id, i.id))
     .map(inst => ({s, inst, on:invoiceIssueDay(s, inst)})).filter(x => x.on && x.on <= today))
     .sort((a, b) => a.on.localeCompare(b.on));
   if(!items.length) return;
@@ -214,12 +220,12 @@ function InvoiceIssuer(){
     if(!backfilled){ backfillInvoices(hub, day); hub.setData(d => ({...d, invoicesBackfilled:true})); return; }
     const seen = new Set((hub.invoices || []).map(v => `${v.planId}|${v.instId}`));
     issued.current.forEach(k => seen.has(k) && issued.current.delete(k));
-    const due = invoicesDueOn(hub.accounting, hub.invoices, day).filter(x => !issued.current.has(`${x.s.id}|${x.inst.id}`));
+    const due = invoicesDueOn(hub.accounting, hub.invoices, day).filter(x => !issued.current.has(`${x.s.id}|${x.inst.id}`) && recordStands(hub, x.s.object, x.s.recordId));
     if(!due.length) return;
     due.forEach(x => issued.current.add(`${x.s.id}|${x.inst.id}`));
     // In the order they fell due, each issued today (a day passed while frozen, or before a signing dated back: today).
     issueInvoices(hub, due.sort((a, b) => a.on.localeCompare(b.on)).map(x => ({...x, on:day})));
-  }, [hub.accounting, hub.invoices, day, backfilled]);
+  }, [hub.accounting, hub.invoices, hub.records, day, backfilled]);
   return null;
 }
 
@@ -290,14 +296,19 @@ function InvoiceDocument({invoice, flat}){
     </div>
   );
 }
+InvoiceDocument.hofOwnLook = true;   // the client's copy keeps its own look
 // An invoice in a side panel (Tools → Invoices, the record's Accounting tab): the document; an archived one can be deleted.
-function InvoicePanel({invoice, onClose, onDelete}){
+// Its title switches to another invoice, as a quote's does (quotes.jsx quoteSwitcher): this record's first, then the newest.
+const invoiceSwitcher = (hub, list, open, onPick) => { const today = invoiceToday(), near = (v) => v.object === open.object && sameId(v.recordId, open.recordId) ? 0 : 1;
+  return switcherOf([...list].sort((a, b) => near(a) - near(b) || String(b.number || '').localeCompare(String(a.number || ''), undefined, {numeric:true})).map(v => { const r = hubRecord(hub, v.object, v.recordId);
+    return {id:v.id, name:v.number || 'Scheduled Invoice', sub:[r && r.name, v.description].filter(Boolean).join(' · '), meta:INVOICE_STATUS[invoiceStatusOf(v, today)].label, words:`${v.planNumber || ''} ${v.description || ''}`}; }), open.id, 'Invoices', onPick); };
+function InvoicePanel({invoice, onClose, onDelete, switcher}){
   const note = invoice.scheduled ? `Scheduled · ${invoice.issueDate ? `issued on ${fmtQuoteDate(invoice.issueDate)}` : invoice.issueTentative ? `issued on ${invoice.issueTentative} from signing` : 'issued once its date is set'}; it takes its number then`
     : invoice.status === 'archived' ? `Archived ${fmtQuoteDate(invoice.archivedAt)} · ${invoice.archivedReason === 'partial'
     ? `part payment of ${fmtMoney(invoice.received || 0, invoice.currency)} recorded; the balance has its own invoice` : `superseded by revision ${(invoice.archivedRevision || 1) + 1} of the plan`}` : '';
   return (
-    <PageSidePanel width={PANEL_DOC} title={invoice.number || 'Scheduled Invoice'} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
-      <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px', display:'flex', flexDirection:'column', gap:12}}>
+    <PageSidePanel width={PANEL_DOC} title={invoice.number || 'Scheduled Invoice'} switcher={switcher} onClose={onClose} menuItems={onDelete && invoice.status === 'archived' ? [{label:'Delete Invoice', danger:true, onClick:()=>onDelete(invoice)}] : undefined}>
+      <div key={invoice.id} style={{flex:1, overflowY:'auto', padding:'4px 20px 24px', display:'flex', flexDirection:'column', gap:12}}>
         {note && <div style={{fontSize:12.5, color:T.attioMuted, padding:'8px 12px', borderRadius:8, background:T.headerBg}}>{note}</div>}
         <InvoiceDocument invoice={invoice}/>
       </div>
@@ -326,7 +337,7 @@ function InvoicesPage(){
   const [deleting, setDeleting] = React.useState(null);
   const today = invoiceToday();
   const can = (v, action) => { const r = hubRecord(hub, v.object, v.recordId); return !r || toolCan(v.object, r, 'invoices', action); };
-  const visible = (hub.invoices || []).filter(v => can(v, 'view'));
+  const visible = (hub.invoices || []).filter(v => can(v, 'view') && (v.status !== 'issued' || recordStands(hub, v.object, v.recordId)));
   const [scope, setScope] = React.useState(() => mainRecordType('invoices'));   // the record type (main tabs): the one the person has the most access to, else All
   const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Scheduled, Sent, Outstanding, Paid, Archived
   // Scheduled (ERP-865): read from the plans, on records whose invoices the person may view.
@@ -359,12 +370,12 @@ function InvoicesPage(){
       <RecordViewsModule inset="page" place="invoicesViews" searchOnly schema={schema} rows={rows} columns={INVOICE_COLUMNS.map(c => c.key)} storeKey="views:invoices"
         defaultViews={[{id:'iv-all', name:'All Invoices', sort:{key:'number', dir:'desc'}}]}
         adaptSaved={withoutStatusViews(['iv-sent', 'iv-outstanding', 'iv-paid', 'iv-archived'], {id:'iv-all', name:'All Invoices'})}
-        overlay={open && <InvoicePanel invoice={open} onClose={()=>setOpenId(null)} onDelete={deletable(open) ? setDeleting : null}/>}/>
+        overlay={open && <InvoicePanel invoice={open} switcher={invoiceSwitcher(hub, [...visible, ...scheduled], open, setOpenId)} onClose={()=>setOpenId(null)} onDelete={deletable(open) ? setDeleting : null}/>}/>
       {bulk.bulkModal}
       {deleting && <DeleteInvoiceModal invoice={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ if(openId === deleting.id) setOpenId(null); setDeleting(null); }}/>}
     </div>
   );
 }
 
-Object.assign(window, {INVOICE_STATUS, invoiceStatusOf, scheduledInvoiceOf, isScheduledPayment, scheduledInvoicesOf, invoiceIssueText, invoiceDueText, InvoiceStatusPill, currentInvoiceOf, planInvoices, invoiceIssueDay, buildInvoice, issueInvoices, invoicesDueOn, logPaidInvoiceEmail,
+Object.assign(window, {invoiceSwitcher, INVOICE_STATUS, invoiceStatusOf, scheduledInvoiceOf, isScheduledPayment, scheduledInvoicesOf, invoiceIssueText, invoiceDueText, InvoiceStatusPill, currentInvoiceOf, planInvoices, invoiceIssueDay, buildInvoice, issueInvoices, invoicesDueOn, logPaidInvoiceEmail,
   archiveChangedInvoices, InvoiceIssuer, InvoiceDocument, InvoicePanel, DeleteInvoiceModal, InvoicesPage});

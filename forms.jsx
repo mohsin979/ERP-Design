@@ -497,7 +497,7 @@ function ShareMark({size = 14, color = T.gray600}){
 }
 // A text action, underlined (Edit connection, the submissions count) — with LINK_CLASS.
 const formTextAction = {border:'none', background:'transparent', padding:0, fontFamily:'inherit', fontSize:13, color:T.attioText, cursor:'pointer'};
-function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPreview, onPublish}){
+function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPreview, onPublish, switcher}){
   const hub = useRecordHub();
   const connected = formConnectedNames(form);
   const iconBtn = {width:30, height:30, borderRadius:8, border:'none', background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center'};
@@ -506,7 +506,8 @@ function FormDetailPanel({form, menuItems, onClose, onEdit, onConnections, onPre
   return (
     <ContentSidePanel width={PANEL_FORM} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
-        <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{form.name}</span>
+        {switcher ? <span style={{flex:1, minWidth:0, display:'flex'}}><QuickSwitch strong current={{name:form.name}} {...switcher}/></span>
+          : <span style={{flex:1, minWidth:0, fontSize:15, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{form.name}</span>}
         {/* Published: the workflow builder's Active toggle — the public link takes responses while on. */}
         <label style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.gray800, marginRight:4, cursor:'pointer'}}>
           Published<UtToggle on={formPublished(form)} onChange={onPublish} disabled={!formCan('edit')}/>
@@ -620,7 +621,7 @@ function FormsPage(){
       <RecordViewsModule inset="page" place="formsViews" schema={schema} rows={rows} columns={FORM_COLUMNS.map(c => c.key)} storeKey="views:marketing-forms"
         defaultViews={[{id:'fv-all', name:'All Forms', sort:{key:'name', dir:'asc'}}]}
         actions={() => formCan('create') && <NewButton label="New Form" onClick={()=>setEditor({})}/>}
-        overlay={open && <FormDetailPanel key={open.id} form={open} menuItems={actionsFor(open).filter(it => it.label !== 'View form')} onClose={()=>setOpenId(null)}
+        overlay={open && <FormDetailPanel form={open} switcher={switcherOf(forms.map(f => ({id:f.id, name:f.name, meta:FORM_STATUS[formStatus(f)].label})), open.id, 'Forms', setOpenId)} menuItems={actionsFor(open).filter(it => it.label !== 'View form')} onClose={()=>setOpenId(null)}
             onEdit={formCan('edit') ? ()=>setEditor({id:open.id}) : null} onConnections={formCan('edit') ? ()=>setConnectId(open.id) : null} onPreview={()=>setPreviewId(open.id)} onPublish={(on)=>setPublished(open, on)}/>}/>
       {previewId && byId(previewId) && <FormPreviewModal form={byId(previewId)} onClose={()=>setPreviewId(null)}/>}
       {editor && <FormEditorPanel key={editor.id || 'new'} form={editor.id ? byId(editor.id) : null} onCancel={()=>setEditor(null)} onSave={saveForm}/>}

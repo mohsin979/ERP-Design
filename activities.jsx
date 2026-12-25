@@ -68,8 +68,11 @@ const TOUCH_TYPES = ['email', 'call', 'meeting'];   // what "contacted" means
    reached them), a meeting that has taken place; never one in the future. */
 // A call that reached the person: Connected, or Call back request (they answered and asked to be called back).
 const callReached = (a) => /^(connected|call back request)/i.test((a && a.outcome) || '');
+/* An email about the record that went to colleagues only — asking an Office Host, "the client is coming"
+   (2026-12-25): it isn't contact with the client, wherever that is read. */
+const emailInternal = (a) => !!a && a.type === 'email' && (!!a.internal || (!!a.officeMeetingId && !a.meetingId));
 const isRealTouch = (a, now = Date.now()) => { const t = new Date(a && a.at).getTime(); if(!t || t > now) return false;
-  return (a.type === 'call' && callReached(a)) || (a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !emailFailed(a)) || (a.type === 'meeting' && a.status !== 'cancelled'); };
+  return (a.type === 'call' && callReached(a)) || (a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !emailFailed(a) && !emailInternal(a)) || (a.type === 'meeting' && a.status !== 'cancelled'); };
 const latestTouch = (acts, now = Date.now()) => (acts || []).filter(a => isRealTouch(a, now)).reduce((best, a) => !best || new Date(a.at) > new Date(best.at) ? a : best, null);
 
 /* ── Mock history ───────────────────────────────────────────────────────────────────────── */
@@ -891,7 +894,7 @@ function ActivityHistory({acts}){
   );
 }
 
-Object.assign(window, {NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, emailFailed, emailFailReason, EmailFailedTag, EmailHeldTag, holdAfterFailure, resendFollowUps, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
+Object.assign(window, {emailInternal, NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, emailFailed, emailFailReason, EmailFailedTag, EmailHeldTag, holdAfterFailure, resendFollowUps, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
   ACTIVITY_TYPES, EXTRA_ACTIVITY_TYPES, generateActivities, withSampleTaskDescriptions, buildActivitySummary,
   ActivitySection, ActivityHistory, SummaryBlock, ActivityDropdown, HistoryItem, activityBox,
   ActivityRow, ActivityLead, activityLines, activityActor, listedActivities, leadText,

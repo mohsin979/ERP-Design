@@ -177,7 +177,7 @@ function rdVelocityRows(c, k){ const ix = c.ix;
   if(k === 0) return ix.list.deals.filter(d => d.owner && d.at).map(d => { const l = ix.anyRec('contacts', personIdOf(d.rec)), t = l && dashTime(l.rec.created); return t == null ? null : {...d, on:d.created, hours:Math.max(0, d.at - t) / 36e5}; }).filter(Boolean);
   return ix.list.deals.filter(d => d.owner).flatMap(d => { let out = null; const rows = []; ix.actsOf(d).forEach(a => { const t = rdAt(a);
     if(((a.type === 'email' && a.direction === 'received') || (a.type === 'call' && a.direction === 'inbound')) && out != null && t > out && t - out < 14 * RDB_DAY){ rows.push({...d, id:`rep_${d.rid}_${a.id}`, at:t, on:ymdOf(new Date(t)), hours:(t - out) / 36e5}); out = null; }
-    if((a.type === 'email' && a.direction === 'sent') || (a.type === 'call' && a.direction === 'outbound')) out = t; }); return rows; }); }
+    if((a.type === 'email' && a.direction === 'sent' && !emailInternal(a)) || (a.type === 'call' && a.direction === 'outbound')) out = t; }); return rows; }); }
 
 /* A list as a widget or its page reads it: {def, rows, n, v (the number: a count, a sum or an average)}.
    `c`: the level's context (rdContext); `a`: what it's narrowed to, `who` a user's ID, "team:<id>" or

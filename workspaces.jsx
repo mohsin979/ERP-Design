@@ -111,7 +111,7 @@ function SwitcherMenu({label, title, icon, options, value, onPick, width = 220})
   return (
     // A long branch name ends in an ellipsis rather than running under what's beside it.
     <div style={{position:'relative', flexShrink:1, minWidth:0}}>
-      <div onClick={()=>setOpen(v=>!v)} title={title} style={{display:'flex', alignItems:'center', gap:6, cursor:'pointer', minWidth:0}}>
+      <div onClick={()=>setOpen(v=>!v)} title={title} data-hof-nav="switch" style={{display:'flex', alignItems:'center', gap:6, cursor:'pointer', minWidth:0}}>
         {icon}
         <span style={{fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0}}>{label}</span>
         <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{flexShrink:0, transform: open ? 'rotate(180deg)' : 'none'}}/>
@@ -131,7 +131,7 @@ function SwitcherMenu({label, title, icon, options, value, onPick, width = 220})
 // A module sidebar's head label: the open branch and the module — "Migration | CRM".
 const branchLabel = (name, module) => <>{name}<span style={{fontWeight:400, color:T.gray600}}> | {module}</span></>;
 // Someone with one branch of a module: the module's name alone ("CRM", "People"), no branch.
-const moduleTitle = (module) => <span style={{display:'block', fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{module}</span>;
+const moduleTitle = (module) => <span data-hof-nav="switch" style={{display:'block', fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{module}</span>;
 /* The CRM switcher (the CRM sidebar's head, nav.jsx): someone with more than one CRM branch picks
    the one to open — the page starts over in its store, in the CRM. One branch: "CRM" alone. */
 function CrmSwitcher(){

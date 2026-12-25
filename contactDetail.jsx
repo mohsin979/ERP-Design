@@ -41,10 +41,10 @@ function CopyButton({text, label, onCopied}){
   return (
     <button className="hof-press" title={`Copy ${label}`} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       onClick={e=>{ e.stopPropagation(); copyText(text).then(ok => { if(ok) flagDone(); onCopied(ok ? `${label[0].toUpperCase()+label.slice(1)} copied` : 'Copy failed'); }); }}
-      style={{border:'none', background: h && dark ? HERO.fillHover : 'transparent', borderRadius:6, width:24, height:24,
+      style={{border:'none', background: h && dark ? dark.fillHover : 'transparent', borderRadius:6, width:24, height:24,
               display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}>
-      {done ? <span key="done" className="hof-card-in" style={{display:'flex'}}><Icon name="check" size={13} color={dark ? '#fff' : T.attioText}/></span>
-        : <span key="copy" className="hof-fade-in" style={{display:'flex'}}><Icon name="copy" size={13} color={dark ? HERO.muted : T.attioMuted}/></span>}
+      {done ? <span key="done" className="hof-card-in" style={{display:'flex'}}><Icon name="check" size={13} color={dark ? dark.text : T.attioText}/></span>
+        : <span key="copy" className="hof-fade-in" style={{display:'flex'}}><Icon name="copy" size={13} color={dark ? dark.muted : T.attioMuted}/></span>}
     </button>
   );
 }
@@ -59,7 +59,8 @@ function CopyButton({text, label, onCopied}){
    Expand / ⋯. */
 const PanelHeroCtx = React.createContext(false);
 const PanelNameCtx = React.createContext(null);
-const HERO = {bg:'#0B0D12', text:'#FFFFFF', muted:'#FFFFFF', link:'#FFFFFF', line:'rgba(255,255,255,0.18)', fill:'rgba(255,255,255,0.06)', fillHover:'rgba(255,255,255,0.14)', icon:'#FFFFFF'};
+const HERO = {bg:'#0B0D12', text:'#FFFFFF', muted:'#FFFFFF', link:'#FFFFFF', line:'rgba(255,255,255,0.18)', fill:'rgba(255,255,255,0.06)', fillHover:'rgba(255,255,255,0.14)', icon:'#FFFFFF', button:'#FFFFFF', buttonText:'#0B0D12', actions:{filter:'brightness(0) invert(1)'}};
+// The record's card (2026-12-25): soft blurred colour with a fine film grain — recordCards.jsx.
 const HERO_BG = [
   'radial-gradient(110% 85% at 100% 0%, rgba(64,110,255,0.30) 0%, rgba(64,110,255,0) 58%)',
   'radial-gradient(90% 70% at 0% 100%, rgba(90,130,255,0.14) 0%, rgba(90,130,255,0) 62%)',
@@ -75,7 +76,8 @@ const HERO_DOTS = '10px 10px';
 // Links on the card stay white on hover (the app's blue hover is for light backgrounds).
 if(typeof document !== 'undefined' && !document.getElementById('hof-hero-style')){
   const st = document.createElement('style'); st.id = 'hof-hero-style';
-  st.textContent = '.hof-hero .hof-link{text-decoration-color:rgba(255,255,255,.55)}.hof-hero .hof-link:hover,.hof-hero button:hover>.hof-link{color:#fff!important;text-decoration-color:#fff!important}';
+  st.textContent = '.hof-hero .hof-link{text-decoration-color:rgba(255,255,255,.55)}.hof-hero .hof-link:hover,.hof-hero button:hover>.hof-link{color:#fff!important;text-decoration-color:#fff!important}'
+    + '.hof-hero-ink .hof-link{text-decoration-color:rgba(20,21,26,.45)}.hof-hero-ink .hof-link:hover,.hof-hero-ink button:hover>.hof-link{color:#14151A!important;text-decoration-color:#14151A!important}';
   document.head.appendChild(st);
 }
 /* `variant`: Side Panel Settings → Card Style — 'dark' (to start with) or 'light' (its rows as
@@ -83,35 +85,48 @@ if(typeof document !== 'undefined' && !document.getElementById('hof-hero-style')
 // Light only for now (2026-11-18): the dark card and the Card Style choice are kept for later.
 const HERO_LIGHT_ONLY = true;
 function PanelHeroCard({children, variant}){
+  const open = React.useContext(RecordAccessCtx), name = open && open.record ? open.record.name : '';
+  if(LOOK_ON){
+    const card = recordCardOf(name);
+    return (
+      <div className={card.dark ? 'hof-hero' : 'hof-hero-ink'} style={{position:'sticky', top:0, zIndex:3, isolation:'isolate', borderRadius:16, boxShadow:'0 -16px 0 #fff'}}>
+        <div style={{padding:16, display:'flex', flexDirection:'column', gap:14}}>
+          <PanelHeroCtx.Provider value={recordCardTone(card)}>{children}</PanelHeroCtx.Provider></div>
+        <RecordCardArt card={card}/>
+      </div>
+    );
+  }
   const light = HERO_LIGHT_ONLY || variant === 'light';
   return (
     <div className={light ? undefined : 'hof-hero'} style={{position:'sticky', top:0, zIndex:3, borderRadius:16, padding:'18px 18px 20px', display:'flex', flexDirection:'column', gap:14,
       background: light ? '#F6F8FE' : HERO.bg, backgroundImage: light ? HERO_LIGHT_BG : HERO_BG, backgroundSize:`auto, auto, ${HERO_DOTS}`,
       border:`1px solid ${light ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)'}`,
-      boxShadow:`0 -16px 0 #fff, 0 8px 24px ${light ? 'rgba(15,23,42,.06)' : 'rgba(11,13,18,.18)'}`}}>
-      <PanelHeroCtx.Provider value={!light}>{children}</PanelHeroCtx.Provider>
+      boxShadow: `0 -16px 0 #fff, 0 8px 24px ${light ? 'rgba(15,23,42,.06)' : 'rgba(11,13,18,.18)'}`}}>
+      <PanelHeroCtx.Provider value={light ? false : HERO}>{children}</PanelHeroCtx.Provider>
     </div>
   );
 }
-// A name row's colours, white on the dark card.
-const heroName = (dark) => ({name: dark ? HERO.text : T.attioText, sub: dark ? HERO.muted : T.attioMuted, avatar: dark ? '#FFFFFF' : T.attioText, mark: dark ? '#0B0D12' : '#fff',
-  // The panel's ⋯ / Expand / Close icons are drawn for white backgrounds: shown white here.
-  actions: dark ? {filter:'brightness(0) invert(1)'} : {}});
+// A name row's colours on the card (`on`: PanelHeroCtx), and its avatar's; a long name takes a second line there, and a long email, so they stay off the card's colour.
+const heroName = (on) => ({name: on ? on.text : T.attioText, sub: on ? on.muted : T.attioMuted, avatar: on ? '#FFFFFF' : T.attioText, mark: on ? '#0B0D12' : '#fff', tint: on ? on.tint : undefined,
+  lines: on && on.tint ? {whiteSpace:'normal', display:'-webkit-box', WebkitBoxOrient:'vertical', WebkitLineClamp:2, lineHeight:1.2, maxWidth:200, overflowWrap:'anywhere'} : {},
+  subLines: on && on.tint ? {maxWidth:200} : {},
+  // The panel's ⋯ / Expand / Close icons are drawn for white backgrounds: shown in the card's text colour here.
+  actions: on ? on.actions : {}});
 
 function ContactLine({icon, value, label, onOpen, onCopied}){
   const dark = React.useContext(PanelHeroCtx);
   if(!value) return (
     <div style={{display:'flex', alignItems:'center', gap:8, height:26}}>
-      <Icon name={icon} size={14} color={dark ? HERO.muted : T.attioFaint}/>
-      <span style={{fontSize:13, color: dark ? HERO.muted : T.attioFaint}}>No {label}</span>
+      <Icon name={icon} size={14} color={dark ? dark.muted : T.attioFaint}/>
+      <span style={{fontSize:13, color: dark ? dark.muted : T.attioFaint}}>No {label}</span>
     </div>
   );
   return (
-    <div style={{display:'flex', alignItems:'center', gap:8, height:26, minWidth:0}}>
-      <Icon name={icon} size={14} color={dark ? HERO.muted : T.attioMuted}/>
-      <button onClick={onOpen} title={label === 'email' ? 'Email' : 'Call'} className={LINK_CLASS}
+    <div style={{display:'flex', alignItems:'center', gap: dark ? 6 : 8, minHeight:26, minWidth:0, maxWidth: dark && dark.tint ? 252 : undefined}}>
+      <Icon name={icon} size={14} color={dark ? dark.muted : T.attioMuted}/>
+      <button onClick={onOpen} title={`${label === 'email' ? 'Email' : 'Call'} ${value}`} className={LINK_CLASS}
         style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:13,
-                color: dark ? HERO.link : T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0}}>
+                color: dark ? dark.link : T.attioText, minWidth:0, ...(dark ? {textAlign:'left', lineHeight:1.35, overflowWrap:'anywhere'} : {whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'})}}>
         {value}
       </button>
       <CopyButton text={value} label={label} onCopied={onCopied}/>
@@ -128,14 +143,14 @@ function QuickAction({icon, label, onClick, caption}){
     <button className="hof-press" onClick={onClick} title={label} aria-label={label}
       onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{width:34, height:32, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0,
-              border:`1px solid ${dark ? HERO.line : T.borderStrong}`, background: dark ? (h ? HERO.fillHover : HERO.fill) : '#fff', borderRadius:8, cursor:'pointer'}}>
-      <Icon name={icon} size={15} color={dark ? HERO.icon : T.gray600}/>
+              border:`1px solid ${dark ? dark.line : T.borderStrong}`, background: dark ? (h ? dark.fillHover : dark.fill) : '#fff', borderRadius:8, cursor:'pointer'}}>
+      <Icon name={icon} size={15} color={dark ? dark.icon : T.gray600}/>
     </button>
   );
   if(!caption) return btn;
   return (
     <div style={{display:'flex', flexDirection:'column', alignItems:'center', gap:5, minWidth:34}}>
-      {btn}<span onClick={onClick} data-hof-hover-to="prev" style={{fontSize:11.5, color: dark ? HERO.muted : T.attioMuted, whiteSpace:'nowrap', cursor:'pointer', lineHeight:1.2}}>{caption}</span>
+      {btn}<span onClick={onClick} data-hof-hover-to="prev" style={{fontSize:11.5, color: dark ? dark.muted : T.attioMuted, whiteSpace:'nowrap', cursor:'pointer', lineHeight:1.2}}>{caption}</span>
     </div>
   );
 }
@@ -154,10 +169,10 @@ function NameRow({contact, subtitle, headerActions, user}){
       {user ? <span style={{
         width:36, height:36, borderRadius:9999, background:c.avatar, color:c.mark, flexShrink:0,
         fontSize:13, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center',
-      }}>{nameInitials(contact.name)}</span> : <RecordAvatar name={contact.name} photo={contact.photo} size={36}/>}
+      }}>{nameInitials(contact.name)}</span> : <RecordAvatar name={contact.name} photo={contact.photo} size={36} tint={c.tint}/>}
       <div style={{minWidth:0, flex:1}}>
-        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{contact.name}</div>
-        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{subtitle}</div>}
+        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.lines}}>{contact.name}</div>
+        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.subLines}}>{subtitle}</div>}
       </div>
       {headerActions && <div style={{display:'flex', alignItems:'center', gap:2, flexShrink:0, ...c.actions}}>{headerActions}</div>}
     </div>
@@ -194,15 +209,17 @@ function QuickActionsBlock({items, primaryKey, object, record, onRun}){
   const {primary, icons} = splitQuickActions(items, primaryKey, object, record);
   const dark = React.useContext(PanelHeroCtx);
   if(!primary && !icons.length) return null;
+  // On the card: one row while the names fit (a few stand close together), else two even ones.
+  const need = icons.reduce((w, q) => w + Math.max(34, String(q.short || '').length * 6.2) + 4, 0), perRow = need <= 312 ? icons.length : Math.ceil(icons.length / 2);
   return (
     <div style={{display:'flex', flexDirection:'column', gap:10}}>
-      {icons.length > 0 && <div style={{display:'flex', gap:16, flexWrap:'wrap', alignItems:'flex-start'}}>
+      {icons.length > 0 && <div style={ dark && icons.length > 3 ? {display:'grid', gridTemplateColumns:`repeat(${perRow}, auto)`, justifyContent:'space-between', width: need <= 226 ? 'calc(100% - 128px)' : '100%', minWidth:210, gap:'10px 4px', alignItems:'start'} : {display:'flex', gap:16, flexWrap:'wrap', alignItems:'flex-start'}}>
         {icons.map(q => <QuickAction key={q.key} icon={q.icon} label={q.label} caption={q.short} onClick={()=>onRun(q)}/>)}
       </div>}
       {primary && <button className="hof-press" onClick={()=>onRun(primary)}
-        style={{display:'flex', alignItems:'center', justifyContent:'center', gap:8, width:'100%', height:34, border:'none', borderRadius:8, background: dark ? '#FFFFFF' : T.black, color: dark ? '#0B0D12' : '#fff',
+        style={{display:'flex', alignItems:'center', justifyContent:'center', gap:8, width:'100%', height:34, border:'none', borderRadius:8, background: dark ? dark.button : T.black, color: dark ? dark.buttonText : '#fff',
                 fontSize:13, fontWeight:500, fontFamily:'inherit', cursor:'pointer'}}>
-        <Icon name={primary.icon} size={14} color={dark ? '#0B0D12' : '#fff'}/>{primary.short || primary.label}
+        <Icon name={primary.icon} size={14} color={dark ? dark.buttonText : '#fff'}/>{primary.short || primary.label}
       </button>}
     </div>
   );
@@ -279,6 +296,23 @@ function OwnerLink({name, onOpen}){
       {name}
     </button>
   );
+}
+
+/* A colleague's name on a card (2026-12-25, Mohsin: "Name of the person should be clickable on
+   cards"): their profile, the user side panel, as OwnerLink opens it — it brings its own panel, so it
+   works on a board. A name that is no user of this CRM (a workflow, someone gone) is plain text. */
+function PersonLink({name, style}){
+  const hub = useRecordHub(), profile = React.useContext(OwnerProfileCtx);
+  const [open, setOpen] = React.useState(false);
+  const users = ((hub && hub.data) || {}).users || [], u = users.find(x => x.name === name && !x.deleted);
+  const text = {minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', ...(style || {})}, stop = (e) => e.stopPropagation();
+  if(!u) return <span style={text}>{name}</span>;
+  return (<>
+    <button type="button" className={LINK_CLASS} onMouseDown={stop} onClick={(e)=>{ e.stopPropagation(); profile ? profile.open(name) : setOpen(true); }}
+      style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:12.5, color:T.attioText, textAlign:'left', fontFamily:'inherit', ...text}}>{name}</button>
+    {/* Over the page: nothing done in it reaches the card, which opens and drags. */}
+    {open && ReactDOM.createPortal(<div onClick={stop} onMouseDown={stop}><OwnerProfilePanel key={u.id} name={u.id} fixed onClose={()=>setOpen(false)}/></div>, document.body)}
+  </>);
 }
 
 /* A property's label in a record's properties list (one line, the full label on hover), with the
@@ -437,7 +471,9 @@ function ContactDetailBody({contact, acts, onStub, onCopied, onCall, withName=tr
         <DetailHeader contact={contact} onStub={onStub} onCopied={onCopied} onCall={onCall} withName={withName && !nameRow} subtitle={contactSubtitle(contact, ps)}/>
         {sections.quickActions()}
       </PanelHeroCard>
+      {nameRow && <ViolationNotice/>}
       <ClientTimeStrip/>
+      {nameRow && <AutomationNotice/>}
       {ps.order.filter(id => id !== 'quickActions').map(id => { const el = sections[id] && sections[id](); return el ? <React.Fragment key={id}>{el}</React.Fragment> : null; })}
     </div>
   );
@@ -624,7 +660,6 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
     if(o === 'Call') return onCall ? onCall(contact) : hub && ra && hub.startCall({object:ra.object, id:ra.record.id});   // the call window
     // Email: the composer as this tab's creation panel (emails.jsx); elsewhere at the CRM's right edge.
     if(o === 'Email' && !isActivityTab) return hub && ra ? hub.composeEmail({object:ra.object, id:ra.record.id}) : onStub('Email');
-    if(o === 'Start Meeting') return onStub(o);   // a live meeting from the record: not defined yet
     setAdding(o); setPrefill(start || null);
   };
   React.useEffect(()=>{ setQ(''); setAdding(null); setPrefill(null); }, [tab.id]);
@@ -1071,7 +1106,7 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
   const data = useDashBusinessData(hub);
   const person = userStatPerson(data, user ? user.id : name);
   return (
-    <div role="dialog" aria-label={`${name} profile`} style={{
+    <div role="dialog" aria-label={`${name} profile`} data-hof-panel={fixed ? 'side' : undefined} style={{
       // Opened on its own (`fixed`): the small side panel, under the app header (2026-11-27); over a record panel: that panel's width.
       position: fixed ? 'fixed' : 'absolute', top: fixed ? APP_HEADER_H : 0, right:0, bottom:0, zIndex: fixed ? 90 : 5, width: fixed ? PANEL_XS : DETAIL_PANEL_W, maxWidth:'100%',
       transform: entered ? 'none' : 'translateX(100%)', transition:`transform ${DETAIL_MS}ms ${DETAIL_EASE}`,
@@ -1110,7 +1145,7 @@ function OwnerProfilePanel({name, onClose, user: userProp, editable, onSaveProfi
    to right). The two list screens say what they show (`setListOrder`); the order is taken as the first
    record opens on its full page and stays while going through it, so one that leaves the view as it's
    changed doesn't lose the place; it's let go when the record closes. A record the list doesn't show
-   has no arrows. */
+   can't be stepped from. By ↑ and ↓ only since 2026-12-25 — the bar has the quick search instead. */
 const LIST_ORDER = {}, LIST_WALK = {}, LIST_WALKERS = {};
 const setListOrder = (object, idsNow) => { if(object) LIST_ORDER[object] = idsNow; };
 let LIST_STEP_AT = 0;   // stepping: the next record is there at once (a crossfade, no slide)
@@ -1136,16 +1171,20 @@ function useListWalk(object, id, on, onStep){
       if(document.querySelector('[data-hof-floating], .hof-menu-in, .hof-menu-in-up, .hof-backdrop-in')) return;
       e.preventDefault(); go.current(e.key === 'ArrowDown' ? 1 : -1); };
     document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, [walking, visible]);
-  return walking ? {at, count:ids.length, step} : null;
 }
-function ListWalkButtons({walk, noun}){
-  const btn = (d, name) => { const off = d < 0 ? walk.at === 0 : walk.at === walk.count - 1;
-    return <button type="button" data-tip={off ? undefined : `${name} ${noun}`} aria-label={`${name} ${noun}`} disabled={off} onClick={()=>walk.step(d)} style={{...barIconBtn, opacity: off ? .35 : 1, cursor: off ? 'default' : 'pointer'}}>
-      <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={d < 0 ? {transform:'rotate(180deg)'} : undefined}/></button>; };
-  return <span style={{display:'inline-flex', alignItems:'center', gap:4, flexShrink:0}}>
-    <span style={{fontSize:12.5, color:T.attioMuted, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', marginRight:4}}>{(walk.at + 1).toLocaleString('en-US')} of {walk.count.toLocaleString('en-US')}</span>
-    {btn(-1, 'Previous')}{btn(1, 'Next')}
-  </span>;
+
+/* Quick search (2026-12-25, Mohsin: "instead of that … search … where we have the breadcrumb"; it took
+   the place of "3 of 504" and its two arrows): the record's name in the breadcrumb is a field — a click
+   writes in it, records of the same type listed under it by name, email or phone (headerSearch.jsx
+   searchRecordScore), only those the person may see; nothing typed: the ones opened last. The one
+   picked opens here, on the same tab. ↑ ↓ Enter Esc. */
+function RecordQuickSearch({object, record, onPick}){
+  const hub = useRecordHub(), item = (r) => ({id:r.id, name:r.name, photo:r.photo, sub:r.email || r.phone || ''});
+  const find = (text) => { if(!hub) return {items:[]};
+    const rows = (hubSeen(hub)[object] || []).filter(r => String(r.id) !== String(record.id)), q = searchFold(text);
+    if(!q) return {title:'Recent', items:recentRecords().filter(x => x.object === object).map(x => rows.find(r => String(r.id) === String(x.id))).filter(Boolean).slice(0, 6).map(item)};
+    return {items:rows.map(r => ({r, s:searchRecordScore(r, q)})).filter(x => x.s != null).sort((a, b) => a.s - b.s || String(a.r.name).localeCompare(String(b.r.name))).slice(0, 8).map(x => item(x.r))}; };
+  return <QuickSwitch avatars current={record} label={typePlural(object, 'Records')} find={find} onPick={onPick}/>;
 }
 
 /* Another record (a Deal) uses the same shell, passing `backLabel`, `renderName(headerActions)`,
@@ -1156,7 +1195,8 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
   const ra = useRecordAccess();
   const openObject = ra ? ra.object : 'contacts', openId = ra && ra.record ? ra.record.id : contact && contact.id;
   const openRecord = React.useMemo(() => ({object:openObject, id:openId}), [openObject, openId]);
-  const walk = useListWalk(openObject, openId, full, onStep);   // the record before and after it in its list
+  const hub = useRecordHub();
+  useListWalk(openObject, openId, full, onStep);   // ↑ ↓: the record before and after it in its list
   const [entered, setEntered] = React.useState(() => Date.now() - LIST_STEP_AT < 1000);
   React.useEffect(()=>{
     // Two frames so the off-screen start position is painted before the slide begins.
@@ -1222,8 +1262,9 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
             <Icon name="arrowLeft" size={14} color={T.gray600}/> {backLabel}
           </button>
           <span style={{fontSize:13, color:T.attioFaint}}>/</span>
-          <span style={{fontSize:13, color:T.attioText, fontWeight:500, flex:1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{contact.name}</span>
-          {walk && <ListWalkButtons walk={walk} noun={typeSingular(openObject, 'Record')}/>}
+          <RecordQuickSearch object={openObject} record={ra && ra.record || contact} onPick={(id) => { LIST_STEP_AT = Date.now(); const tab = {id:RECORD_TAB_NOW || 'overview', nonce:Date.now()};
+            if(onStep) onStep(id, tab); else if(hub) hub.openRecord(openObject, id, 'full'); }}/>
+          <span style={{flex:1}}/>
           {/* Layout Settings: the record type's Highlights and tabs (overviewSettings.jsx). */}
           <RecordViewSettings object={ra ? ra.object : 'contacts'}/>
           <button title="Back to side panel" onClick={onCollapse} style={barIconBtn}><Icon name="collapse" size={15} color={T.gray600}/></button>
@@ -1250,8 +1291,6 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
               </>;
               return renderName ? renderName(headerActions) : <NameRow contact={contact} subtitle={contactSubtitle(contact, panelSettings)} headerActions={headerActions}/>;
             })()}>
-            <ViolationNotice/>
-            <AutomationNotice recordId={contact && contact.id}/>
             {/* Collaborators (an approved office meeting's colleague): who else works this record. */}
             {ra && ra.record && (ra.record.collaborators || []).length > 0 && (
               <div style={{display:'flex', alignItems:'baseline', gap:8, fontSize:12.5, color:T.attioMuted, padding:'2px 0 10px'}}>
@@ -1288,4 +1327,4 @@ function ContactDetail({mode, contact, acts, properties, panelProperties, onClos
   );
 }
 
-Object.assign(window, {setListOrder, ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, WorkspaceTabPane, FloatingTabWindow, DetailFullCtx, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});
+Object.assign(window, {PersonLink, setListOrder, ReferralsTab, PanelHeroCtx, PanelNameCtx, PanelHeroCard, heroName, PropertyRowLabel, AssociatedRecordsValue, panelEditSpec, PanelEditableValue, ContactDetail, ContactDetailBody, ContactWorkspace, WorkspaceTabPane, FloatingTabWindow, DetailFullCtx, ownerDates, NameRow, ContactLine, QuickAction, OwnerLink, barIconBtn, CONTACT_TABS});

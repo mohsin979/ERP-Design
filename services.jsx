@@ -65,11 +65,11 @@ const serviceRow = (s) => ({...s, createdBy:creatorOf(s), price:servicePrice(s),
    below. `divided`: a separator under the header. Escape closes it. */
 // A detail panel's width to start with (DETAIL_SIDE_W): a form's, 560 (2026-12-10, as before 2026-11-27); a page shown in it, PANEL_DOC.
 const DETAIL_SIDE_W = PANEL_FORM;
-function PageSidePanel({title, onClose, menuItems, children, width = DETAIL_SIDE_W, divided}){
+function PageSidePanel({title, onClose, menuItems, children, width = DETAIL_SIDE_W, divided, switcher}){
   useEscapeClose(onClose);
   return (
     <ContentSidePanel width={width} zIndex={75} style={{background:'#fff', borderLeft:`1px solid ${T.border}`, boxShadow:'-8px 0 24px rgba(16,24,40,.08)', display:'flex', flexDirection:'column'}}>
-      <div style={divided ? {borderBottom:`1px solid ${T.border}`, flexShrink:0} : {flexShrink:0}}><SidePanelHeader title={title} onClose={onClose} menuItems={menuItems}/></div>
+      <div style={divided ? {borderBottom:`1px solid ${T.border}`, flexShrink:0} : {flexShrink:0}}><SidePanelHeader title={title} onClose={onClose} menuItems={menuItems} switcher={switcher}/></div>
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>{children}</div>
     </ContentSidePanel>
   );
@@ -88,9 +88,9 @@ function PanelFields({rows}){
   );
 }
 /* A template's detail panel: one title, a separator, its fields (label | value), then its content. */
-function DetailPanel({title, onClose, menuItems, width, fields, children}){
+function DetailPanel({title, onClose, menuItems, width, fields, children, switcher}){
   return (
-    <PageSidePanel width={width} title={title} onClose={onClose} menuItems={menuItems} divided>
+    <PageSidePanel width={width} title={title} onClose={onClose} menuItems={menuItems} switcher={switcher} divided>
       <div style={{flex:1, overflowY:'auto', padding:'8px 20px 24px', display:'flex', flexDirection:'column', gap:18}}>
         {fields && <PanelFields rows={fields}/>}
         {children}
@@ -251,7 +251,7 @@ function ServicesPage({flushTop}){
         scopeTabs={{items:templateScopeTabs('services', 'Services'), active:scope, onSelect:setScope}}
         actions={() => can('create') && <NewButton label="New Service" onClick={()=>{ setOpenId(null); setForm({}); }}/>}
         overlay={form ? <ServiceFormPanel key={form.initial ? form.initial.id : 'new'} initial={form.initial} onCancel={()=>setForm(null)} onSave={save}/>
-          : open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)}
+          : open && <DetailPanel title={open.name} switcher={switcherOf(shown.map(s => ({id:s.id, name:s.name, meta:fmtMoney(servicePrice(s), s.currency)})), open.id, 'Services', setOpenId)} onClose={()=>setOpenId(null)}
           menuItems={[...(can('edit', open) ? [{label:'Edit Service', onClick:()=>setForm({initial:open})}] : []), ...(can('delete', open) ? [{label:'Delete Service', danger:true, onClick:()=>setDeleting(open)}] : [])]}>
           <ServiceDetail service={open}/>
         </DetailPanel>}/>

@@ -153,7 +153,7 @@ function PlaybooksTab({data, setData, say, flushTop}){
         defaultViews={[{id:'tv-playbooks', name:'All Playbooks', sort:{key:'name', dir:'asc'}}]}
         scopeTabs={{items:templateScopeTabs('playbooks', 'Playbooks'), active:scope, onSelect:setScope}}
         actions={() => can('create') && <NewButton label="New Playbook" onClick={()=>{ setOpenId(null); setEditing({}); }}/>}
-        overlay={open && <DetailPanel title={open.name} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
+        overlay={open && <DetailPanel title={open.name} switcher={switcherOf(shown.map(p => ({id:p.id, name:p.name, words:p.sections.map(s => s.header).join(' ')})), open.id, 'Playbooks', setOpenId)} onClose={()=>setOpenId(null)} menuItems={actions(open).filter(it => !/^View/.test(it.label))}
           fields={[['Sections', String(open.sections.length)], ['Published For', publishedForLabel(open, data)], ['Created', open.createdAt ? fmtQuoteDate(open.createdAt) : ''], ['Created by', creatorOf(open)]]}>
           <PlaybookSections playbook={open}/>
         </DetailPanel>}/>

@@ -347,7 +347,7 @@ function StModal({title, children, primary, canSubmit = true, onSubmit, onCancel
   const root = React.useRef(null);
   useExitGhost(root, [{opacity:1}, {opacity:0}], 140);
   return (
-    <div ref={root} style={{position:'fixed', inset:0, zIndex, display:'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onCancel}>
+    <div ref={root} data-hof-window="" style={{position:'fixed', inset:0, zIndex, display:'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onCancel}>
       <div className="hof-backdrop-in" style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
       <div className="hof-card-in" onMouseDown={e=>e.stopPropagation()} style={{position:'relative', width, maxWidth:'calc(100vw - 32px)', background:'#fff',
                                                         borderRadius:12, boxShadow:'0 16px 40px rgba(16,24,40,.2)'}}>

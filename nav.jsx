@@ -41,7 +41,7 @@ const CRM_NAV_DEFAULT = () => ([
     {id:'meetings', label:'Meetings', icon:'videoCamera', hidden:false},
     {id:'notes',    label:'Notes',    icon:'notepad',     hidden:false},
     {id:'quotes',   label:'Quotes',   icon:'quote',       hidden:false},
-    {id:'invoices', label:'Invoices', icon:'coins',       hidden:false},
+    {id:'invoices', label:'Invoices', icon:'invoice',       hidden:false},
     {id:'documents', label:'Documents', icon:'files',     hidden:false},
   ]},
   // Services moved to Settings → Templates (a kind of template).
@@ -160,12 +160,12 @@ const ADDED_NAV_ITEMS = [{after:'dashboard', item:{id:'myDay', label:'My Day', i
   {group:'automation', after:'reports', item:{id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false}},
   {group:'marketing', after:'ads', item:{id:'forms', label:'Forms', icon:'forms', hidden:false}},
   {group:'tools', after:'quotes', item:{id:'documents', label:'Documents', icon:'files', hidden:false}},
-  {group:'tools', after:'quotes', item:{id:'invoices', label:'Invoices', icon:'coins', hidden:false}}];
+  {group:'tools', after:'quotes', item:{id:'invoices', label:'Invoices', icon:'invoice', hidden:false}}];
 // Groups renamed since a navigation was saved: the Automation group (once Workflows) is Administrative.
 const RENAMED_NAV_GROUPS = {automation:'Administrative'};
 function navWithObjects(nav, objects){
   const ids = new Set((objects || []).map(o => o.id));
-  const next = nav.map(e => e.group ? {...e, label:RENAMED_NAV_GROUPS[e.id] || e.label, items:e.items.filter(x => !REMOVED_NAV_IDS.includes(x.id) && (!isObjectNavItem(x.id) || ids.has(x.id)))} : e)
+  const next = nav.map(e => e.group ? {...e, label:RENAMED_NAV_GROUPS[e.id] || e.label, items:e.items.filter(x => !REMOVED_NAV_IDS.includes(x.id) && (!isObjectNavItem(x.id) || ids.has(x.id))).map(x => x.id === 'invoices' ? {...x, icon:'invoice'} : x)} : e)
     .filter(e => e.group || !isObjectNavItem(e.id) || ids.has(e.id));
   /* Settings is in the Administrative group (a navigation saved before had it on its own, last)
      and is always shown, as is that group. */
@@ -207,7 +207,7 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
   const bg = state==='active' ? T.black : 'transparent';
   const color = state==='active' ? '#fff' : T.gray600;
   return (
-    <div onClick={()=> onClick && onClick()}
+    <div onClick={()=> onClick && onClick()} data-hof-nav="item" data-active={active ? 'true' : 'false'}
       onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}
       title={collapsed ? label : undefined}
       style={{
@@ -217,7 +217,7 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
         background:bg, cursor:'pointer',
         fontSize:13, marginBottom:2,
       }}>
-      <Icon name={icon} size={15} color={color}/>
+      <Icon name={icon} size={16} color={color}/>
       {!collapsed && <span className="hof-fade-in" style={{color, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{label}</span>}
     </div>
   );
@@ -231,7 +231,7 @@ function CrmNavGroup({group, active, collapsed, setActive, first}){
   return (
     <div style={{marginTop: first ? 0 : collapsed ? 10 : 18}}>
       {!collapsed && (
-        <div onClick={()=>setOpen(o=>!o)} style={{display:'flex', alignItems:'center', gap:4, padding:'2px 2px 6px', color:T.gray400, fontSize:11.5, cursor:'pointer', userSelect:'none'}}>
+        <div onClick={()=>setOpen(o=>!o)} data-hof-nav="group" style={{display:'flex', alignItems:'center', gap:4, padding:'2px 2px 6px', color:T.gray400, fontSize:11.5, cursor:'pointer', userSelect:'none'}}>
           <Icon name="chevDown" size={T.chevronSize} color={T.gray400} style={{transform: open ? 'none' : 'rotate(-90deg)', transition:'transform var(--hof-base) var(--hof-inout)'}}/>
           <span>{group.label}</span>
         </div>
@@ -252,14 +252,14 @@ function SidebarHead({onBack, collapsed, onCollapse, children}){
     <div style={{display:'flex', alignItems:'center', justifyContent: collapsed ? 'center' : 'space-between', gap:8, marginBottom:16, padding:'0 2px'}}>
       {!collapsed && (
         <div style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
-          <div onClick={onBack} title="Back to main navigation" style={{display:'flex', cursor:'pointer', flexShrink:0}}><Icon name="arrowLeft" size={14} color={T.gray600}/></div>
+          <div onClick={onBack} title="Back to main navigation" data-hof-nav="tool" style={{display:'flex', cursor:'pointer', flexShrink:0}}><Icon name="arrowLeft" size={14} color={T.gray600}/></div>
           {children}
         </div>
       )}
       {/* One supplied panel glyph serves both directions (as in Attio): it is asymmetric, so
           the previous 180° flip would put the rail on the right with its rows upside-down at
           the bottom. Direction is carried by the tooltip and by the sidebar itself. */}
-      <div onClick={onCollapse} title={collapsed ? 'Expand' : 'Collapse'} style={{cursor:'pointer', display:'flex', flexShrink:0}}>
+      <div onClick={onCollapse} title={collapsed ? 'Expand' : 'Collapse'} data-hof-nav="tool" style={{cursor:'pointer', display:'flex', flexShrink:0}}>
         <Icon name="sidebarCollapse" size={18} color={T.gray600}/>
       </div>
     </div>
@@ -286,7 +286,7 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
     .map(e => e.group ? {...e, items:e.items.filter(x => navCan(x.id))} : e);
 
   return (
-    <div style={sidebarFrame(collapsed)}>
+    <div data-hof-frame="rail" style={sidebarFrame(collapsed)}>
       <SidebarHead onBack={onBack} collapsed={collapsed} onCollapse={()=>setCollapsed(c=>!c)}><CrmSwitcher/></SidebarHead>
 
       {/* The entries scroll on their own when taller than the window; Customize stays in view.
@@ -300,7 +300,7 @@ function CrmSidebar({active, setActive, onBack, nav, setNav}){
       </div>
 
       {/* Customize: one's own navigation — only with Manage Own Navigation (2026-11-26; "Edit Nav" until 2026-12-21). */}
-      {setNav && <div style={{height:1, background:T.border, margin:'0 0 8px', flexShrink:0}}/>}
+      {setNav && <div data-hof-nav="sep" style={{height:1, background:T.border, margin:'0 0 8px', flexShrink:0}}/>}
       {setNav && <CrmNavItem icon="edit" label="Customize" active={false} collapsed={collapsed}
         onClick={()=>setManaging(JSON.parse(JSON.stringify(nav || CRM_NAV_DEFAULT())))}/>}
 
@@ -346,7 +346,7 @@ const PEOPLE_DEFAULT_PAGE = 'people.dashboard';
 function PeopleSidebar({active, setActive, onBack}){
   const [collapsed, setCollapsed] = React.useState(false);
   return (
-    <div style={sidebarFrame(collapsed)}>
+    <div data-hof-frame="rail" style={sidebarFrame(collapsed)}>
       <SidebarHead onBack={onBack} collapsed={collapsed} onCollapse={()=>setCollapsed(c=>!c)}><PeopleSwitcher/></SidebarHead>
       <div style={sidebarScroll(collapsed)}>
         {PEOPLE_NAV.map((g, i) => <CrmNavGroup key={g.id} group={g} active={active} collapsed={collapsed} setActive={setActive} first={i === 0}/>)}
@@ -428,7 +428,7 @@ function CrmSettingsNav({active, setActive, onClose, data, onOpenEntity}){
     if(e.key === 'Enter'){ e.preventDefault(); open(results[cursor]); }
   };
   return (
-    <div style={{width:200, height:'100%', background:'#fff', borderRight:`1px solid ${T.border}`, display:'flex', flexDirection:'column', flexShrink:0, padding:'16px 12px'}}>
+    <div data-hof-frame="subrail" style={{width:200, height:'100%', background:'#fff', borderRight:`1px solid ${T.border}`, display:'flex', flexDirection:'column', flexShrink:0, padding:'16px 12px'}}>
       <div onClick={onClose} title="Collapse Settings menu" style={{display:'flex', alignItems:'center', gap:8, marginBottom:16, padding:'0 2px', minHeight:18, cursor:'pointer', alignSelf:'flex-start'}}>
         <Icon name="arrowLeft" size={14} color={T.gray600}/>
         <span style={{fontSize:13, fontWeight:600, color:T.attioText}}>Settings</span>
@@ -498,7 +498,7 @@ function NavPreview({nav}){
     .map(e => e.group ? {...e, items:e.items.filter(x => !x.hidden && navCan(x.id))} : e);
   return (
     <div style={{display:'flex', justifyContent:'center', padding:24}}>
-      <div style={{...sidebarFrame(false), height:'auto', borderRadius:12, border:`1px solid ${T.border}`}}>
+      <div data-hof-frame="rail" style={{...sidebarFrame(false), height:'auto', borderRadius:12, border:`1px solid ${T.border}`}}>
         {entries.map((e, i) => e.group
           ? <CrmNavGroup key={e.id} group={e} active={null} collapsed={false} setActive={()=>{}}/>
           : <div key={e.id} style={{marginTop: i > 0 && entries[i-1].group ? 18 : 0}}>
@@ -516,7 +516,7 @@ function NavEditModal({nav, title, onClose, onSave}){
 function NavManagementModal({draft, setDraft, onApply, onClose, title = 'Edit Navigation'}){
   useEscapeClose(onClose);
   return (
-    <div style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
+    <div data-hof-window="" style={{position:'fixed', inset:0, zIndex:120, display:'flex', alignItems:'center', justifyContent:'center'}}>
       <div onClick={onClose} style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
       <div style={{position:'relative', width:460, maxWidth:'94vw', maxHeight:'88vh', background:'#fff', borderRadius:12,
                    boxShadow:'0 16px 40px rgba(16,24,40,.24)', display:'flex', flexDirection:'column'}}>

@@ -24,7 +24,7 @@
    Customer Owner is a user (stored by ID); each change is recorded as an owner-change activity
    (App). A customer moved into a Lost stage — board drag, Edit form, side panel, Bulk Actions — is
    asked its Lost Reason first, as a deal is (board.jsx withLostReason, 2026-11-27); Status shows as
-   a pill on Leads, Deals and Customers alike. Export downloads the current view as CSV. Not defined yet (placeholder): Enrich, calling, email and meetings, what Smart
+   a pill on Leads, Deals and Customers alike. Export downloads the current view as CSV. Not defined yet (placeholder): calling, email and meetings, what Smart
    Actions recommend. */
 
 /* ── Sample customers ── people (and one company) a sale turned into customers, each in the
@@ -249,11 +249,11 @@ function CustomerFormModal({data, mode = 'add', initial, links, contacts = [], d
 /* The customer ⋯ menu — the one record menu (StandardRecordMenu): the tools · Create Deal while
    the customer has no deal, Create Referral Lead (a lead referred by this customer — 2026-11-23),
    then Go to Deal (its parent deal — a customer has one) · Copy Email, Edit Customer, Edit Customer Owner,
-   Copy Phone Number, Copy Customer, Enrich Customer · Layout Settings · Delete Customer. */
-function CustomerActionsMenu({customer, onTool, onCreateDeal, onGoToDeal, onCreateReferral, onEdit, onOwner, onEnrich, onDelete, onCopied, onViewSettings, visible}){
+   Copy Phone Number, Copy Customer · Layout Settings · Delete Customer. */
+function CustomerActionsMenu({customer, onTool, onCreateDeal, onGoToDeal, onCreateReferral, onEdit, onOwner, onDelete, onCopied, onViewSettings, visible}){
   return (
     <StandardRecordMenu object="customers" record={customer} noun={typeSingular('customers', 'Customer')} email={customer.email} phone={customer.phone} copyText={customerCopyText(customer)}
-      onTool={onTool} onCreateDeal={customerTakesDeal(customer) ? onCreateDeal : undefined} onGoToDeal={customerHasDeal(customer) ? onGoToDeal : undefined} onCreateReferral={onCreateReferral} onEdit={onEdit} onOwner={onOwner} onEnrich={onEnrich}
+      onTool={onTool} onCreateDeal={customerTakesDeal(customer) ? onCreateDeal : undefined} onGoToDeal={customerHasDeal(customer) ? onGoToDeal : undefined} onCreateReferral={onCreateReferral} onEdit={onEdit} onOwner={onOwner}
       onDelete={onDelete} onCopied={onCopied} onViewSettings={onViewSettings} visible={visible}/>
   );
 }
@@ -265,10 +265,10 @@ function CustomerNameRow({customer, subtitle, headerActions}){
   const c = heroName(React.useContext(PanelHeroCtx));
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, minWidth:0}}>
-      <RecordAvatar name={customer.name} photo={customer.photo} size={36}/>
+      <RecordAvatar name={customer.name} photo={customer.photo} size={36} tint={c.tint}/>
       <div style={{minWidth:0, flex:1}}>
-        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{customer.name}</div>
-        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{subtitle}</div>}
+        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.lines}}>{customer.name}</div>
+        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.subLines}}>{subtitle}</div>}
       </div>
       {headerActions && <div style={{display:'flex', alignItems:'center', gap:2, flexShrink:0, ...c.actions}}>{headerActions}</div>}
     </div>
@@ -460,7 +460,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
       onCreateDeal={onCreateDeal ? ()=>associatedCreateCan('customers', rec) ? setCreatingDeal(rec) : showToast(`You can't create records from this ${typeNoun('customers', 'customer')}`) : undefined} onGoToDeal={()=>goToDeal(rec)}
       onCreateReferral={hub && hub.leadCreation ? ()=>setReferralFor(rec) : undefined}
       onEdit={()=>setForm({mode:'edit', id:rec.id, initial:rec})} onOwner={()=>setChangingOwner(rec)}
-      onEnrich={()=>setStub(`Enrich ${typeNoun('customers', 'customer')} · ${rec.name}`)} onDelete={()=>recordCan('customers', rec, 'delete') ? setPendingDelete(rec) : showToast(`You can't delete this ${typeNoun('customers', 'customer')}`)} onCopied={showToast} onViewSettings={onViewSettings}/>;
+      onDelete={()=>recordCan('customers', rec, 'delete') ? setPendingDelete(rec) : showToast(`You can't delete this ${typeNoun('customers', 'customer')}`)} onCopied={showToast} onViewSettings={onViewSettings}/>;
   };
   // Quick actions run what their ⋯ menu items run.
   const onQuick = (key, c) => { const rec = byId.get(c.id) || c; return runQuickAction(key, {onTool:(k)=>toolAction(k, rec), onOwner:()=>setChangingOwner(rec),
@@ -479,7 +479,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
       ids.forEach(id => onRecordDeleted && onRecordDeleted('customers', id));
       if(detail && ids.includes(detail.id)) setDetail(null);
     }});
-  const fullSchema = {...schema, mergeColumns:true, recordObject:'customers', pipelineLabel:(id) => (pipelineOf(id) || pipelines[0] || {}).label || '',
+  const fullSchema = {...schema, mergeColumns:true, recordObject:'customers', hover:{onOpen:openCustomer, onQuick, menu:(r)=>menu(r)}, pipelineLabel:(id) => (pipelineOf(id) || pipelines[0] || {}).label || '',
     renderCell:(key, r) => key === 'name' ? <span data-customer-id={r.id} style={{display:'inline-flex', alignItems:'center', gap:8, minWidth:0, maxWidth:'100%'}}>
         <ContactName name={r.name} onOpen={()=>openCustomer(r)} style={{fontSize:'inherit', fontWeight:500}}/><DealPromptMarker dealId={r.id}/></span>
       : key === 'status' && r.status ? <StatusPill status={r.status} map={STATUS_PILLS}/> : undefined,
@@ -548,7 +548,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
         onSave={(owner)=>{ withUndo(hub, () => updateCustomer(changingOwner.id, {owner})); setChangingOwner(null); }}/>}
       {customerBulk.bulkModal}
       {/* Delete Customer: its activity goes with it; its contact and deals stay as they are. */}
-      {pendingDelete && <DeleteConfirmModal contactName={pendingDelete.name} noun={typeSingular('customers', 'Customer')} paid={recordHasPayments('customers', pendingDelete.id)}
+      {pendingDelete && <DeleteConfirmModal contactName={pendingDelete.name} noun={typeSingular('customers', 'Customer')} paid={recordHasPayments('customers', pendingDelete.id)} plans={{object:'customers', ids:[pendingDelete.id]}}
         note={associatedNote([[typeNoun('contacts', 'lead'), typePlural('contacts', 'Leads').toLowerCase(), contactsOf(pendingDelete).length], [typeNoun('deals', 'deal'), typePlural('deals', 'Deals').toLowerCase(), dealsOf(pendingDelete).length]], typeNoun('customers', 'customer'))}
         onCancel={()=>setPendingDelete(null)}
         onConfirm={()=>{

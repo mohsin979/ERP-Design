@@ -211,7 +211,7 @@ const fieldOperators = (f, opts) => { const p = fieldProperty(f); return p ? pro
 // A field's operator by id — its type's (no Changed here: those are the trigger's), else one saved before.
 const fieldOperatorOf = (f, id) => f && (fieldOperators(f, {withChange:false}).find(o => o.id === id) || (CONDITION_OPERATORS[f.kind] || []).find(o => o.id === id)) || null;
 const latest = (acts, test) => acts.find(test) || {};   // activities are newest first
-const isSentEmail = (a) => a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled';
+const isSentEmail = (a) => a.type === 'email' && a.direction === 'sent' && a.status !== 'scheduled' && !emailInternal(a);
 const opts = (list) => list.map(v => typeof v === 'string' ? {value:v, label:v} : v);
 const countField = (key, group, label, test) => ({key:`count:${key}`, group, label, kind:'count', get:(env) => env.acts.filter(test).length});
 /* Activity fields — on the record's own activities. */
@@ -3892,7 +3892,7 @@ const VIOLATION_TONE = {color:T.red, bg:'#FEF3F2', border:'#FDA29B'};
 // Open violations: Required prompts still pending (one whose stage the record left is Not applicable).
 const openViolations = (ctx, match) => ctx ? ctx.state.prompts.filter(p => p.required && p.status === 'pending' && match(p)) : [];
 /* An Object's violations — on its records in `pipelines` when given (the pipelines in view). */
-const dealViolations = (ctx, object = 'deals', pipelines) => openViolations(ctx, p => recordObjectOf(p.dealId) === object
+const dealViolations = (ctx, object = 'deals', pipelines) => openViolations(ctx, p => recordObjectOf(p.dealId) === object && recordSeen(object, p.dealId)   // only on records the person may view (2026-12-25)
   && ctx.deals.some(d => d.id === p.dealId && (!pipelines || pipelines.includes(d.pipeline))));
 /* The enabled workflows that apply to an Object's records in `pipelines` (the pipelines in view):
    in that Object (or company-wide), with a trigger, and in one of those pipelines — or in none
@@ -4050,12 +4050,12 @@ function ViolationMark({prop, tab, inst}){
   return <span title={lines.join('\n')} aria-label={`Needs attention: ${lines.join(' ')}`}
     style={{width:7, height:7, borderRadius:9999, background:VIOLATION_RED, flexShrink:0, display:'inline-block', boxShadow:'0 0 0 2px #FEE4E2'}}/>;
 }
-/* The record's required actions (Track Violations), at the top of its side panel and full page:
-   each open violation as a red pill that does it — the action's own name (Update Deal Type value,
-   Create a task, Move to CCL Sent, Assign to …), why on hover. Two show; the rest under +N. A
-   record kept in a blocked stage: Edit <the property that blocks it>, else its card in the panel. */
-const RECORD_NOTICE_PILL = {display:'inline-flex', alignItems:'center', gap:6, height:26, padding:'0 10px', borderRadius:9999, fontSize:12.5, fontWeight:500, fontFamily:'inherit',
-  cursor:'pointer', maxWidth:'100%', minWidth:0, flexShrink:0};
+/* The record's required actions (Track Violations), a card of its own under the record's card, on its
+   side panel and full page (2026-12-25, Mohsin: "much cleaner, proper card"; they were red pills above
+   it): "Action Required" and how many, then a row each — the action's own name (Update Deal Type value,
+   Create a task, Move to CCL Sent, Assign to …) and why; the row does it. Three show; the rest under
+   "Show <n> More". A record kept in a blocked stage: Edit <the property that blocks it>, else its card
+   in the panel. */
 function ViolationNotice(){
   const v = useRecordViolations(), ctx = useWorkflowEngineCtx();
   const [more, setMore] = React.useState(false);
@@ -4068,28 +4068,31 @@ function ViolationNotice(){
     // Not theirs to do (decision 4): shown, but it does nothing and says why.
     const blocked = p.kind === 'blockEntry' ? (editProp && deal && !fieldEditCan(recordObjectOf(deal.id), recordObjectOf(deal.id) === 'contacts' ? {...deal, id:Number(deal.id)} : deal, editProp) ? "You don't have permission to do this" : '') : promptBlockReason(p, deal, ctx.data);
     return {p, run: blocked ? () => {} : run, blocked, label: p.kind !== 'blockEntry' ? p.title : editProp ? `Edit ${editProp.label}` : 'Change Values',
-      why: blocked || `${violationExplanation(ctx.data, p)}\n${violationRule(ctx.data, p)}`};
+      why: violationExplanation(ctx.data, p)};
   });
-  const shown = items.slice(0, 2), rest = items.slice(2);
-  const red = {border:'1px solid #FECDCA', background:'#FEF3F2', color:'#B42318'};
+  const shown = more ? items : items.slice(0, 3), rest = items.length - shown.length;
   return (
-    <div role="alert" style={{display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, marginBottom:14, minWidth:0}}>
-      {shown.map(it => (
-        <button key={it.p.id} type="button" title={it.why} onClick={it.run} aria-disabled={it.blocked ? 'true' : undefined} style={{...RECORD_NOTICE_PILL, ...red, ...(it.blocked ? {opacity:.55, cursor:'not-allowed'} : {})}}>
-          <Icon name={PROMPT_ICON[it.p.kind] || 'warningCircle'} size={13} color={VIOLATION_RED}/>
-          <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{it.label}</span>
-        </button>
-      ))}
-      {rest.length > 0 && (
-        <span style={{position:'relative', display:'inline-flex'}} onMouseDown={e=>e.stopPropagation()}>
-          <button type="button" aria-expanded={more} aria-haspopup="menu" onClick={()=>setMore(o => !o)} style={{...RECORD_NOTICE_PILL, ...red, fontWeight:600}}>+{rest.length}</button>
-          <MenuShell open={more} onClose={()=>setMore(false)} width={260}>
-            {rest.map(it => <MenuItem key={it.p.id} icon={<Icon name={PROMPT_ICON[it.p.kind] || 'warningCircle'} size={13} color={VIOLATION_RED}/>} label={it.label} onClick={()=>{ setMore(false); it.run(); }}/>)}
-          </MenuShell>
-        </span>
-      )}
+    <section role="alert" aria-label="Action Required" style={{border:`1px solid ${T.attioLine}`, borderRadius:14, background:'#fff', overflow:'hidden', marginTop:-8}}>
+      <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 14px 6px'}}>
+        <span style={{fontSize:13, fontWeight:600, color:T.attioText}}>Action Required</span>
+        <span style={{minWidth:18, height:18, padding:'0 5px', borderRadius:9999, background:'#FEF3F2', color:VIOLATION_RED, fontSize:11.5, fontWeight:600, display:'inline-flex', alignItems:'center', justifyContent:'center', fontVariantNumeric:'tabular-nums'}}>{items.length}</span>
+      </div>
+      <div style={{padding:'0 6px 6px'}}>
+        {shown.map(it => (
+          <button key={it.p.id} type="button" data-tip={it.blocked || undefined} onClick={it.run} aria-disabled={it.blocked ? 'true' : undefined}
+            style={{display:'flex', alignItems:'center', gap:10, width:'100%', padding:'8px 8px', border:'none', borderRadius:10, background:'transparent', textAlign:'left', fontFamily:'inherit', cursor: it.blocked ? 'not-allowed' : 'pointer', opacity: it.blocked ? .55 : 1}}>
+            <span style={{width:32, height:32, borderRadius:10, background:'#FEF3F2', flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center'}}><Icon name={PROMPT_ICON[it.p.kind] || 'warningCircle'} size={15} color={VIOLATION_RED}/></span>
+            <span style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:2}}>
+              <span style={{fontSize:13, fontWeight:500, color:T.attioText, lineHeight:'18px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{it.label}</span>
+              <span style={{fontSize:12, color:T.attioMuted, lineHeight:'16px', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical', overflow:'hidden'}}>{it.why}</span>
+            </span>
+            <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform:'rotate(-90deg)', flexShrink:0}}/>
+          </button>
+        ))}
+        {rest > 0 && <button type="button" className={LINK_CLASS} onClick={()=>setMore(true)} style={{border:'none', background:'transparent', padding:0, margin:'4px 8px 8px', fontSize:12.5, fontWeight:500, color:T.attioText, fontFamily:'inherit', cursor:'pointer'}}>Show {rest} More</button>}
+      </div>
       {editing && <EditPropertyModal deal={editing.deal} prop={editing.prop} violation={editing.violation} onClose={()=>setEditing(null)}/>}
-    </div>
+    </section>
   );
 }
 /* The record's automations, under its required actions: one line — the workflow and what it did —
@@ -4117,8 +4120,8 @@ const automationRevertible = (r, acts) => automationSteps(r).some(st => st.effec
 const runRevertible = (r, acts) => !r.reverted && (automationRevertible(r, acts) || (r.steps || []).some(st => st.status === 'scheduled'));
 const automationLine = (data, r) => { const raw = (data.workflows || []).find(x => x.id === r.workflowId), w = raw && normalizeWorkflow(raw);
   return `${(w && (w.name || workflowTitle(data, w))) || 'Workflow'}${r.ifBranch ? ` · ${r.ifBranch}` : ''} · ${automationSteps(r).map(st => st.result).filter(Boolean).join(' · ')}`; };
-function AutomationNotice({recordId}){
-  const ctx = useWorkflowEngineCtx(), hub = useRecordHub();
+function AutomationNotice(){
+  const ctx = useWorkflowEngineCtx(), hub = useRecordHub(), open = useRecordAccess(), recordId = open && open.record ? open.record.id : null;
   const [more, setMore] = React.useState(false);
   const list = recordAutomations(ctx, recordId);
   if(!list.length) return null;
@@ -4138,7 +4141,7 @@ function AutomationNotice({recordId}){
   );
   const [first, ...rest] = list, text = (r) => automationLine(ctx.data, r);
   return (
-    <div data-automation-notice="" style={{display:'flex', alignItems:'center', gap:8, padding:'6px 8px 6px 10px', marginBottom:14, borderRadius:8, background:T.headerBg, border:`1px solid ${T.border}`,
+    <div data-automation-notice="" style={{display:'flex', alignItems:'center', gap:8, padding:'10px 10px 10px 14px', marginTop:-8, borderRadius:14, background:'#fff', border:`1px solid ${T.attioLine}`,
       color:T.attioText, fontSize:12.5, minWidth:0}}>
       <Icon name="workflows" size={13} color={T.gray600} style={{flexShrink:0}}/>
       <span title={text(first)} style={{flex:1, minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{text(first)}</span>
@@ -4185,18 +4188,6 @@ function useRecordFocus(recordId){
   return [on, ref];
 }
 const RECORD_FOCUS_RING = {border:`1px solid ${VIOLATION_TONE.color}`, boxShadow:`0 0 0 3px ${VIOLATION_TONE.bg}`};
-function ViolatedRequirement({p}){
-  const reasons = (p.reasons || []).filter(r => r.text);
-  if(!reasons.length) return null;
-  return (
-    <div style={{display:'flex', flexDirection:'column', gap:6}}>
-      <div style={{fontSize:12.5, color:T.attioMuted}}>Violated requirement</div>
-      {reasons.map((r, i) => (
-        <div key={i} style={{fontSize:13, color:T.attioText, lineHeight:1.45}}>{r.text}{r.actual != null && r.actual !== '' ? <span style={{color:T.attioMuted}}> · now {r.actual}</span> : null}</div>
-      ))}
-    </div>
-  );
-}
 // Resolving one that needs input (a value, a note, a date) opens its modal; the others run as they are.
 const PROMPT_NEEDS_INPUT = ['setProperty', 'addNote', 'scheduleMeeting', 'createRecord', 'logMeeting', 'logCall', 'deleteRecord'];
 /* Initiate Call: the record's call window opens (the violation ends once the call is made). */
@@ -4207,16 +4198,8 @@ const startViolationCall = (ctx, p) => ctx && ctx.openRecord && ctx.openRecord(p
    line in the event's tone — red: Violation / Automatic Action); its Context; Expected | Current;
    then the event's section — Action Required (Violation) or Resolved (Automatic Action). `ev`: {name, rule, context, exp:{expected, current, join}}. */
 const EVENT_TONES = {violation:VIOLATION_TONE, automatic:VIOLATION_TONE};
-// A card's section: its title, then its actions (stacked, left-aligned).
-const EventSection = ({title, children}) => (
-  <div style={{display:'flex', flexDirection:'column', gap:10}}>
-    <div style={{fontSize:15, color:T.attioText}}>{title}</div>
-    {children}
-  </div>
-);
 const eventBtn = (primary) => ({alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:8, height:32, padding:'0 14px', borderRadius:8, fontSize:13, fontWeight:500,
   fontFamily:'inherit', cursor:'pointer', whiteSpace:'nowrap', ...(primary ? {border:'none', background:T.black, color:'#fff'} : {border:`1px solid ${T.borderStrong}`, background:'#fff', color:T.attioText})});
-const eventBtnDisabled = {background:T.gray400, cursor:'default'};
 // A move a workflow still keeps out (Enforce Rules): locked, not just dimmed.
 const eventBtnLocked = {background:'#F5F5F5', color:T.gray400, border:`1px solid ${T.borderStrong}`, cursor:'not-allowed'};
 /* A violation's actions (Action Required): Edit <property> as the primary when the workflow watches
@@ -4231,51 +4214,60 @@ const violationAssociatedRemedy = (ctx, p) => {
   return v && !associatedRecordsOf(d, v.triggerConfig.associatedObject, ctx.deals).length ? {deal:d, object:v.triggerConfig.associatedObject} : null;
 };
 const getWorkflowFrom = (data, id) => { const raw = ((data && data.workflows) || []).find(w => w.id === id); return raw ? normalizeWorkflow(raw) : null; };
+/* One required action as a row on a Violation Card's gray action area (2026-12-25): its icon, its
+   name and a chevron, white on the gray; the first in black. */
+const ViolationActionRow = ({icon, label, onClick, primary}) => (
+  <button type="button" className="hof-press" onClick={onClick} style={{display:'flex', alignItems:'center', gap:10, width:'100%', minHeight:36, padding:'0 12px', borderRadius:9, fontSize:13, fontWeight:500, textAlign:'left', fontFamily:'inherit', cursor:'pointer',
+    border:`1px solid ${primary ? T.black : T.borderStrong}`, background: primary ? T.black : '#fff', color: primary ? '#fff' : T.attioText}}>
+    {icon && <Icon name={icon} size={15} color={primary ? '#fff' : T.attioText} style={{flexShrink:0}}/>}
+    <span style={{flex:1, minWidth:0, padding:'8px 0', lineHeight:'18px'}}>{label}</span>
+    <Icon name="chevDown" size={T.chevronSize} color={primary ? '#fff' : T.gray600} style={{transform:'rotate(-90deg)', flexShrink:0}}/>
+  </button>
+);
 function AssociatedRemedyButtons({remedy, primary}){
   const ctx = useWorkflowEngineCtx();
   const [linking, setLinking] = React.useState(null);
   const noun = objectName(ctx.data, remedy.object).replace(/s$/, '');
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+  const form = linking && <span onClick={e=>e.stopPropagation()}><AssociatedRecordForm deal={remedy.deal} object={remedy.object} link={linking === 'link'} onClose={()=>setLinking(null)}/></span>;
   return (<>
-    <button onClick={stop(()=>setLinking('create'))} style={eventBtn(primary)}><Icon name="plus" size={14} color={primary ? '#fff' : T.attioText}/>Create {noun.toLowerCase()}</button>
-    <button onClick={stop(()=>setLinking('link'))} style={eventBtn(false)}><Icon name="openRecord" size={14} color={T.attioText}/>Associate an existing {noun.toLowerCase()}</button>
-    {linking && <span onClick={e=>e.stopPropagation()}><AssociatedRecordForm deal={remedy.deal} object={remedy.object} link={linking === 'link'} onClose={()=>setLinking(null)}/></span>}
+    <ViolationActionRow icon="plus" label={`Create ${noun.toLowerCase()}`} primary={primary} onClick={stop(()=>setLinking('create'))}/>
+    <ViolationActionRow icon="openRecord" label={`Associate an existing ${noun.toLowerCase()}`} onClick={stop(()=>setLinking('link'))}/>
+    {form}
   </>);
 }
+// As full-width rows: the Violations panel's cards and a violation's modal.
 function ViolationActions({p, editProp, onEdit, onResolve}){
   const ctx = useWorkflowEngineCtx();
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   const assoc = violationAssociatedRemedy(ctx, p);
-  const action = (primary) => (
-    <button onClick={stop(onResolve)} style={eventBtn(primary)}><Icon name={PROMPT_ICON[p.kind] || 'forward'} size={14} color={primary ? '#fff' : T.attioText}/>{p.title}</button>
-  );
+  const action = (primary) => <ViolationActionRow icon={PROMPT_ICON[p.kind] || 'forward'} label={p.title} primary={primary} onClick={stop(onResolve)}/>;
   // Change values (a record already in a blocked stage): the edit is the action; it resolves once the block no longer applies.
+  const edit = () => <ViolationActionRow icon="edit" label={`Edit ${editProp.label}`} primary onClick={stop(()=>onEdit(editProp))}/>;
   if(p.kind === 'blockEntry' && assoc) return <AssociatedRemedyButtons remedy={assoc} primary/>;
-  if(p.kind === 'blockEntry') return editProp ? <button onClick={stop(()=>onEdit(editProp))} style={eventBtn(true)}>Edit {editProp.label}</button>
-    : <div style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.45}}>Change the values in this workflow’s triggers. It resolves once the block no longer applies, or when the record leaves the stage.</div>;
+  if(p.kind === 'blockEntry') return editProp ? edit() : <div style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.45}}>Change the values in this workflow’s triggers. It resolves once the block no longer applies, or when the record leaves the stage.</div>;
   if(assoc) return (<><AssociatedRemedyButtons remedy={assoc} primary/>{action(false)}</>);
   return editProp ? (<>
-    <button onClick={stop(()=>onEdit(editProp))} style={eventBtn(true)}>Edit {editProp.label}</button>
+    {edit()}
     {action(false)}
   </>) : action(true);
 }
-// The card in a modal (Violations, Automatic Actions) — two columns, divided by a line. Left: the
-// record (a link to its side panel — the event waits, and comes back when the panel closes) and the
-// workflow; the event's section (Automation, Action Required); why the workflow applies. Right: how
-// it evaluated the record (WorkflowTrace), with View workflow journey to replay it.
-const EVENT_LEFT_W = 440;
-const EventLeftSection = ({title, children, last}) => (
-  <div style={{padding:'20px 24px', borderBottom: last ? 'none' : `1px solid ${T.border}`, display:'flex', flexDirection:'column', gap:12}}>
-    {title && <div style={{fontSize:15, color:T.attioText}}>{title}</div>}
+// The card in a modal (Violations, Automatic Actions; cleaned up 2026-12-25, Mohsin: "a bit clutter …
+// make sure that we have clean interface") — two columns. Left, what to do: the record (a link — the
+// event waits, and comes back when the panel closes), the workflow in the event's tone and what it asks;
+// the event's section (Automation, Action Required), its button full width at the bottom (`footer`).
+// Right, on a quiet ground, why: how the workflow evaluated the record (WorkflowTrace), an icon that
+// replays it (View workflow journey), then the Explain This Workflow button. Each thing is said once.
+const EVENT_LEFT_W = 400;
+const EventLeftSection = ({title, children}) => (
+  <div style={{padding:'0 24px 20px', display:'flex', flexDirection:'column', gap:14}}>
+    {title && <div style={{fontSize:13, fontWeight:600, color:T.attioText}}>{title}</div>}
     {children}
   </div>
 );
 const WorkflowTriggeredLine = ({tone, rule}) => (
-  <div style={{borderLeft:`2px solid ${tone.color}`, padding:'1px 0 1px 12px', display:'flex', flexDirection:'column', gap:4, minWidth:0}}>
-    <div style={{fontSize:14, color:T.attioText}}>Workflow Triggered</div>
-    <div style={{display:'flex', alignItems:'center', gap:6, fontSize:13, color:tone.color, minWidth:0}}>
-      <Icon name="workflows" size={13} color={tone.color}/><span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{rule}</span>
-    </div>
+  <div data-tip="Workflow Triggered" style={{display:'flex', alignItems:'center', gap:6, fontSize:12.5, color:tone.color, minWidth:0}}>
+    <Icon name="workflows" size={13} color={tone.color} style={{flexShrink:0}}/><span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{rule}</span>
   </div>
 );
 // The record's name as a link to its side panel. `keepEvent`: the modal waits while it's open. `style`: placement in its row.
@@ -4291,37 +4283,48 @@ function EventRecordLink({dealId, name, keepEvent, panel, style}){
   );
 }
 const journeyButton = (onClick) => (
-  <button className="hof-press" onClick={onClick} style={toolbarButton}><Icon name="workflows" size={13} color={T.gray600}/> View workflow journey</button>
+  <button className="hof-press" onClick={onClick} data-tip="View workflow journey" aria-label="View workflow journey" style={{...TOOL_ICON_BUTTON, flexShrink:0}}><Icon name="workflows" size={15} color={T.attioText}/></button>
 );
+// The action that settles an event, across the bottom of its left column.
+const eventFooterBtn = (on) => ({height:36, width:'100%', borderRadius:9, border:'none', fontSize:13, fontWeight:500, fontFamily:'inherit',
+  background: on ? T.black : T.headerBg, color: on ? '#fff' : T.gray400, boxShadow: on ? 'none' : `inset 0 0 0 1px ${T.border}`, cursor: on ? 'pointer' : 'default'});
 // `sections`: more left-column sections after the event's own, each {key, title, body} (the Automatic Action card's).
-// `lead`: under the workflow's name (a Workflow Violation's violated requirement).
-function WorkflowEventModal({title, tone, facts, name, rule, sectionTitle, children, why, sections, restriction, hidden, onClose, overlays, lead}){
+// `lead`: under the workflow's name (what a Workflow Violation asks). `footer`: the left column's button. `explain`: under the diagram.
+function WorkflowEventModal({title, tone, facts, name, rule, sectionTitle, children, sections, restriction, hidden, onClose, overlays, lead, footer, explain}){
   const [replay, setReplay] = React.useState(0);
   return ReactDOM.createPortal(
     <div style={{position:'fixed', inset:0, zIndex:100, display: hidden ? 'none' : 'flex', alignItems:'center', justifyContent:'center'}} onMouseDown={onClose}>
       <div style={{position:'absolute', inset:0, background:'rgba(16,24,40,.35)'}}/>
-      <div onMouseDown={e=>e.stopPropagation()} style={{position:'relative', width:1120, maxWidth:'calc(100vw - 32px)', height:780, maxHeight:'calc(100vh - 48px)', display:'flex', flexDirection:'column',
+      <div onMouseDown={e=>e.stopPropagation()} style={{position:'relative', width:960, maxWidth:'calc(100vw - 32px)', height:580, maxHeight:'calc(100vh - 48px)', display:'flex', flexDirection:'column',
         background:'#fff', borderRadius:12, boxShadow:'0 16px 40px rgba(16,24,40,.2)', overflow:'hidden'}}>
-        <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
+        <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'16px 20px 16px 24px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
           <span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{title}</span>
           <button onClick={onClose} title="Close" style={{border:'none', background:'transparent', cursor:'pointer', display:'flex'}}><Icon name="close" size={14} color={T.gray600}/></button>
         </div>
         <div style={{flex:1, minHeight:0, display:'flex'}}>
-          <div style={{width:EVENT_LEFT_W, flexShrink:0, overflowY:'auto'}}>
-            <EventLeftSection>
-              <EventRecordLink dealId={facts.deal ? facts.deal.id : null} name={name} keepEvent/>
-              <WorkflowTriggeredLine tone={tone} rule={rule}/>
-              {lead}
-            </EventLeftSection>
-            <EventLeftSection title={sectionTitle}>{children}</EventLeftSection>
-            {(sections || []).map(x => <EventLeftSection key={x.key} title={x.title} last={x.last}>{x.body}</EventLeftSection>)}
-            {why && <EventLeftSection title={why.title}>{why.body}</EventLeftSection>}
+          <div style={{width:EVENT_LEFT_W, flexShrink:0, display:'flex', flexDirection:'column', borderRight:`1px solid ${T.border}`}}>
+            <div style={{flex:1, minHeight:0, overflowY:'auto'}}>
+              <div style={{padding:'20px 24px', display:'flex', flexDirection:'column', gap:14}}>
+                <div style={{display:'flex', alignItems:'center', gap:12, minWidth:0}}>
+                  <RecordAvatar name={name} photo={facts.deal && facts.deal.photo} size={36}/>
+                  <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:3}}>
+                    <EventRecordLink dealId={facts.deal ? facts.deal.id : null} name={name} keepEvent/>
+                    <WorkflowTriggeredLine tone={tone} rule={rule}/>
+                  </div>
+                </div>
+                {lead}
+              </div>
+              <div style={{height:1, background:T.border, margin:'0 24px 20px'}}/>
+              <EventLeftSection title={sectionTitle}>{children}</EventLeftSection>
+              {(sections || []).map(x => <EventLeftSection key={x.key} title={x.title}>{x.body}</EventLeftSection>)}
+            </div>
+            {footer && <div style={{padding:'12px 24px 20px', flexShrink:0}}>{footer}</div>}
           </div>
-          {/* The line between the explanation and the visualization. */}
-          <div style={{width:1, flexShrink:0, background:T.border}}/>
-          <div style={{flex:1, minWidth:0, overflow:'auto', display:'flex', flexDirection:'column'}}>
-            <div style={{display:'flex', justifyContent:'flex-end', padding:'14px 16px 0'}}>{journeyButton(()=>setReplay(n => n + 1))}</div>
-            <WorkflowTrace trace={facts.trace} now={facts.now} actions={facts.actions} restriction={restriction} replay={replay}/>
+          <div style={{flex:1, minWidth:0, position:'relative', background:T.headerBg}}>
+            <div style={{position:'absolute', inset:0, overflow:'auto', paddingTop:20}}>
+              <WorkflowTrace trace={facts.trace} now={facts.now} actions={facts.actions} restriction={restriction} replay={replay} after={explain}/>
+            </div>
+            <div style={{position:'absolute', top:14, right:14}}>{journeyButton(()=>setReplay(n => n + 1))}</div>
           </div>
         </div>
       </div>
@@ -4358,11 +4361,10 @@ function eventFacts(ctx, {dealId, workflowId, runId, trace, stepId, actionId}){
 }
 
 /* ── The visualization ── Context → Current Parameters → Trigger → Action, from the kept
-   evaluation. A blue line runs through it as the modal opens, along the path the evaluation
-   took: into the trigger, to each condition that held (AND: all of them; OR: the ones that did —
-   the others are marked False and the line passes them by), then to the action — only when the
-   combined result held. */
-const TRACE_W = 360, TRACE_MS = 1600;
+   evaluation. Four quiet cards (2026-12-25: no boxes inside boxes, no tabs) and one line down their
+   middle, only between them. It runs in blue as the modal opens, as far as the evaluation went — to
+   the action only when the combined result held —; each condition says whether it held (True, False …). */
+const TRACE_W = 380, TRACE_MS = 900, TRACE_GAP = 24;
 const TRACE_STATUS = {
   true:{label:'True', color:T.blue, bg:T.blueLight},
   false:{label:'False', color:T.gray600, bg:T.headerBg},
@@ -4375,150 +4377,69 @@ const traceStatusPill = (status) => { const s = TRACE_STATUS[status] || TRACE_ST
 // A run's context as the canvas shows it: the branch ("Migration | CRM") as the sidebar's head names it, then the levels.
 const traceContextOf = (text) => { const [head, ...rest] = String(text || '').split(' → '), m = head.match(/^(.*) \| (.*)$/);
   return m ? <><span style={{fontWeight:600}}>{branchLabel(m[1], m[2])}</span>{rest.length ? ` → ${rest.join(' → ')}` : ''}</> : text; };
-function WorkflowTrace({trace, now, actions, restriction, replay}){
-  const wrapRef = React.useRef(null), refs = React.useRef({rows:{}});
-  const [geo, setGeo] = React.useState(null);
-  const [reached, setReached] = React.useState({});
-  const [drawn, setDrawn] = React.useState(false);
-  const onPath = trace ? trace.conditions.filter(c => c.status === 'true' || c.status === 'earlier') : [];
-  const measure = () => {
-    const wrap = wrapRef.current, r = refs.current;
-    if(!wrap || !r.context || !r.params || !r.trigger || !r.action) return;
-    const box = wrap.getBoundingClientRect();
-    const rel = (el) => { const b = el.getBoundingClientRect(); return {l:b.left - box.left, t:b.top - box.top, r:b.right - box.left, b:b.bottom - box.top, w:b.width, h:b.height}; };
-    const C = rel(r.context), P = rel(r.params), G = rel(r.trigger), A = rel(r.action);
-    const x0 = Math.round(C.l + C.w / 2), gx = Math.round(G.l + 11);
-    const rows = onPath.map(c => r.rows[c.id] && {id:c.id, ...rel(r.rows[c.id])}).filter(Boolean);
-    /* Segments, in order: between the cards (never through a card's content), and inside the
-       trigger along its left margin — in along the top edge, down past the conditions, a stub into
-       each that held, out along the bottom edge. Each draws after the one before. */
-    const segs = [], marks = [];
-    let len = 0;
-    const seg = (pts, mark) => {
-      const l = pts.slice(1).reduce((n, p, i) => n + Math.abs(p[0] - pts[i][0]) + Math.abs(p[1] - pts[i][1]), 0);
-      segs.push({d:`M ${pts.map(p => p.map(Math.round).join(' ')).join(' L ')}`, start:len, len:Math.max(1, l)});
-      len += l;
-      if(mark) marks.push([mark, len]);
-    };
-    marks.push(['context', 0]);
-    seg([[x0, C.b], [x0, P.t]], 'params');
-    seg([[x0, P.b], [x0, G.t]], 'trigger');
-    if(rows.length){
-      seg([[x0, G.t], [gx, G.t], [gx, rows[0].t + rows[0].h / 2]], `row:${rows[0].id}`);
-      rows.slice(1).forEach((rw, i) => seg([[gx, rows[i].t + rows[i].h / 2], [gx, rw.t + rw.h / 2]], `row:${rw.id}`));
-    }
-    if(trace && trace.result){
-      const last = rows[rows.length - 1];
-      if(last) seg([[gx, last.t + last.h / 2], [gx, G.b], [x0, G.b]]);
-      seg([[x0, G.b], [x0, A.t]], 'action');
-    }
-    const stubs = rows.map(rw => ({id:rw.id, x1:gx, x2:rw.l, y:Math.round(rw.t + rw.h / 2)}));
-    const base = [[x0, C.b, x0, P.t], [x0, P.b, x0, G.t], [x0, G.b, x0, A.t]];
-    const next = {w:Math.round(box.width), h:Math.round(box.height), d:segs.map(x => x.d).join('|'), segs, len:Math.max(1, len), marks, stubs, base};
-    setGeo(g => g && g.d === next.d && g.w === next.w && g.h === next.h ? g : next);
-  };
-  React.useLayoutEffect(measure);
-  React.useEffect(() => {
-    if(!wrapRef.current || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measure()); ro.observe(wrapRef.current);
-    return () => ro.disconnect();
-  }, []);
-  // Each run of the line: undrawn, then drawn over TRACE_MS; what it reaches lights up as it gets there.
-  React.useEffect(() => {
-    if(!geo) return;
-    setDrawn(false); setReached({context:true});
-    const timers = [];
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setDrawn(true)));
-    geo.marks.forEach(([key, at]) => timers.push(setTimeout(() => setReached(m => ({...m, [key]:true})), (at / geo.len) * TRACE_MS)));
-    return () => { cancelAnimationFrame(raf); timers.forEach(clearTimeout); };
-  }, [geo && geo.d, replay]);
-  if(!trace) return <div style={{padding:24, ...stTextB}}>How this workflow evaluated the record wasn’t recorded.</div>;
-  const join = trace.match === 'all' ? 'AND' : 'OR';
-  return (
-    <div style={{display:'flex', justifyContent:'center', padding:'8px 24px 32px'}}>
-      <div ref={wrapRef} style={{position:'relative', display:'flex', flexDirection:'column', alignItems:'center', gap:40}}>
-        <WorkflowCard tab="CONTEXT" icon="cube" width={TRACE_W} selected={!!reached.context} bodyRef={el => refs.current.context = el}>
-          <div style={{display:'flex', flexDirection:'column', gap:2}}>
-            <span style={{fontSize:11.5, color:T.attioMuted}}>Record in</span>
-            <span style={{fontSize:12.5, fontWeight:500, lineHeight:1.45, color:T.attioText}}>{traceContextOf(trace.context)}</span>
-          </div>
-        </WorkflowCard>
-        <WorkflowCard tab="CURRENT PARAMETERS" dark width={TRACE_W} bodyRef={el => refs.current.params = el}>
-          {/* Values as the workflow saw them; one that has changed since shows its value now too. */}
-          <span style={{fontSize:11.5, color:T.attioMuted}}>{trace.now ? 'Values now — this run’s values weren’t recorded' : `At execution · ${fmtWhen(trace.at)}`}</span>
-          {trace.params.length ? trace.params.map(p => (
-            <div key={p.key} style={{display:'flex', alignItems:'baseline', gap:8, fontSize:13, color:T.attioText, lineHeight:1.45}}>
-              <span style={{flex:1, minWidth:0}}>{p.label} = {p.value}</span>
-              {now && now[p.key] !== undefined && now[p.key] !== p.value && <span style={{flexShrink:0, fontSize:12, color:T.attioMuted}}>Now {now[p.key]}</span>}
-            </div>
-          )) : <span style={{fontSize:12.5, color:T.attioMuted}}>These triggers don’t check any record values.</span>}
-        </WorkflowCard>
-        <WorkflowCard tab="TRIGGER" icon="workflows" accent width={TRACE_W} bodyRef={el => refs.current.trigger = el} bodyStyle={{paddingLeft:22}}>
-          <div style={{display:'flex', alignItems:'center', gap:8}}>
-            <span style={{flex:1, fontSize:12.5, color:T.gray600}}>Run when</span>
-            {trace.conditions.length > 1 && <span style={{fontSize:11.5, fontWeight:600, color:T.gray600}}>{trace.match === 'all' ? 'All conditions (AND)' : 'Any condition (OR)'}</span>}
-          </div>
-          {trace.conditions.map((c, i) => (
-            <React.Fragment key={c.id}>
-              {i > 0 && <span style={{alignSelf:'center', fontSize:11, fontWeight:600, letterSpacing:.4, color:T.attioMuted}}>{join}</span>}
-              <div ref={el => refs.current.rows[c.id] = el} style={{border:`1.5px solid ${reached[`row:${c.id}`] ? T.blue : T.border}`, borderRadius:10, padding:'8px 10px', background:'#fff',
-                opacity: c.status === 'false' ? .7 : 1, transition:'border-color var(--hof-base) var(--hof-out)'}}>
-                {blockLine(c.icon, c.title, c.summary, traceStatusPill(c.status))}
-              </div>
-            </React.Fragment>
-          ))}
-        </WorkflowCard>
-        <WorkflowCard tab="ACTION" icon="listBullets" width={TRACE_W} selected={!!reached.action} bodyRef={el => refs.current.action = el}>
-          {restriction && (
-            <div style={{display:'flex', alignItems:'flex-start', gap:8, fontSize:12.5, color:T.attioText, lineHeight:1.45}}>
-              <Icon name="lock" size={13} color={T.gray600} style={{marginTop:2, flexShrink:0}}/>{restriction}
-            </div>
-          )}
-          {/* Each action in one line — the builder's summary. */}
-          {(actions || []).map((a, i) => (
-            <div key={i} title={a.result ? `${a.summary} · ${a.result}` : a.summary} style={{border:`1.5px solid ${a.conflict ? VIOLATION_TONE.color : T.border}`, borderRadius:10, padding:'8px 10px',
-              background: a.conflict ? VIOLATION_TONE.bg : '#fff', display:'flex', flexDirection:'column', gap:4}}>
-              {blockLine(a.icon, a.summary)}
-              {a.conflict && <div style={{display:'flex', alignItems:'center', gap:6, fontSize:12, fontWeight:600, color:VIOLATION_TONE.color}}><Icon name="warning" size={12} color={VIOLATION_TONE.color}/>Action Required · not done yet</div>}
-            </div>
-          ))}
-        </WorkflowCard>
-        {geo && (
-          <svg aria-hidden="true" width={geo.w} height={geo.h} style={{position:'absolute', left:0, top:0, pointerEvents:'none', overflow:'visible'}}>
-            {geo.base.map((l, i) => <line key={i} x1={l[0]} y1={l[1]} x2={l[2]} y2={l[3]} stroke={T.borderStrong} strokeWidth="1.5"/>)}
-            {geo.segs.map((sg, i) => (
-              <path key={i} d={sg.d} fill="none" stroke={T.blue} strokeWidth="2" strokeLinejoin="round"
-                style={{strokeDasharray:sg.len, strokeDashoffset: drawn ? 0 : sg.len,
-                  transition: drawn ? `stroke-dashoffset ${(sg.len / geo.len) * TRACE_MS}ms linear ${(sg.start / geo.len) * TRACE_MS}ms` : 'none'}}/>
-            ))}
-            {geo.stubs.map(st => <line key={st.id} x1={st.x1} y1={st.y} x2={reached[`row:${st.id}`] ? st.x2 : st.x1} y2={st.y} stroke={T.blue} strokeWidth="2" style={{transition:'x2 150ms ease'}}/>)}
-          </svg>
-        )}
-      </div>
+/* One step: its name, what goes with it at the right (when, how the conditions combine), its content. */
+const TraceCard = ({title, meta, conflict, children}) => (
+  <div style={{width:TRACE_W, maxWidth:'100%', boxSizing:'border-box', background:'#fff', border:`1px solid ${conflict ? VIOLATION_TONE.color : T.border}`, borderRadius:12, padding:'12px 16px 14px', display:'flex', flexDirection:'column', gap:8}}>
+    <div style={{display:'flex', alignItems:'baseline', gap:12}}>
+      <span style={{flex:1, minWidth:0, fontSize:12, color:T.attioMuted}}>{title}</span>
+      {meta && <span style={{flexShrink:0, fontSize:12, color:T.attioMuted}}>{meta}</span>}
     </div>
-  );
-}
-
-/* Why the workflow applies, from the kept evaluation: each condition with the value it was checked
-   against and whether it held, then how they combine (AND: all must hold; OR: one is enough). */
-const CONDITION_WORD = {true:'true', false:'false', earlier:'no longer true (it was when it was counted)', unknown:'not recorded'};
-function EventWhy({trace, mode}){
-  if(!trace) return <div style={stTextB}>How this workflow evaluated the record wasn’t recorded.</div>;
-  const n = trace.conditions.length, met = trace.conditions.filter(c => c.status === 'true' || c.status === 'earlier').length;
-  const outcome = mode === 'block' ? 'the restriction applies' : mode === 'violation' ? 'the requirement applies' : 'the workflow ran';
-  const logic = n <= 1 ? `The condition is ${met ? 'true' : 'false'}, so ${outcome}.`
-    : trace.match === 'all' ? `These conditions are joined by AND, so all of them must be true. ${met === n ? 'All of them are' : `${met} of ${n} are`} true, so ${outcome}.`
-    : `These conditions are joined by OR, so one true condition is enough. ${met === 1 ? 'One is' : `${met} are`} true, so ${outcome}.`;
+    {children}
+  </div>
+);
+// The line between two steps: gray, then blue as the evaluation passes it.
+const TraceLink = ({on, k}) => (
+  <div aria-hidden="true" style={{position:'relative', width:2, height:TRACE_GAP, background:T.borderStrong, flexShrink:0}}>
+    <div style={{position:'absolute', inset:0, background:T.blue, transformOrigin:'top', transform:`scaleY(${on >= k ? 1 : 0})`, transition: on ? `transform ${TRACE_MS / 3}ms linear` : 'none'}}/>
+  </div>
+);
+// `after`: under the action (Explain This Workflow).
+function WorkflowTrace({trace, now, actions, restriction, replay, after}){
+  const [step, setStep] = React.useState(0);   // how far the line has run: 1 to the parameters, 2 to the trigger, 3 to the action
+  const last = trace && trace.result ? 3 : 2;
+  React.useEffect(() => {
+    if(!trace) return;
+    setStep(0);
+    const timers = Array.from({length:last}, (_, i) => setTimeout(() => setStep(i + 1), 80 + i * TRACE_MS / 3));
+    return () => timers.forEach(clearTimeout);
+  }, [!!trace, last, replay]);
+  if(!trace) return <div style={{padding:24, ...stTextB}}>How this workflow evaluated the record wasn’t recorded.</div>;
+  const list = actions || [], line = {borderTop:`1px solid ${T.border}`, paddingTop:10, marginTop:2};
   return (
-    <div style={{display:'flex', flexDirection:'column', gap:10}}>
-      {trace.conditions.map(c => (
-        <div key={c.id} style={{display:'flex', alignItems:'flex-start', gap:8, fontSize:13, color:T.attioText, lineHeight:1.5}}>
-          <Icon name={c.status === 'true' ? 'check' : 'close'} size={13} color={c.status === 'true' ? T.blue : T.gray400} style={{marginTop:3, flexShrink:0}}/>
-          <span>{c.param ? `${c.param.label} was ${c.param.value}: ` : ''}<b style={{fontWeight:500}}>{c.summary || c.title}</b> is {CONDITION_WORD[c.status] || c.status}.</span>
-        </div>
-      ))}
-      <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{logic}</div>
-      {trace.now && <div style={stTextB}>This run’s values weren’t recorded, so these are the record’s values now.</div>}
+    <div style={{display:'flex', flexDirection:'column', alignItems:'center', padding:'0 24px 24px'}}>
+      <TraceCard title="Context">
+        <span style={{fontSize:12.5, lineHeight:1.45, color:T.attioText}}>{traceContextOf(trace.context)}</span>
+      </TraceCard>
+      <TraceLink on={step} k={1}/>
+      {/* Values as the workflow saw them; one that has changed since shows its value now too. */}
+      <TraceCard title="Current Parameters" meta={trace.now ? 'Values now' : `At execution · ${fmtWhen(trace.at)}`}>
+        {trace.params.length ? trace.params.map(p => (
+          <div key={p.key} style={{display:'flex', alignItems:'baseline', gap:16, fontSize:13, color:T.attioText, lineHeight:1.45}}>
+            <span style={{flex:'1 1 0', minWidth:0}}>{p.label}</span>
+            <span style={{maxWidth:'60%', textAlign:'right', overflowWrap:'anywhere'}}>{p.value}{now && now[p.key] !== undefined && now[p.key] !== p.value && <span style={{color:T.attioMuted}}> · now {now[p.key]}</span>}</span>
+          </div>
+        )) : <span style={{fontSize:13, color:T.attioMuted}}>These triggers don’t check any record values.</span>}
+      </TraceCard>
+      <TraceLink on={step} k={2}/>
+      <TraceCard title="Trigger" meta={trace.conditions.length > 1 ? trace.match === 'all' ? 'All conditions (AND)' : 'Any condition (OR)' : null}>
+        {trace.conditions.map((c, i) => <div key={c.id} style={i ? line : undefined}>{blockLine(c.icon, c.title, c.summary, traceStatusPill(c.status))}</div>)}
+      </TraceCard>
+      <TraceLink on={step} k={3}/>
+      <TraceCard title="Action" conflict={list.some(a => a.conflict)}>
+        {restriction && (
+          <div style={{display:'flex', alignItems:'flex-start', gap:8, fontSize:13, color:T.attioText, lineHeight:1.45}}>
+            <Icon name="lock" size={13} color={T.gray600} style={{marginTop:3, flexShrink:0}}/>{restriction}
+          </div>
+        )}
+        {/* Each action in one line — the builder's summary. */}
+        {list.map((a, i) => (
+          <div key={i} title={a.result ? `${a.summary} · ${a.result}` : a.summary} style={i || restriction ? line : undefined}>
+            {blockLine(a.icon, a.summary)}
+            {a.conflict && <div style={{fontSize:12, fontWeight:500, color:VIOLATION_TONE.color, padding:'2px 0 0 32px'}}>Action Required · not done yet</div>}
+          </div>
+        ))}
+      </TraceCard>
+      {after && <div style={{width:TRACE_W, maxWidth:'100%', paddingTop:20}}>{after}</div>}
     </div>
   );
 }
@@ -4622,7 +4543,7 @@ function EventLink({label, onClick}){
   const [h, setH] = React.useState(false);
   return (
     <button onClick={onClick} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} className={LINK_CLASS} style={{alignSelf:'flex-start', border:'none', background:'transparent', padding:0, cursor:'pointer',
-      fontFamily:'inherit', fontSize:14, textAlign:'left', color: h ? T.black : T.attioText, transition:'color var(--hof-fast) var(--hof-out)'}}>{label}</button>
+      fontFamily:'inherit', fontSize:13, textAlign:'left', color: h ? T.black : T.attioText, transition:'color var(--hof-fast) var(--hof-out)'}}>{label}</button>
   );
 }
 /* Enforce Rules — the triggers as actions: each condition that's blocking (as the trigger says it),
@@ -4651,17 +4572,30 @@ function EventRemedies({trace, name, onPick, met, include}){
   );
 }
 
-/* "+ Explain This Workflow": collapsed by default; open, why the action happened and how the
-   conditions were evaluated. The left column's only explanation. */
-function ExplainWorkflow({children}){
+/* Explain This Workflow (a button under the diagram, 2026-12-25): opens what the workflow is about,
+   in one sentence — "When a lead stays in stage “Contacted” for 3 days, log a call." `note`: what it
+   did (Enforce Rules). How each condition was evaluated is the diagram's. */
+const workflowInWords = (trace, actions, noun) => {
+  const small = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+  const when = ((trace && trace.conditions) || []).map(c => String(c.summary || c.title || '').replace(/^Record /, `a ${noun} `)).filter(Boolean).join(trace && trace.match === 'all' ? ' and ' : ' or ');
+  const then = (actions || []).map(a => small(String(a.summary || ''))).filter(Boolean).join(', then ');
+  return `When ${when}${then ? `, ${then}` : ''}.`;
+};
+function ExplainWorkflow({facts, noun, note}){
   const [open, setOpen] = React.useState(false);
+  const body = React.useRef(null);
+  React.useEffect(() => { if(open && body.current) body.current.scrollIntoView({block:'nearest'}); }, [open]);
+  if(!facts.trace) return null;
   return (
-    <div style={{display:'flex', flexDirection:'column', gap:12}}>
-      <button aria-expanded={open} onClick={()=>setOpen(o => !o)} style={{alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:6, border:'none', background:'transparent',
-        padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:14, color:T.attioText}}>
-        <Icon name="plus" size={13} color={T.attioText} style={{transform: open ? 'rotate(45deg)' : 'none', transition:'transform var(--hof-fast) var(--hof-out)'}}/>Explain This Workflow
-      </button>
-      {open && children}
+    <div style={{display:'flex', flexDirection:'column', alignItems:'center', gap:12}}>
+      <button className="hof-press" aria-expanded={open} onClick={()=>setOpen(o => !o)} style={{display:'inline-flex', alignItems:'center', gap:8, height:32, padding:'0 14px', borderRadius:8, border:`1px solid ${T.borderStrong}`, background:'#fff',
+        cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:500, color:T.attioText}}>Explain This Workflow
+        <Icon name="chevDown" size={T.chevronSize} color={T.gray600} style={{transform: open ? 'rotate(180deg)' : 'none', transition:'transform var(--hof-fast) var(--hof-out)'}}/></button>
+      {open && <div ref={body} className="hof-fade-in" style={{width:'100%', boxSizing:'border-box', background:'#fff', border:`1px solid ${T.border}`, borderRadius:12, padding:'12px 16px 14px', display:'flex', flexDirection:'column', gap:6, fontSize:13, lineHeight:1.5, color:T.attioText}}>
+        <div>{workflowInWords(facts.trace, facts.actions, noun)}</div>
+        {note && <div style={{color:T.attioMuted}}>{note}</div>}
+        {facts.trace.now && <div style={{color:T.attioMuted}}>This run’s values weren’t recorded, so these are the record’s values now.</div>}
+      </div>}
     </div>
   );
 }
@@ -4721,16 +4655,11 @@ function AutomaticActionModal({event, onClose, hidden}){
                 </div>
               )}
             </div>
-          : <span style={{fontSize:14, color:T.attioText}}>No</span>},
-        {key:'explain', last:true, body:(
-          <ExplainWorkflow>
-            <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{did}</div>
-            <EventWhy trace={facts.trace} mode={isBlock ? 'block' : 'ran'}/>
-          </ExplainWorkflow>
-        )},
-      ]}>
+          : <span style={{fontSize:13, color:T.attioText}}>No</span>},
+      ]}
+      explain={<ExplainWorkflow facts={facts} noun={recordNoun(facts.deal ? facts.deal.id : event.dealId)} note={did}/>}>
       {/* The action that ran, as the builder and the trace's Action box say it. */}
-      <div style={{display:'flex', alignItems:'center', gap:10, fontSize:14, color:T.attioText}}>
+      <div style={{display:'flex', alignItems:'center', gap:10, fontSize:13, color:T.attioText}}>
         <Icon name="check" size={14} color={T.attioText}/>{event.summary || event.result}
       </div>
     </WorkflowEventModal>
@@ -4815,13 +4744,11 @@ function DealPromptMarker({dealId}){
   return (
     <div onMouseDown={e=>e.stopPropagation()} style={{display:'flex', gap:4, flexShrink:0}}>
       {pending && <PendingMoveChip dealId={dealId} pending={pending}/>}
-      {violations.length > 0 && <button ref={violationBtn} title={violations.length === 1 ? `View ${violationRule(ctx.data, violations[0])}` : `View ${plural(violations.length, 'workflow violation')}`} onClick={open}
+      {violations.length > 0 && <button ref={violationBtn} data-tip={violations.length === 1 ? `View ${violationRule(ctx.data, violations[0])}` : `View ${plural(violations.length, 'workflow violation')}`} onClick={open} aria-label={plural(violations.length, 'workflow violation')}
         aria-haspopup={violations.length > 1 ? 'menu' : undefined} aria-expanded={violations.length > 1 ? !!menu : undefined}
-        style={{display:'inline-flex', alignItems:'center', gap:4, height:22, padding:'0 7px', borderRadius:9999, border:`1px solid ${t.border}`, cursor:'pointer',
+        style={{display:'inline-flex', alignItems:'center', gap:4, height:22, padding:'0 7px', borderRadius:9999, border:'none', cursor:'pointer',
           background:t.bg, color:t.color, fontSize:11.5, fontWeight:600, fontFamily:'inherit', flexShrink:0}}>
         <Icon name="warning" size={12} color={t.color}/>{violations.length}
-        <span style={{width:1, height:12, background:t.border, margin:'0 2px'}}/>View
-        {violations.length > 1 && <Icon name="chevDown" size={T.chevronSize} color={t.color}/>}
       </button>}
       {menu && ReactDOM.createPortal(
         <div ref={menuRef} role="menu" onMouseDown={e=>e.stopPropagation()} style={{position:'fixed', top:menu.top, left:menu.left, width:W, zIndex:110, background:'#fff',
@@ -4954,9 +4881,25 @@ function ViolationPanel({onClose, object = 'deals', pipelines}){
   React.useEffect(() => () => { if(focusRecord) focusRecord(null); }, []);
   const [editing, setEditing] = React.useState(null);   // {deal, prop}: a violation's Edit <property>
   const [assigning, setAssigning] = React.useState(false);   // the Owner Assignments table is open
+  /* Search and Filters (2026-12-25, Mohsin): by the workflow, the record or what's required; Filters
+     — the shared ones — by Workflow, Owner and Violated By, their values the ones the panel holds.
+     Held while the panel is open; a violation opened from elsewhere clears them, so its card shows. */
+  const [search, setSearch] = React.useState('');
+  const [filters, setFilters] = React.useState(EMPTY_FILTERS());
+  const [showFilters, setShowFilters] = React.useState(false);
+  React.useEffect(() => { if(focus){ setSearch(''); setFilters(EMPTY_FILTERS()); } }, [focus && focus.nonce]);
   if(!ctx) return null;
   if(!violationsAvailable(ctx, object, pipelines)) return null;
-  const every = dealViolations(ctx, object, pipelines).sort((a, b) => b.createdAt - a.createdAt);
+  const all = dealViolations(ctx, object, pipelines).sort((a, b) => b.createdAt - a.createdAt).map(p => {
+    const f = violationFacts(ctx, p), workflow = violationRule(ctx.data, p) || '';
+    return {p, workflow, owner:f.owner || 'No owner', violatedBy:f.by, text:[f.record, workflow, violationExplanation(ctx.data, p), p.title].filter(Boolean).join('\n').toLowerCase()};
+  });
+  const valuesOf = (k) => [...new Set(all.map(r => r[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const notPeople = (k) => valuesOf(k).filter(v => !(ctx.data.users || []).some(u => u.name === v));
+  const schema = {properties:[], noun:'violation', boards:false, associated:false, filterProps:[['workflow', 'Workflow'], ['owner', 'Owner'], ['violatedBy', 'Violated By']].map(([key, label]) => ({key, label, type:'select', ops:WF_LIST_OPS, ...(key === 'workflow' ? {} : {others:notPeople(key)})})),
+    selectValues:{workflow:valuesOf('workflow'), owner:valuesOf('owner'), violatedBy:valuesOf('violatedBy')}};
+  const q = search.trim().toLowerCase(), nFilters = countAppliedFilters(filters, schema.filterProps);
+  const every = applyFilters(all.filter(r => !q || r.text.includes(q)), filters, schema.filterProps).map(r => r.p);
   // Proposed owners (Assign Record Owner · Track Violations) are one card — Owner Assignments — not one each.
   const owners = every.filter(p => p.kind === 'assignOwner'), list = every.filter(p => p.kind !== 'assignOwner');
   const resolve = (p) => { const why = promptBlockReason(p, ctx.deals.find(d => d.id === p.dealId), ctx.data); if(why) return hub && hub.toast && hub.toast(why);
@@ -4980,8 +4923,20 @@ function ViolationPanel({onClose, object = 'deals', pipelines}){
         </button>
       </div>
       {editing && <EditPropertyModal deal={editing.deal} prop={editing.prop} violation={editing.violation} onClose={()=>setEditing(null)}/>}
-      <div style={{flex:1, minHeight:0, overflowY:'auto', padding:12, display:'flex', flexDirection:'column', gap:8}}>
-        {!every.length && <div style={{padding:'32px 8px', textAlign:'center', fontSize:13, color:T.gray400}}>No workflow violations</div>}
+      {all.length > 0 && <RecordSchema.Provider value={schema}>
+        <div style={{display:'flex', alignItems:'center', gap:8, padding:'10px 12px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
+          <div style={{flex:1, minWidth:0}}><ToolbarSearch width="100%" search={search} onSearch={setSearch} placeholder="Search Violations"/></div>
+          <div style={{position:'relative', flexShrink:0}}>
+            <button className="hof-press" onClick={()=>setShowFilters(o => !o)} style={{...toolbarButton, border:`1px solid ${nFilters ? T.attioBlue : T.borderStrong}`, background: nFilters ? T.blueLight : '#fff', color: nFilters ? T.attioBlue : T.gray800}}>
+              <Icon name="filter" size={13} color={nFilters ? T.attioBlue : T.gray600}/>{nFilters ? `Filter ${nFilters}` : 'Filters'}
+            </button>
+            {showFilters && <FilterModal filters={filters} setFilters={setFilters} onClose={()=>setShowFilters(false)}/>}
+          </div>
+          {nFilters > 0 && <button onClick={()=>setFilters(EMPTY_FILTERS())} className={LINK_CLASS} style={{border:'none', background:'transparent', color:T.gray600, fontSize:12.5, flexShrink:0, cursor:'pointer', padding:0, fontFamily:'inherit'}}>Clear All</button>}
+        </div>
+      </RecordSchema.Provider>}
+      <div style={{flex:1, minHeight:0, overflowY:'auto', padding:12, display:'flex', flexDirection:'column', gap:12}}>
+        {!every.length && <div style={{padding:'32px 8px', textAlign:'center', fontSize:13, color:T.gray400}}>{all.length ? 'No violations match' : 'No workflow violations'}</div>}
         {owners.length > 0 && (
           <button data-owner-assignments="" onClick={()=>setAssigning(true)} style={{display:'flex', alignItems:'center', gap:10, width:'100%', padding:16, border:`1px solid ${T.border}`, borderRadius:12, background:'#fff',
             cursor:'pointer', textAlign:'left', fontFamily:'inherit', flexShrink:0}}>
@@ -5003,7 +4958,7 @@ function ViolationPanel({onClose, object = 'deals', pipelines}){
     </div>
   </>);
 }
-const VIOLATION_PANEL_W = 360;
+const VIOLATION_PANEL_W = 400;
 /* Owner Assignments (the Violations panel's one card for every proposed owner): the records and the
    owner each would get, by the workflow's own logic; filtered by owner; Approve assigns the ones
    shown. No copy — the table is the whole of it. */
@@ -5040,30 +4995,43 @@ function OwnerAssignmentsPanel({violations, object, onClose}){
     </CreatePanelFrame>
   );
 }
-/* The Violation Card (Violations panel): the record — its name a link to its side panel — and the
-   workflow; the violation in one line; Owner (the record owner, whose violation it is) and
-   Violated By (whoever set the workflow off — `causedBy`), each person's name opening their side panel; a divider, Action Required; then View
-   Evaluation, how the workflow evaluated the record (the journey, on the left). Clicking the card
-   points its record out in the table or on the board (2026-12-15, Mohsin). */
+/* The Violation Card (Violations panel; rearranged 2026-12-25, Mohsin: "a little bit more … well
+   arranged … where we have action … a distinct … gray color"). Two parts. What happened, on white: the
+   record — its name a link to its side panel —, the violation in one line, then one grid of facts:
+   Workflow Triggered (the workflow, in red), Owner (the record owner, whose violation it is) and
+   Violated By (whoever set the workflow off — `causedBy`), each person's name opening their side
+   panel. What to do, on gray: Action Required with View Evaluation at its right — how the workflow
+   evaluated the record (the journey, on the left) —, then each action as a full-width row. Clicking
+   the card points its record out in the table or on the board (2026-12-15, Mohsin). */
 function ViolationCard({p, ev, on, onSelect, onResolve, editProp, onEdit, onEvaluate}){
   return (
-    // Selected: the red border only — the fill stays white, for contrast inside the card.
-    <div data-violation-id={p.id} onClick={onSelect} style={{border:`1px solid ${on ? T.red : T.border}`, background:'#fff', borderRadius:12,
-      padding:16, cursor:'pointer', display:'flex', flexDirection:'column', gap:14}}>
-      <div style={{display:'flex', flexDirection:'column', gap:14}}>
-        <span onClick={e=>e.stopPropagation()} style={{alignSelf:'flex-start', display:'flex', maxWidth:'100%'}}><EventRecordLink dealId={p.dealId} name={ev.name} panel/></span>
-        <WorkflowTriggeredLine tone={EVENT_TONES.violation} rule={ev.rule}/>
+    // Selected: the red border only — the fill stays as it is, for contrast inside the card.
+    <div data-violation-id={p.id} onClick={onSelect} style={{border:`1px solid ${on ? T.red : T.border}`, background:'#fff', borderRadius:14, cursor:'pointer', flexShrink:0, overflow:'hidden'}}>
+      <div style={{padding:'14px 16px 16px', display:'flex', flexDirection:'column', gap:14}}>
+        <div style={{display:'flex', flexDirection:'column', gap:4}}>
+          <span onClick={e=>e.stopPropagation()} style={{alignSelf:'flex-start', display:'flex', maxWidth:'100%'}}><EventRecordLink dealId={p.dealId} name={ev.name} panel/></span>
+          <ViolationExplanation p={p}/>
+        </div>
+        <ViolationPeople p={p} rule={ev.rule}/>
       </div>
-      <ViolationExplanation p={p}/>
-      <ViolationPeople p={p}/>
-      <div style={{height:1, background:T.border}}/>
-      <EventSection title="Action Required">
+      <div style={{padding:'12px 16px 14px', background:T.headerBg, borderTop:`1px solid ${T.border}`, display:'flex', flexDirection:'column', gap:10}}>
+        <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:12}}>
+          <span style={{fontSize:13, fontWeight:600, color:T.attioText}}>Action Required</span>
+          {onEvaluate && <button className={LINK_CLASS} onClick={(e)=>{ e.stopPropagation(); onEvaluate(); }}
+            style={{border:'none', background:'transparent', padding:0, fontFamily:'inherit', fontSize:12.5, color:T.attioText, cursor:'pointer', flexShrink:0}}>View Evaluation</button>}
+        </div>
         <ViolationActions p={p} editProp={editProp} onEdit={onEdit} onResolve={onResolve}/>
-      </EventSection>
-      {onEvaluate && <button className={LINK_CLASS} onClick={(e)=>{ e.stopPropagation(); onEvaluate(); }}
-        style={{alignSelf:'flex-start', border:'none', background:'transparent', padding:0, fontFamily:'inherit', fontSize:13, cursor:'pointer'}}>View Evaluation</button>}
+      </div>
     </div>
   );
+}
+/* Who a violation is with and who set it off, in words: the card's Owner and Violated By, and what
+   the panel's search and Filters read. */
+function violationFacts(ctx, p){
+  const deal = ctx.deals.find(d => d.id === p.dealId), record = (deal && deal.name) || p.dealName || '', ownerId = p.userId || (deal && deal.owner) || '', c = p.causedBy;
+  return {record, ownerId, owner: ownerId ? userName(ctx.data, ownerId) || ownerId : '',
+    by: !c ? '' : c.time ? c.text || 'Time' : c.workflowId ? c.name || 'A workflow' : c.via === 'form' ? `${c.formName || 'Form'} submitted`
+      : c.via === 'email' ? 'Email received' : c.existing ? 'Already true when the workflow was turned on' : c.name || ''};
 }
 /* Owner and Violated By, on a Violation Card. Owner: the person the violation waits on — the record
    owner (it follows the record to a new owner; it was "Responsible" until Mohsin named it Owner,
@@ -5074,18 +5042,17 @@ function ViolationCard({p, ev, on, onSelect, onResolve, editProp, onEdit, onEval
    (contactDetail.jsx OwnerProfilePanel, as a name on the dashboard opens it); a workflow's name opens
    that workflow in the builder (Workflows → its address, so Back returns here) for someone who may
    view it. */
-function ViolationPeople({p}){
+function ViolationPeople({p, rule}){
   const ctx = useWorkflowEngineCtx();
   const [profile, setProfile] = React.useState(null);   // the user whose side panel is open
   if(!ctx) return null;
-  const deal = ctx.deals.find(d => d.id === p.dealId), recName = (deal && deal.name) || p.dealName || '';
-  const ownerId = p.userId || (deal && deal.owner), ownerName = ownerId ? userName(ctx.data, ownerId) || ownerId : '';
+  const {record:recName, ownerId, owner:ownerName} = violationFacts(ctx, p);
   // A user of this CRM, by id or name — only they have a side panel.
   const userOf = (id, name) => (ctx.data.users || []).find(u => (id && u.id === id) || (name && u.name === name)) || null;
   const row = (label, value) => (
-    <div style={{display:'grid', gridTemplateColumns:'88px minmax(0, 1fr)', alignItems:'center', columnGap:8, minHeight:24}}>
-      <span style={{fontSize:12.5, color:T.attioMuted, whiteSpace:'nowrap'}}>{label}</span>
-      <span style={{display:'flex', alignItems:'center', gap:8, minWidth:0, fontSize:13, color:T.attioText, lineHeight:1.4}}>{value}</span>
+    <div style={{display:'grid', gridTemplateColumns:'118px minmax(0, 1fr)', alignItems:'start', columnGap:12, minHeight:20}}>
+      <span style={{fontSize:12.5, lineHeight:'20px', color:T.attioMuted, whiteSpace:'nowrap'}}>{label}</span>
+      <span style={{display:'flex', alignItems:'flex-start', gap:8, minWidth:0, fontSize:13, color:T.attioText, lineHeight:'20px'}}>{value}</span>
     </div>
   );
   const person = (name, u) => (<><Avatar name={name} size={20}/>{u
@@ -5113,7 +5080,10 @@ function ViolationPeople({p}){
     : c.existing ? mark('workflows', 'Already true when the workflow was turned on')
     : c.name ? person(c.name, userOf(c.userId, c.name)) : null;
   return (
-    <div style={{display:'flex', flexDirection:'column', gap:6}}>
+    <div style={{display:'flex', flexDirection:'column', gap:8}}>
+      {rule && row('Workflow Triggered', <>
+        <span aria-hidden="true" style={{width:20, height:20, borderRadius:9999, background:VIOLATION_TONE.bg, display:'inline-flex', alignItems:'center', justifyContent:'center', flexShrink:0}}><Icon name="workflows" size={11} color={VIOLATION_TONE.color}/></span>
+        <span style={{minWidth:0, color:VIOLATION_TONE.color}}>{rule}</span></>)}
       {row('Owner', ownerName ? person(ownerName, userOf(ownerId, ownerName)) : <span style={{color:T.gray400}}>No owner</span>)}
       {cause && row('Violated By', cause)}
       {/* Over the page (not inside the card, which moves and selects on click). */}
@@ -5199,7 +5169,7 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
   const deletable = p.kind === 'deleteRecord' && canDeleteRecord(deal) && !paid;
   const deleteConfirm = () => ReactDOM.createPortal(
     <div style={{position:'relative', zIndex:200}}>
-      <DeleteConfirmModal contactName={deal.name} noun={objectName(data, recordObjectOf(deal.id)).replace(/s$/, '')} onCancel={direct ? onClose : ()=>setDeleting(false)} onConfirm={()=>done({})}/>
+      <DeleteConfirmModal contactName={deal.name} noun={objectName(data, recordObjectOf(deal.id)).replace(/s$/, '')} plans={{object:recordObjectOf(deal.id), ids:[deal.id]}} onCancel={direct ? onClose : ()=>setDeleting(false)} onConfirm={()=>done({})}/>
     </div>, document.body);
   if(p.kind === 'deleteRecord' && direct && deletable) return deleteConfirm();
   // The action's label and the inputs it needs.
@@ -5232,7 +5202,7 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
     primary = p.title;   // "Move to CCL Sent"
   } else if(p.kind === 'addNote'){
     primary = 'Add Note'; can = !!body.trim();
-    content = <textarea autoFocus rows={6} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write a note" aria-label="Note" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/>;
+    content = <textarea autoFocus rows={5} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write a note" aria-label="Note" style={{...fieldInput, resize:'none', lineHeight:1.5}}/>;
   } else if(p.kind === 'createTask'){
     primary = (p.payload.tasks || []).length > 1 ? 'Create tasks' : 'Create task';
     const due = (t) => new Date(t.dueAt).toLocaleString('en-US', {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
@@ -5249,11 +5219,11 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
     const m = p.payload.meeting || {};
     primary = 'Schedule'; can = !!date && !!time;
     content = (<>
+      <div style={stTextB}>{[m.title || 'Meeting', m.platform, m.duration, m.organizer && `Organizer: ${userName(data, resolvePerson(data, deal, m.organizer)) || assigneeLabel(data, m.organizer)}`].filter(Boolean).join(' · ')}</div>
       <div style={{display:'flex', gap:8}}>
         <div style={{flex:'1 1 0', minWidth:0}}><label style={fieldLabel}>Date<Req/></label><DateField required value={date} onChange={setDate}/></div>
         <div style={{flex:'1 1 0', minWidth:0}}><label style={fieldLabel}>Time<Req/></label><TimeField value={time} onChange={setTime}/></div>
       </div>
-      <div style={stTextB}>{[m.platform, m.duration, m.organizer && `Organizer: ${userName(data, resolvePerson(data, deal, m.organizer)) || assigneeLabel(data, m.organizer)}`].filter(Boolean).join(' · ')}</div>
     </>);
   }
   else if(p.kind === 'logMeeting'){
@@ -5261,16 +5231,16 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
     primary = 'Log Meeting';
     content = (<>
       <div style={stTextB}>{[m.title, m.platform, m.duration].filter(Boolean).join(' · ')}</div>
-      <div><label style={fieldLabel}>Notes</label><textarea rows={4} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Optional — saved as a note linked to this meeting" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/></div>
+      <div><label style={fieldLabel}>Notes</label><textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} style={{...fieldInput, resize:'none', lineHeight:1.5}}/></div>
     </>);
   } else if(p.kind === 'logCall'){
     const asksReason = callOutcome === CALL_NOT_QUALIFIED_OUTCOME && notQualifiedAsked(data);   // Not Qualified Reason switched on (2026-11-27)
     primary = 'Log Call'; can = !!callOutcome && (callOutcome !== CALL_BACK_OUTCOME || callBackReady(callBack)) && (!asksReason || !!notQualifiedReason);
     content = (<>
       <div><label style={fieldLabel}>Call Outcome<Req/></label><FormSelect value={callOutcome} placeholder="Select outcome" options={LOG_CALL_OUTCOMES} onChange={setCallOutcome}/></div>
-      {callOutcome === CALL_BACK_OUTCOME && <CallBackFields value={callBack} onChange={setCallBack}/>}
-      {asksReason && <NotQualifiedReasonField value={notQualifiedReason} onChange={setNotQualifiedReason} data={data}/>}
-      <div><label style={fieldLabel}>Note</label><textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Optional — saved as a note linked to this call" style={{...fieldInput, resize:'vertical', lineHeight:1.5}}/></div>
+      {callOutcome === CALL_BACK_OUTCOME && <CallBackFields stacked value={callBack} onChange={setCallBack}/>}
+      {asksReason && <NotQualifiedReasonField stacked value={notQualifiedReason} onChange={setNotQualifiedReason} data={data}/>}
+      <div><label style={fieldLabel}>Note</label><textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} style={{...fieldInput, resize:'none', lineHeight:1.5}}/></div>
     </>);
   } else if(p.kind === 'deleteRecord' && !deletable){
     can = false;
@@ -5278,24 +5248,23 @@ function WorkflowPromptModal({promptId, onClose, hidden, direct}){
   }
   const submit = () => done(p.kind === 'setProperty' ? (sameValue ? {sameValue:true} : {values}) : p.kind === 'addNote' ? {body} : p.kind === 'scheduleMeeting' ? {date, time}
     : p.kind === 'logMeeting' ? {notes} : p.kind === 'logCall' ? {outcome:callOutcome, comment:notes, ...(callOutcome === CALL_BACK_OUTCOME ? {callBack} : {}), ...(callOutcome === CALL_NOT_QUALIFIED_OUTCOME ? {notQualifiedReason} : {})} : {});
-  const actionBtn = (label) => <button onClick={can ? submit : undefined} disabled={!can} style={{...eventBtn(true), ...(can ? {} : eventBtnDisabled)}}>{label}</button>;
   /* A Violation: Action Required — the Violation Card's actions; one that needs input shows its inputs
      and Resolve. */
   // Create <Object> has no inputs here: its button opens the form.
   const needsInput = PROMPT_NEEDS_INPUT.includes(p.kind) && !['createRecord', 'deleteRecord'].includes(p.kind);
   const facts = eventFacts(ctx, {dealId:p.dealId, workflowId:p.workflowId, runId:p.runId});
-  /* The Automatic Actions modal's structure: the record and workflow; Action Required — what
-     resolves it; then + Explain This Workflow, collapsed — why it's blocking you. */
+  /* Action Required: its inputs, and Resolve across the bottom (what it asks is said above); an action
+     without inputs is its own row (as on the Violation Card). */
   return (
-    <WorkflowEventModal title="Workflow Violation" tone={EVENT_TONES.violation} facts={facts} name={deal.name} rule={violationRule(data, p)} lead={<ViolatedRequirement p={p}/>}
+    <WorkflowEventModal title="Workflow Violation" tone={EVENT_TONES.violation} facts={facts} name={deal.name} rule={violationRule(data, p)} lead={<ViolationExplanation p={p}/>}
       sectionTitle="Action Required" hidden={hidden} onClose={onClose} overlays={(creating && recordForm()) || (deleting && deleteConfirm())}
-      restriction={null}
-      sections={[{key:'explain', last:true, body:(
-        <ExplainWorkflow><EventWhy trace={facts.trace} mode="violation"/></ExplainWorkflow>
-      )}]}>
-      {needsInput ? (<>{content}{actionBtn('Resolve')}</>) : p.kind === 'deleteRecord' && !deletable ? content : (
-        <ViolationActions p={p} editProp={violationEditProperty(data, p)} onEdit={setEditingProp}
-          onResolve={p.kind === 'createRecord' ? ()=>setCreating(true) : p.kind === 'deleteRecord' ? ()=>setDeleting(true) : p.kind === 'initiateCall' ? ()=>{ onClose(); startViolationCall(ctx, p); } : submit}/>
+      restriction={null} explain={<ExplainWorkflow facts={facts} noun={recordNoun(deal.id)}/>}
+      footer={needsInput && <button className="hof-press" onClick={can ? submit : undefined} disabled={!can} style={eventFooterBtn(can)}>Resolve</button>}>
+      {needsInput ? content : p.kind === 'deleteRecord' && !deletable ? content : (
+        <div style={{display:'flex', flexDirection:'column', gap:8}}>
+          <ViolationActions p={p} editProp={violationEditProperty(data, p)} onEdit={setEditingProp}
+            onResolve={p.kind === 'createRecord' ? ()=>setCreating(true) : p.kind === 'deleteRecord' ? ()=>setDeleting(true) : p.kind === 'initiateCall' ? ()=>{ onClose(); startViolationCall(ctx, p); } : submit}/>
+        </div>
       )}
     </WorkflowEventModal>
   );

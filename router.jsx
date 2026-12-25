@@ -168,6 +168,21 @@ const ROUTER = (() => {
     remember,
   };
 })();
+/* Leaving something not saved (2026-12-25): the screen that holds it says so (`useLeaveGuard(dirty, ask)`
+   — the workflow builder), and what moves the person away goes through `leaveAsk(go)`: straight on, or
+   asked first, then `go`. A reload or closing the tab asks through the browser. */
+let LEAVE_GUARD = null;
+const leaveAsk = (go) => { const g = LEAVE_GUARD; if(!g || !g.dirty) return go(); g.ask(() => { LEAVE_GUARD = null; go(); }); };
+function useLeaveGuard(dirty, ask){
+  const mine = React.useRef({}).current;
+  // On a page kept while you're elsewhere (records), only while that page shows.
+  const shows = React.useContext(PageVisibleCtx);
+  mine.dirty = dirty; mine.ask = ask;
+  React.useEffect(() => { if(shows) LEAVE_GUARD = mine; else if(LEAVE_GUARD === mine) LEAVE_GUARD = null; });
+  React.useEffect(() => () => { if(LEAVE_GUARD === mine) LEAVE_GUARD = null; }, []);
+  React.useEffect(() => { if(!dirty) return; const on = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', on); return () => window.removeEventListener('beforeunload', on); }, [dirty]);
+}
 const routeNow = () => ROUTER.now();
 const routePart = (key, value, opts) => ROUTER.set(key, value, opts);
 
@@ -273,5 +288,5 @@ function useRouteRecordTab(object, id, tabId){
 // A record's own id for an id read from the address, in `list` (undefined when it isn't there).
 const routeFindIn = (list) => (text) => { const x = (list || []).find(r => r && String(r.id) === String(text)); return x ? x.id : undefined; };
 
-Object.assign(window, {parseRoute, formatRoute, ROUTER, routeNow, routePart, routeToBranch, routeToPage, useRouteApply, RoutePageCtx, useRouteParam, useRouteInitial, useRoutedState,
+Object.assign(window, {leaveAsk, useLeaveGuard, parseRoute, formatRoute, ROUTER, routeNow, routePart, routeToBranch, routeToPage, useRouteApply, RoutePageCtx, useRouteParam, useRouteInitial, useRoutedState,
   routeRecordAtLoad, useRouteRecord, useRouteRecordTab, routeFindIn});

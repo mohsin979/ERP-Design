@@ -14,8 +14,8 @@
      3. Payment Plan — the quote's currency (part of the payment plan since 2026-11-17: the
         default one to start with; another restates every price at Settings' exchange rates),
         then the payment plan for the quote's total (PaymentTermsFields, accounting.jsx:
-        One-Time, Installment or Recurring, Quote Signed or a fixed date), then the discount on
-        the services subtotal (a percentage or an amount) and 5% VAT on the discounted subtotal,
+        One-Time, Installment or Recurring, Quote Signed or a fixed date), then the services
+        subtotal (changeable), the discount on it (a percentage or an amount) and 5% VAT on the discounted subtotal,
         down to the total;
      4. Terms & Conditions — rich text, and Show bank details (2026-11-19: on to start with once the
         Digital Letterhead has bank details; with none saved it's off and can't be turned on; a
@@ -138,8 +138,13 @@ const quoteItemTotal = (it) => (it.milestones || []).some(m => m.price != null &
    off before VAT, together never more than the subtotal (the total never goes below zero). */
 const discountAmount = (d, subtotal) => { const dv = Math.max(0, Number((d || {}).value) || 0);
   return round2((d || {}).type === 'amount' ? Math.min(dv, subtotal) : subtotal * Math.min(dv, 100) / 100); };
+/* The services subtotal (2026-12-25, Mohsin): what the services come to, until another amount is typed
+   on the Payment Plan step (`subtotal` on the quote or template) — the discount, VAT, total and payments
+   then follow it. Changing the services brings their own amount back (QuoteBuilder `set`). */
+const quoteServicesTotal = (q) => round2((q.items || []).reduce((s, it) => s + quoteItemTotal(it), 0));
+const subtotalTyped = (q) => q.subtotal != null && q.subtotal !== '' && Number.isFinite(Number(q.subtotal));
 function quoteTotals(q){
-  const subtotal = round2((q.items || []).reduce((s, it) => s + quoteItemTotal(it), 0));
+  const subtotal = subtotalTyped(q) ? round2(q.subtotal) : quoteServicesTotal(q);
   const discount = discountAmount(q.discount, subtotal);
   const referralDiscount = Math.min(discountAmount(q.referralDiscount, subtotal), round2(subtotal - discount));
   const discounted = round2(subtotal - discount - referralDiscount);
@@ -341,6 +346,7 @@ function QuoteDocument({quote, flat, brand:given}){
     </BrandedDocument>
   );
 }
+QuoteDocument.hofOwnLook = true;   // the client's quotation keeps its own look
 /* A document on the brand's letterhead (Quotes, Documents — documents.jsx): the brand's top line;
    the logo with the letterhead's company information and, under them, `label` and `number` (no
    letterhead saved: the label and number beside the logo); the content; the letterhead's footer
@@ -369,6 +375,8 @@ function BrandedDocument({brand, label, number, children, noNumber, beneathLogo,
     </div>
   );
 }
+// What the client receives keeps its own look.
+BrandedDocument.hofOwnLook = true;
 /* Payment terms as the customer reads them: each installment's number,
    description, percentage, tentative date and amount — amounts from the percentages of `total`,
    the last taking the cents left (splitAmounts). */
@@ -481,6 +489,7 @@ const normalizeQuoteConfig = (q) => ({
   items:(q.items || []).map(it => ({...it, price:Number(it.price) || 0, milestones:(it.milestones || []).map(m => ({...m, price:Number(m.price)}))})),
   payment:(({amount, currency, discount, vatRate, ...p}) => p)(normalizePlan(quotePlanOf(q))), installments:undefined,
   discount:{type:(q.discount || {}).type || 'percent', value:Number((q.discount || {}).value) || 0},
+  subtotal: subtotalTyped(q) && round2(q.subtotal) !== quoteServicesTotal(q) ? round2(q.subtotal) : undefined,
 });
 const QUOTE_SECTION = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
 const QUOTE_MONEY = {fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'};
@@ -572,7 +581,7 @@ function QuoteServicesFields({q, set, checks, template}){
       </div>
     ))}
     {!q.items.length && <div style={{fontSize:13, color:T.attioMuted}}>{template ? 'Add the services this template is for.' : 'Add the services this quote is for.'}</div>}
-    {q.items.length > 0 && <div style={{borderTop:`1px solid ${T.border}`, paddingTop:8}}>{quoteSumRow('Services subtotal', fmtMoney(checks.totals.subtotal, cur), true)}</div>}
+    {q.items.length > 0 && <div style={{borderTop:`1px solid ${T.border}`, paddingTop:8}}>{quoteSumRow('Services subtotal', fmtMoney(quoteServicesTotal(q), cur), true)}</div>}
     {choosing && <ServicePickerModal services={catalog} onCancel={()=>setChoosing(false)} onAdd={(id)=>{ addService(id); setChoosing(false); }}/>}
     {creating && <ServiceFormPanel zIndex={90} onCancel={()=>setCreating(false)}
       onSave={(vals)=>publishSvc(null, (where) => { const rec = {...newServiceRecord(vals), ...where}; hub.setServices(ss => [...ss, rec]); addRecord(rec); setCreating(false); hub.toast('Service published'); })}/>}
@@ -589,10 +598,10 @@ function QuoteServicesFields({q, set, checks, template}){
 function QuotePaymentFields({q, set, checks, referral, plans}){
   const {totals, discountOk, referralOk} = checks, cur = quoteCurrency(q);
   // Another currency restates every price (and an amount discount) in it.
-  const setCurrency = (c) => c && c !== cur && set({currency:c, items:itemsIn(q.items, cur, c), discount:discountIn(q.discount, cur, c),
+  const setCurrency = (c) => c && c !== cur && set({currency:c, items:itemsIn(q.items, cur, c), subtotal: subtotalTyped(q) ? String(convertAmount(q.subtotal, cur, c)) : undefined, discount:discountIn(q.discount, cur, c),
     ...(q.referralDiscount ? {referralDiscount:discountIn(q.referralDiscount, cur, c)} : {})});
-  // A discount's control — Discount and Referral Discount alike (accounting.jsx DiscountControl).
-  const discountField = (label, key, ok) => <DiscountControl label={label} value={q[key]} currency={cur} ok={ok} onChange={(d)=>set({[key]:d})}/>;
+  // A discount's field — Discount and Referral Discount alike (accounting.jsx DiscountControl).
+  const discountField = (label, key, ok, off) => <DiscountControl label={label} value={q[key]} currency={cur} ok={ok} off={off} onChange={(d)=>set({[key]:d})}/>;
   // A plan's terms on the quote: its payment terms; its discount (an amount restated in the quote's currency) and VAT.
   const usePlan = (id) => {
     if(!id){ set({linkedPlanId:undefined}); return; }
@@ -602,28 +611,23 @@ function QuotePaymentFields({q, set, checks, referral, plans}){
       ...(vatRate != null && vatRate !== '' ? {vatRate:Number(vatRate) || 0} : {})});
   };
   return (<>
-    {/* The plan's first field, laid out as its own (accounting.jsx PaymentTermsFields). */}
-    <PaymentTermsFields plan={quotePlanOf(q)} onChange={(p)=>set({payment:p})} total={totals.total} currency={cur} head={<>
-      {(plans || []).length > 0 && <Field label="Existing Plan" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
+    {/* The plan it starts from, then the plan's own fields (accounting.jsx PaymentTermsFields); what the
+        quote comes to in their Amount section (2026-12-25: it was under the schedule). */}
+    <PaymentTermsFields plan={quotePlanOf(q)} onChange={(p)=>set({payment:p})} total={totals.total} currency={cur} head={(plans || []).length > 0 &&
+      <Field label="Existing Plan" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
         <Dropdown value={q.linkedPlanId || ''} placeholder="Select payment plan" controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Existing payment plan"
           options={[{value:'', label:'None'}, ...plans.map(s => ({value:s.id, label:`${s.number} · ${PAYMENT_TYPE_LABEL[paymentTypeOf(s)]} · ${fmtMoney(s.total, scheduleCurrency(s))}`}))]} onChange={usePlan}/><span/></div></Field>}
-      <Field label="Currency" wide required><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
-        <Dropdown required value={cur} options={quoteCurrencyOptions(cur)} controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Currency" onChange={setCurrency}/><span/></div></Field>
-    </>}/>
-    <div style={{borderTop:`1px solid ${T.border}`, margin:'4px -20px 0'}}/>
-    <span style={QUOTE_SECTION}>Discount & tax</span>
-    <div style={{maxWidth:420, width:'100%', alignSelf:'flex-end'}}>
-      {quoteSumRow('Services subtotal', fmtMoney(totals.subtotal, cur))}
-      {discountField('Discount', 'discount', discountOk)}
-      {quoteSumRow('Discount amount', `− ${fmtMoney(totals.discount, cur)}`)}
-      {referral && <>
-        {discountField('Referral Discount', 'referralDiscount', referralOk)}
-        {quoteSumRow('Referral Discount amount', `− ${fmtMoney(totals.referralDiscount, cur)}`)}
-      </>}
-      {quoteSumRow('Discounted subtotal', fmtMoney(totals.discounted, cur))}
-      {quoteSumRow(`VAT (${totals.vatRate}% of the discounted subtotal)`, fmtMoney(totals.vat, cur))}
-      <div style={{borderTop:`2px solid ${T.attioText}`, marginTop:6, paddingTop:4}}>{quoteSumRow('Total', fmtMoney(totals.total, cur), true)}</div>
-    </div>
+      amountFields={<>
+        <Field label="Services Subtotal" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
+          {/* The services' amount, changeable; left empty, it's theirs again. */}
+          <input value={q.subtotal ?? String(quoteServicesTotal(q))} onChange={e=>set({subtotal:e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')})} onBlur={()=>q.subtotal != null && !subtotalTyped(q) && set({subtotal:undefined})}
+            inputMode="decimal" placeholder={String(quoteServicesTotal(q))} aria-label="Services subtotal" style={{...fieldInput, height:PT_H, boxSizing:'border-box', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/>
+          <Dropdown required value={cur} options={quoteCurrencyOptions(cur)} controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Currency" onChange={setCurrency}/></div></Field>
+        {discountField('Discount', 'discount', discountOk, totals.discount)}
+        {referral && discountField('Referral Discount', 'referralDiscount', referralOk, totals.referralDiscount)}
+        <Field label="VAT" wide><div style={{display:'flex', alignItems:'center', height:PT_H, fontSize:13, color:T.attioText, fontVariantNumeric:'tabular-nums'}}>{totals.vatRate}% · {fmtMoney(totals.vat, cur)}</div></Field>
+        <PlanTotalRow total={totals.total} currency={cur} per={paymentTypeOf(quotePlanOf(q)) === 'recurring' ? `a ${quotePlanOf(q).frequency === 'yearly' ? 'year' : 'month'}` : null}/>
+      </>}/>
   </>);
 }
 const QUOTE_STEPPER_W = 200, QUOTE_PANEL_W = PANEL_BUILDER;   // 1160 (2026-12-10, as before 2026-11-27); the steps column and the step share it
@@ -651,7 +655,7 @@ function QuoteBuilder({mode, id, object, onClose, placement = 'fixed', template}
   const [q, setQ] = React.useState(() => existing ? {...JSON.parse(JSON.stringify(existing)), description:existing.description || richHtmlOf(existing.notes || ''), notes:undefined,
       items:(existing.items || []).map(withItemMilestonePrices), payment:quotePlanOf(existing), installments:undefined, discount:existing.discount || {type:'percent', value:''},
       vatRate:existing.vatRate ?? QUOTE_VAT_RATE, terms:existing.terms || '', eSignature:!!existing.eSignature, currency:quoteCurrency(existing), showBankDetails:!!existing.showBankDetails}
-    : tpl0 ? {name:tpl0.name || '', title:tpl0.title || '', recipient:{name:'', email:''}, description:tpl0.description || '', items:copyItems(tpl0.items), payment:quotePlanOf(tpl0),
+    : tpl0 ? {name:tpl0.name || '', title:tpl0.title || '', recipient:{name:'', email:''}, description:tpl0.description || '', items:copyItems(tpl0.items), subtotal:tpl0.subtotal, payment:quotePlanOf(tpl0),
       discount:tpl0.discount || {type:'percent', value:''}, vatRate:tpl0.vatRate ?? QUOTE_VAT_RATE, terms:tpl0.terms || '', eSignature:!!tpl0.eSignature, templateId:null, currency:quoteCurrency(tpl0), validUntil:''}
     : {name:'',
     title:'', recipient:{name:(person0 && person0.name) || '', email:(person0 && person0.email) || ''}, description:'', items:[], payment:newPaymentPlan(),
@@ -659,7 +663,8 @@ function QuoteBuilder({mode, id, object, onClose, placement = 'fixed', template}
     validUntil:ymdOf(new Date(Date.now() + 30 * 86400000)), showBankDetails:hasBankDetails(orgBrand())});
   const bankSaved = hasBankDetails(orgBrand());
   const [sending, setSending] = React.useState(false);
-  const set = (p) => setQ(x => ({...x, ...p}));
+  // Other services, or other prices: their own amount again, not one typed over it.
+  const set = (p) => setQ(x => ({...x, ...('items' in p && !('subtotal' in p) ? {subtotal:undefined} : {}), ...p}));
   // A record picked here fills in its person.
   React.useEffect(() => { if(fixedRecord || isTpl) return; const p = target.id != null ? hubRecordPerson(hub, target.object, target.id) : null; set({recipient:{name:(p && p.name) || '', email:(p && p.email) || ''}}); }, [target.object, target.id]);
   const [pick, setPick] = React.useState('');
@@ -714,7 +719,7 @@ function QuoteBuilder({mode, id, object, onClose, placement = 'fixed', template}
     const t = templates.find(x => x.id === tid); if(!t) return;
     // Its prices in the quote's currency (Settings' exchange rates).
     const from = quoteCurrency(t), to = quoteCurrency(q);
-    set({templateId:t.id, items:itemsIn(copyItems(t.items), from, to), payment:quotePlanOf(t),
+    set({templateId:t.id, items:itemsIn(copyItems(t.items), from, to), subtotal: subtotalTyped(t) ? String(convertAmount(t.subtotal, from, to)) : undefined, payment:quotePlanOf(t),
       discount:discountIn({type:(t.discount || {}).type || 'percent', value:(t.discount || {}).value || ''}, from, to),
       vatRate:t.vatRate ?? QUOTE_VAT_RATE, terms:t.terms || '', title:q.title || t.title || t.name,
       description: richIsEmpty(richHtmlOf(q.description)) ? t.description || '' : q.description, ...(t.eSignature != null ? {eSignature:!!t.eSignature} : {})});
@@ -724,7 +729,7 @@ function QuoteBuilder({mode, id, object, onClose, placement = 'fixed', template}
   const saveTemplate = (name) => publishQt(null, (where) => {
     const d = draft();
     const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(templates), name, title:d.title, description:d.description, eSignature:!!d.eSignature,
-      items:d.items, payment:d.payment, discount:d.discount, vatRate:d.vatRate, terms:d.terms, currency:quoteCurrency(d),
+      items:d.items, subtotal:d.subtotal, payment:d.payment, discount:d.discount, vatRate:d.vatRate, terms:d.terms, currency:quoteCurrency(d),
       createdBy:CURRENT_USER.name, createdAt:new Date(), ...where};
     hub.setData(x => ({...x, quoteTemplates:[...quoteTemplatesOf(x), t]}));
     setTemplating(null); hub.toast(`Template ${t.code} published`);
@@ -1152,7 +1157,7 @@ function ToolStatusHead({plural, scope, onScope, right, statuses, map, status, o
     return {id, name:<span style={{display:'inline-flex', alignItems:'center', gap:6, ...(id === 'draft' && !on ? {color:T.gray600} : {})}}><StatusMark mark={s.mark} onDark={on}/>{s.label}</span>}; });
   return <>
     <PrimaryTabs items={recordTypeTabs(plural)} active={scope} onSelect={onScope} right={right}/>
-    <div style={{paddingTop:4, borderBottom:`1px solid ${T.border}`}}><SecondaryPills inset="page" items={items} active={status} onSelect={onStatus}/></div>
+    <div data-hof-toolrow="pills" style={{paddingTop:4, borderBottom:`1px solid ${T.border}`}}><SecondaryPills inset="page" items={items} active={status} onSelect={onStatus}/></div>
   </>;
 }
 /* Views saved before the status tabs: the views that only picked a status go — the filled tabs do
@@ -1163,6 +1168,12 @@ const withoutStatusViews = (ids, base) => (list) => {
   if(kept.length === list.length || kept.some(v => v.id === base.id)) return kept;
   return [{...list[0], id:base.id, name:base.name, filters:{nodes:[]}, isDefault:true, hidden:false}, ...kept];
 };
+
+/* The open quote's title switches to another (headerSearch.jsx QuickSwitch, 2026-12-25): by number,
+   title, record or recipient — this record's own first, then the newest. `list`: the ones the person may view. */
+const quoteSwitcher = (hub, list, open, onPick) => { const same = (q) => q.object === open.object && sameId(q.recordId, open.recordId) ? 0 : 1;
+  return switcherOf([...list].sort((a, b) => same(a) - same(b) || String(b.number).localeCompare(String(a.number), undefined, {numeric:true})).map(q => { const r = hubRecord(hub, q.object, q.recordId);
+    return {id:q.id, name:q.number, sub:r ? r.name : '', meta:QUOTE_STATUS[quoteStatusOf(q)].label, words:`${q.title || ''} ${(q.recipient || {}).name || ''}`}; }), open.id, 'Quotes', onPick); };
 
 /* ── Tools → Quotes ── every quotation in the workspace. */
 const QUOTE_COLUMNS = [
@@ -1218,9 +1229,9 @@ function QuotesPage(){
         adaptSaved={withoutStatusViews(['qv-draft', 'qv-sent', 'qv-signed'], {id:'qv-all', name:'All Quotes'})}
         overlay={newService ? <ServiceFormPanel onCancel={()=>setNewService(false)} onSave={(vals)=>publishSvc(null, (where) => { hub.setServices(ss => [...ss, {...newServiceRecord(vals), ...where}]); setNewService(false); hub.toast('Service published'); })}/>
           : builder ? <QuoteBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); showSaved(saved); } }}/>
-          : open && <PageSidePanel width={PANEL_DOC} title={open.number}
+          : open && <PageSidePanel width={PANEL_DOC} title={open.number} switcher={quoteSwitcher(hub, mine, open, setOpenId)}
           onClose={()=>setOpenId(null)} menuItems={quoteActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSign:setSigning})}>
-          <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument quote={open}/></div>
+          <div key={open.id} style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument quote={open}/></div>
         </PageSidePanel>}/>
       {quoteBulk.bulkModal}
       {deleting && <DeleteQuoteModal quote={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ if(openId === deleting.id) setOpenId(null); setDeleting(null); }}/>}
@@ -1230,5 +1241,5 @@ function QuotesPage(){
   );
 }
 
-Object.assign(window, {quotePdfBlob, downloadQuotePdf, hasBankDetails, quoteShowsPlan, quotePlanOf, quoteSchedule, BrandedDocument, InstallmentsTable, MarkSignedModal, QuoteSignaturePreview, keepQuoteBrand, quoteBrand, quoteNumber, DeleteQuoteModal, PercentAmountField, quoteSeqFloor, splitAmounts, quoteExpired, quotePastValid, quoteStatusOf, tentativeOk, normalizeDue, readUpload, EvidenceFile, fmtTentative, tentativeDate, installmentAmount, SAMPLE_QUOTES, SAMPLE_QUOTE_TEMPLATES, quoteTemplatesOf, quoteTotals, quoteItemTotal, nextTemplateCode, copyItems, QuoteBuilder, QuoteDocument, RecordQuotesTab, QuoteActivityDetail, QuotesPage, quoteTotal, QUOTE_STATUS, sendQuoteVia, quoteLink, quoteViewRoute, PublicQuotePage, QuoteViewInbox, QuoteExpiryWatch,
+Object.assign(window, {quoteSwitcher, quotePdfBlob, downloadQuotePdf, hasBankDetails, quoteShowsPlan, quotePlanOf, quoteSchedule, BrandedDocument, InstallmentsTable, MarkSignedModal, QuoteSignaturePreview, keepQuoteBrand, quoteBrand, quoteNumber, DeleteQuoteModal, PercentAmountField, quoteSeqFloor, splitAmounts, quoteExpired, quotePastValid, quoteStatusOf, tentativeOk, normalizeDue, readUpload, EvidenceFile, fmtTentative, tentativeDate, installmentAmount, SAMPLE_QUOTES, SAMPLE_QUOTE_TEMPLATES, quoteTemplatesOf, quoteTotals, quoteItemTotal, nextTemplateCode, copyItems, QuoteBuilder, QuoteDocument, RecordQuotesTab, QuoteActivityDetail, QuotesPage, quoteTotal, QUOTE_STATUS, sendQuoteVia, quoteLink, quoteViewRoute, PublicQuotePage, QuoteViewInbox, QuoteExpiryWatch,
   sampleQuoteOf, QuoteServicesFields, QuotePaymentFields, quoteConfigChecks, normalizeQuoteConfig, QUOTE_SECTION, QUOTE_PANEL_W, QUOTE_VAT_RATE});

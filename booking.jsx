@@ -469,6 +469,7 @@ function BookingLinkSettings({data, setData}){
   const [words, setWords] = React.useState(null);     // {heading, title} as edited (null: as saved)
   const [busy, setBusy] = React.useState(null);       // 'switch' | 'hours' | 'share'
   const [preview, setPreview] = React.useState(false); // the design copy's Preview Page
+  const [copiedLink, flagCopied] = useBriefFlag();   // Copy Link shows a check for 1.2 s (motion, 2026-12-04)
   // A Settings → Tools page (settings.jsx useToolsPage): Booking Link Settings | Booking Link History.
   const [tab, frame] = useToolsPage(BOOKING_TABS);
   const calendar = myGoogleCalendar(data);
@@ -525,7 +526,6 @@ function BookingLinkSettings({data, setData}){
     setSt(s => ({...s, tunnel:res}));
     if(start && !res.running) say(res.error || 'Sharing could not start');
   };
-  const [copiedLink, flagCopied] = useBriefFlag();   // Copy Link shows a check for 1.2 s (motion, 2026-12-04)
   const copy = () => { try { const p = navigator.clipboard.writeText(url); if(p && p.catch) p.catch(() => {}); } catch(e){} flagCopied(); say('Link copied'); };
   return head(dirty ? <><StSecondary label="Cancel" onClick={()=>{ setHours(null); setWords(null); }}/>
       <StCta label="Save" disabled={!valid} busy={busy === 'hours'} onClick={()=>save({hours:draft, heading:wordsDraft.heading.trim(), title:wordsDraft.title.trim()}, 'hours')}/></> : null,

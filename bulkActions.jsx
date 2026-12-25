@@ -70,10 +70,10 @@ function BulkActionsMenu({items, width = 220, down}){
 
 /* Delete confirmation for several rows (the record Delete's: type Delete). `skipped`: rows the
    person may not delete (or that can't be deleted), named in the note. */
-function BulkDeleteModal({count, noun, plural, note, skipped = 0, skipNote, kept = false, onCancel, onConfirm}){
+function BulkDeleteModal({count, noun, plural, note, skipped = 0, skipNote, kept = false, plans, onCancel, onConfirm}){
   const extra = [note, skipped ? `${bulkPlural(skipped, noun, plural)} ${skipNote || 'you can’t delete'} will be skipped.` : ''].filter(Boolean).join(' ');
   return <DeleteConfirmModal contactName={bulkPlural(count, noun, plural)} noun={count === 1 ? noun.replace(/^./, c => c.toUpperCase()) : (plural || `${noun}s`).replace(/^./, c => c.toUpperCase())}
-    note={extra} kept={kept} many={count !== 1} onCancel={onCancel} onConfirm={onConfirm}/>;
+    note={extra} plans={plans} kept={kept} many={count !== 1} onCancel={onCancel} onConfirm={onConfirm}/>;
 }
 
 /* Edit Properties — the selected records' editable properties; untouched ones stay as they are. */
@@ -278,7 +278,7 @@ function useRecordBulk({object, data, records, update, remove, move}){
     // Delete: records with payments recorded are kept (they can't be deleted), as are those without permission.
     if(bulk.kind === 'delete'){ const may = chosen.filter(r => recordCan(object, r, 'delete')), ok = may.filter(r => !recordHasPayments(object, r.id));
       const noPerm = chosen.length - may.length, paid = may.length - ok.length;
-      modal = <BulkDeleteModal kept count={ok.length} noun={noun} skipped={noPerm} note={paid ? `${bulkPlural(paid, noun)} with payments recorded will be kept.` : ''} onCancel={()=>setBulk(null)}
+      modal = <BulkDeleteModal kept plans={{object, ids:ok.map(r => r.id)}} count={ok.length} noun={noun} skipped={noPerm} note={paid ? `${bulkPlural(paid, noun)} with payments recorded will be kept.` : ''} onCancel={()=>setBulk(null)}
         onConfirm={()=>{ if(ok.length) remove(ok.map(r => r.id));
           toast(`${bulkPlural(ok.length, noun)} deleted${noPerm ? ` · ${noPerm} skipped (no permission)` : ''}${paid ? ` · ${paid} kept (payments recorded)` : ''}`); done(); }}/>; }
     if(bulk.kind === 'enroll') modal = <BulkEnrollModal data={data} records={chosen} onCancel={()=>setBulk(null)}

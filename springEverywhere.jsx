@@ -178,18 +178,21 @@ function useSpringTrail(on, hub){
   }, [on]);
 }
 
-/* Spring full screen's header, before Exit Spring: Available Everywhere and Clear Memory (asked first). */
+/* Spring full screen's ⋯, before × (2026-12-25; a switch and a button in its head before): Available
+   Everywhere and Clear Memory (asked first). */
 function SpringEverywhereControls(){
   const hub = useRecordHub();
   const on = springEverywhereOn(hub.data);
   const [asking, setAsking] = React.useState(false);
   const flip = () => springSetMine(hub, {springEverywhere:!on});
   return <>
-    <span style={{display:'inline-flex', alignItems:'center', gap:8, flexShrink:0}}>
-      <span onClick={flip} style={{fontSize:13, color:T.attioText, cursor:'pointer', whiteSpace:'nowrap', userSelect:'none'}}>Available Everywhere</span>
-      <UtToggle on={on} onChange={flip}/>
-    </span>
-    <StSecondary label="Clear Memory" onClick={()=>setAsking(true)}/>
+    <ActionsMenu title="Spring Settings" width={220} height={88}>
+      {(close) => <>
+        <div onClick={flip} style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer', userSelect:'none'}}>
+          Available Everywhere<span onClick={e=>e.stopPropagation()} style={{display:'flex'}}><UtToggle on={on} onChange={flip}/></span></div>
+        <MenuItem label="Clear Memory" onClick={()=>{ close(); setAsking(true); }}/>
+      </>}
+    </ActionsMenu>
     {asking && <StModal title="Clear Memory" primary="Clear Memory" danger onCancel={()=>setAsking(false)}
       onSubmit={()=>{ springTrailClear(); springSetMine(hub, {springForgetBefore:Date.now()}); setAsking(false); hub.toast('Spring’s memory is cleared'); }}>
       <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Spring forgets where you’ve been and what you’ve done until now. Your chats stay.</div>
@@ -211,13 +214,13 @@ function SpringAnswerPanel({chat, thinking, hub, me, onClose, onOpen}){
   const iconBtn = {width:32, height:32, flexShrink:0, border:'none', borderRadius:8, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0};
   return (
     <div ref={ref} role="dialog" aria-label="Spring" style={{width:'100%', background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:16, boxShadow:'0 12px 40px rgba(16,24,40,.16)', display:'flex', flexDirection:'column', maxHeight:'min(56vh, 520px)', overflow:'hidden'}}>
-      <div style={{display:'flex', alignItems:'center', gap:8, padding:'10px 10px 10px 16px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
-        <span style={{flex:1, minWidth:0, fontSize:13.5, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{chat.title}</span>
-        <StSecondary label="Open in Spring" onClick={onOpen}/>
-        <button type="button" title="Close" aria-label="Close" onClick={onClose} style={iconBtn}><Icon name="close" size={14} color={T.gray600}/></button>
+      <div style={{display:'flex', alignItems:'center', gap:2, padding:'8px 8px 4px 18px', flexShrink:0}}>
+        <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{chat.title}</span>
+        <button type="button" data-tip="Open in Spring" aria-label="Open in Spring" onClick={onOpen} style={iconBtn}><Icon name="expand" size={15} color={T.gray600}/></button>
+        <button type="button" data-tip="Close" aria-label="Close" onClick={onClose} style={iconBtn}><Icon name="close" size={14} color={T.gray600}/></button>
       </div>
       <div ref={scroller} style={{flex:1, minHeight:0, overflowY:'auto'}}>
-        <div style={{padding:'16px 18px', display:'flex', flexDirection:'column', gap:16}}>
+        <div style={{padding:'10px 18px 18px', display:'flex', flexDirection:'column', gap:18}}>
           <SpringMessages key={chat.id} messages={chat.messages} thinking={thinking === chat.id} hub={hub} me={me}/>
         </div>
       </div>
@@ -287,7 +290,7 @@ function SpringEverywhere(){
   };
   const dock = {position:'fixed', left:'50%', bottom:20, transform:'translateX(-50%)', zIndex:80};
   if(folded) return (
-    <div style={dock}>
+    <div data-hof-springdock="" style={dock}>
       <button type="button" className="hof-card-in" title="Ask Spring" aria-label="Ask Spring" onClick={()=>{ fold(false); setTimeout(() => box.current && box.current.focus(), 0); }}
         style={{width:44, height:44, borderRadius:22, padding:0, border:`1px solid ${T.borderStrong}`, background:'#fff', boxShadow:'0 6px 24px rgba(16,24,40,.12)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center'}}>
         <SpringMark w={22}/>
@@ -296,7 +299,7 @@ function SpringEverywhere(){
   );
   const iconBtn = {width:32, height:32, flexShrink:0, border:'none', borderRadius:8, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0};
   return (
-    <div data-no-dictation="1" onKeyDown={e=>{ if(e.key === 'Escape' && chat){ e.preventDefault(); setChatId(null); } }}
+    <div data-hof-springdock="" data-no-dictation="1" onKeyDown={e=>{ if(e.key === 'Escape' && chat){ e.preventDefault(); setChatId(null); } }}
       style={{...dock, width:'min(640px, calc(100vw - 32px))', display:'flex', flexDirection:'column', alignItems:'center', gap:8}}>
       {chat && <SpringAnswerPanel chat={chat} thinking={thinking} hub={hub} me={me} onClose={()=>setChatId(null)} onOpen={()=>{ const id = chat.id; setChatId(null); openSpringChat(id); }}/>}
       <div ref={field} className={unfolding.current ? undefined : 'hof-rise-in'} onClick={()=>box.current && box.current.focus()}
@@ -320,4 +323,5 @@ function SpringEverywhere(){
   );
 }
 
+SpringEverywhere.hofKeepSize = true;   // the compact look (look.jsx) leaves the floating Spring field its size
 Object.assign(window, {SpringEverywhere, SpringEverywhereControls, useSpringScreen, springScreenNow, springScreenReply, springContextOf, springEverywhereAllowed, springEverywhereOn, springTrailRead, springTrailClear});

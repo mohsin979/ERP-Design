@@ -569,9 +569,10 @@ function HeaderRightIcons({context, session, setSession}){
    search. `onCompanies`: an ERP Admin inside a company's ERP — a back arrow to their companies. */
 function Header({session, setSession, console:isConsole, onCompanies}){
   return (
-    <div style={{
+    <div data-hof-frame="header" data-hof-topbar="" style={{
       // Its own stacking layer above the page (the contact side panel is z70) and below modals (z90+),
-      // so the Profile and Time Clock dropdowns open on top of the interface.
+      // so the Profile and Time Clock dropdowns open on top of the interface. While a window is open it
+      // steps under it (motion.jsx, `data-hof-window`): one opened inside a record covers the header too.
       position:'relative', zIndex:85,
       height:45, background:T.surface, borderBottom:`1px solid ${T.border}`, ...HEADER_ROW,
       padding:'0 16px', flexShrink:0,
@@ -591,9 +592,10 @@ function Header({session, setSession, console:isConsole, onCompanies}){
    the left names the open branch and module, so this header carries no logo or title). */
 function CrmHeader({session, setSession, context = 'crm'}){
   return (
-    <div style={{
+    <div data-hof-frame="header" data-hof-topbar="" style={{
       // Its own stacking layer above the page (the contact side panel is z70) and below modals (z90+),
-      // so the Profile and Time Clock dropdowns open on top of the interface.
+      // so the Profile and Time Clock dropdowns open on top of the interface. While a window is open it
+      // steps under it (motion.jsx, `data-hof-window`): one opened inside a record covers the header too.
       position:'relative', zIndex:85,
       height:45, background:T.surface, borderBottom:`1px solid ${T.border}`, ...HEADER_ROW,
       padding:'0 20px', flexShrink:0,
@@ -721,7 +723,10 @@ function App(){
     if(route0) return screenOfRoute(route0);
     if(!opened) return isErpAdmin() ? 'companies' : 'main';
     return 'crm'; }); // 'companies' | 'erpAdmins' | 'main' | 'crm' | 'people' | 'erpSettings'
-  const [crmActive, setCrmActive] = React.useState(() => route0 && route0.area === 'crm' && route0.page ? (route0.page === 'settings' ? settingsFirstPage() : route0.page) : null);
+  const [crmActive, setCrmActiveNow] = React.useState(() => route0 && route0.area === 'crm' && route0.page ? (route0.page === 'settings' ? settingsFirstPage() : route0.page) : null);
+  /* Another page: asked first while the workflow builder holds changes not saved (router.jsx leaveAsk) —
+     not on a record page, which stays as it is while you're elsewhere. */
+  const setCrmActive = (next) => typeof next === 'function' || next === crmActive || ['contacts', 'deals', 'customers'].includes(crmActive) ? setCrmActiveNow(next) : leaveAsk(() => setCrmActiveNow(next));
   // The People module's open page (nav.jsx PEOPLE_NAV) — every page is the empty canvas for now.
   const [peopleActive, setPeopleActive] = React.useState(() => route0 && route0.area === 'people' && PEOPLE_NAV_LABELS[route0.page] ? route0.page : PEOPLE_DEFAULT_PAGE);
   // CRM navigation setup (Edit Nav) — kept here so it survives leaving and re-entering CRM, and saved.
@@ -740,7 +745,7 @@ function App(){
   const [settingsNavOpen, setSettingsNavOpen] = React.useState(true);
   // Quick Search: the entity to open on its Settings page (cleared once opened).
   const [settingsTarget, setSettingsTarget] = React.useState(null);
-  const openSettingsEntity = (r) => { setSettingsTarget({...r, nonce:Date.now()}); setCrmActive(r.page); };
+  const openSettingsEntity = (r) => leaveAsk(() => { setSettingsTarget({...r, nonce:Date.now()}); setCrmActiveNow(r.page); });
   const inSettings = isSettingsPage(crmActive);
   // Reports (reports.jsx): 'reports' is its landing page, 'reports.<id>' a report; Reports in the nav always opens the landing page.
   const inReports = isReportsPage(crmActive);
@@ -793,7 +798,9 @@ function App(){
     // The Case Manager's My Day (2026-12-23; myCases.jsx), once, in the sample CRM — the preset and everyone on it.
     const staff5 = SEED && loaded.caseManagerMyDay !== 1 ? withCaseManagerMyDay(staff4) : staff4;
     // A Head of Sales and a Head of Cases for the Persona Switcher (2026-12-23; roleWidgets.jsx), once, in the sample CRM.
-    const staff = SEED && loaded.rolePersonas !== 1 ? withRolePersonas(staff5) : staff5;
+    const staff6 = SEED && loaded.rolePersonas !== 1 ? withRolePersonas(staff5) : staff5;
+    // The Team Lead SP holds what its Sales Professionals do (2026-12-25; usersTeams.jsx), once, in the sample CRM.
+    const staff = SEED && loaded.leadHoldsTeam !== 1 ? withLeadHoldsTeam(staff6) : staff6;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -805,7 +812,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -892,7 +899,7 @@ function App(){
   const leadStages = React.useMemo(() => ((objectPipelines(settingsData, 'contacts').find(p => p.id === 'typesOfContact') || {}).stages || []).map(st => st.value), [settingsData.pipelines]);
   const standardLeadStages = leadStages.includes('Not Assigned') && leadStages.includes('Assigned');
   // Leads saved in a Type of Lead stage that's gone, or out of step with their owner, take a current one (board.jsx withoutRemovedStage).
-  React.useEffect(() => { if(standardLeadStages && contacts.some(c => withoutRemovedStage(c) !== c)) setContacts(cs => cs.map(withoutRemovedStage)); }, []);
+  React.useEffect(() => { if(standardLeadStages && contacts.some(c => withoutRemovedStage(c, leadStages) !== c)) setContacts(cs => cs.map(c => withoutRemovedStage(c, leadStages))); }, []);
   /* Type of Lead follows the owner (Mohsin, 2026-11-19): a Not Assigned lead given an owner moves to
      Assigned; a lead whose owner is removed moves back to Not Assigned; a new lead takes the stage
      its owner gives it when none was chosen. Whoever or whatever changed the owner (a person, a
@@ -1208,7 +1215,8 @@ function App(){
      the next cycle. A record starts with no plan. */
   const [accounting, setAccounting] = usePersistedState('accounting', [], (list) => migratePlans(withBiz(unpackPaymentTerms(list), 'accounting')).map(rollSubscription));
   // Invoices: one per payment of a plan (invoices.jsx — InvoiceIssuer issues them); numbers never fall back below one used.
-  const [invoices, setInvoices] = usePersistedState('invoices', []);
+  const [invoices, setInvoices] = usePersistedState('invoices', [], (list) => !Array.isArray(list) || !list.some(v => v.issueDate && v.dueDate && v.dueDate < v.issueDate) ? list
+    : list.map(v => v.issueDate && v.dueDate && v.dueDate < v.issueDate ? {...v, dueDate:v.issueDate} : v));   // issued before 2026-12-25 with a due date before it
   ensureIdFloor('invoices', quoteSeqFloor(invoices));
   /* Merge and Duplicate Detection (merge.jsx): each record type's merge cases and Merge Status —
      records of the same type sharing an email or phone; `mergeSeparate`, the cases closed with Keep
@@ -1309,7 +1317,7 @@ function App(){
   setHubCanSee(canSee);
   const [recordLink, setRecordLink] = React.useState(null);   // {object:'contacts'|'deals', id, mode, tab, nonce}
   // A record opens only for someone who may see it (a link, a notification, Go to — whatever asked).
-  const openRecord = (object, id, mode, tab) => { if(!canSee(object, id)) return; setCrmActive(object); setRecordLink({object, id, mode, tab, nonce:Date.now()}); };
+  const openRecord = (object, id, mode, tab) => { if(!canSee(object, id)) return; leaveAsk(() => { setCrmActiveNow(object); setRecordLink({object, id, mode, tab, nonce:Date.now()}); }); };
   /* A deal opened from a workflow event (its card, or the Violations panel): its side panel — or,
      on a tab with a form open ({id, adding, prefill}), the full record. `keepEvent`: the event's modal waits —
      hidden, not closed — and comes back when the panel closes. A new event shows straight away. */
@@ -1622,6 +1630,11 @@ function App(){
      become exactly those (the first lead stays a record's person). */
   const setRecordLinks = (object, id, idsByType) => Object.entries(idsByType || {}).forEach(([o, ids]) => {
     const st = linkStoreOf(object, o); if(!st || !Array.isArray(ids)) return;
+    /* Links to records the person may not view stay as they are (2026-12-25): the form can't show
+       them, so it never takes them off — and where only one is allowed, that one stays. */
+    const recs = {contacts, deals, customers}, self = (recs[object] || []).find(r => sameId(r.id, id));
+    const unseen = self ? linkedOf(recs, object, self, o).filter(r => !canSee(o, r.id)).map(r => r.id) : [];
+    if(unseen.length) ids = (linkRule(object, o) || {}).perX === 1 ? unseen : [...ids.filter(x => !unseen.some(y => sameId(x, y))), ...unseen];
     if(st.holder === object){ const set = holderSetter(object); if(set) set(rs => rs.map(r => sameId(r.id, id) ? {...r, [st.field]:ids} : r)); return; }
     const set = holderSetter(o); if(!set) return;
     set(rs => rs.map(r => { const want = ids.some(x => sameId(x, r.id)), has = (r[st.field] || []).some(x => sameId(x, id));
@@ -1749,7 +1762,7 @@ function App(){
 
   // The ERP home — or ERP Settings (its Setting tile), under the same header.
   const main = (screen === 'main' || screen === 'erpSettings') && (
-    <div style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
+    <div data-hof-frame="canvas-full" style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
       <Header session={session} setSession={setSession} onCompanies={isErpAdmin() ? ()=>setScreen('companies') : null}/>
       {screen === 'erpSettings' && isOrgAdmin()
         ? <RoutePageCtx.Provider value="erpSettings"><ErpSettingsScreen onBack={()=>setScreen('main')} data={settingsData} setData={setSettingsData}/></RoutePageCtx.Provider>
@@ -1758,7 +1771,7 @@ function App(){
   );
   // An ERP Admin's companies, and a company's ERP Admins (erpAdmin.jsx), under the Pulse header.
   const adminConsole = (screen === 'companies' || screen === 'erpAdmins') && (
-    <div style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
+    <div data-hof-frame="canvas-full" style={{display:'flex', flexDirection:'column', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
       <Header session={session} setSession={setSession} console/>
       {screen === 'companies' ? <ErpCompaniesPage onAccessErp={()=>setScreen('main')} onAccessAdmins={()=>setScreen('erpAdmins')}/>
         : <ErpAdminsPage onBack={()=>setScreen('companies')}/>}
@@ -1766,10 +1779,10 @@ function App(){
   );
   // The People module: its sidebar (the open People branch, the navigation) and header; every page is the empty canvas until it's defined.
   const people = screen === 'people' && (
-    <div style={{display:'flex', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
+    <div data-hof-frame="window" style={{display:'flex', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
       <PeopleSidebar active={peopleActive} setActive={setPeopleActive} onBack={()=>setScreen('main')}/>
       <PeopleBranchRoute/>
-      <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0}}>
+      <div data-hof-frame="canvas" style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0}}>
         <CrmHeader context="people" session={session} setSession={setSession}/>
         <EmptyCrmCanvas activeId={peopleActive} label={PEOPLE_NAV_LABELS[peopleActive]}/>
       </div>
@@ -1814,7 +1827,7 @@ function App(){
     // A CRM page opened from anywhere (the bell's Notification Settings).
     openPage:(pageId) => { setScreen('crm'); setCrmActive(pageId); },
     // A workflow violation's details: its Object's page with Workflow Violations open and it selected.
-    openViolation:(object, id) => { setCrmActive(object); engine.value.openViolation(object, id); }};
+    openViolation:(object, id) => leaveAsk(() => { setCrmActiveNow(object); engine.value.openViolation(object, id); })};
   const withEngine = (el) => (
     <WorkflowEngineCtx.Provider value={engineValue}>
       {/* Customer Profile forms around the hub too: Run Customer Profile from its call window (recordHub.jsx). */}
@@ -1834,11 +1847,11 @@ function App(){
     {main}
     {people}
     <PageVisibleCtx.Provider value={screen === 'crm'}>
-    <div style={{display: screen === 'crm' ? 'flex' : 'none', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
+    <div data-hof-frame="window" style={{display: screen === 'crm' ? 'flex' : 'none', height:'100vh', width:'100vw', overflow:'hidden', background:T.pageBg}}>
       <CrmSidebar active={inSettings ? 'settings' : inReports ? 'reports' : crmActive} setActive={selectCrm} onBack={()=>setScreen('main')} nav={crmNavWithObjects} setNav={navOwnCan() ? setMyNav : null}/>
       {inSettings && settingsNavOpen && <CrmSettingsNav active={crmActive} setActive={setCrmActive} onClose={()=>setSettingsNavOpen(false)} data={settingsData} onOpenEntity={openSettingsEntity}/>}
       <RoutePageCtx.Provider value={crmActive}>
-      <div style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0, position:'relative'}}>
+      <div data-hof-frame="canvas" style={{flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0, position:'relative'}}>
         <CrmHeader session={session} setSession={setSession}/>
         {/* Spring full screen over the content, under the header; leaves when another page is picked (spring.jsx). */}
         <SpringHost page={crmActive}/>

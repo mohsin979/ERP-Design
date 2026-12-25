@@ -184,6 +184,8 @@ function RecordHubProvider({value, children}){
     offerProfile:(object, id, holderId) => { if(holderId == null || !profileForms || !profileEditAny()) return;
       if(Object.keys((profileForms.data || {})[holderId] || {}).length) return;
       setProfileOffer({object, id, holderId}); },
+    // Run Customer Profile from a note or an email (2026-12-25): the record's person, read from everything they have.
+    runProfile:(object, id) => { const holder = hubProfileHolder(hub, object, id); if(holder && profileForms && profileEditAny()) setProfileRun({object, id, holderId:holder.id}); },
     newQuote:(target) => setQuote({mode:'new', ...(target || {})}),
     editQuote:(id) => setQuote({mode:'edit', id}),
     toast:showToast,

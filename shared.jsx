@@ -14,7 +14,7 @@ const T = {
      blue for link-style values. Scoped to the Contacts grid so the rest of the app keeps the
      brand tokens above unchanged. */
   attioLine:'#EEEFF1', attioText:'#15141B', attioMuted:'#6B6A70',
-  attioFaint:'#A4A4A9', attioBlue:'#2B6DF1', attioRowH:36,
+  attioFaint:'#A4A4A9', attioBlue:'#2B6DF1', attioRowH: LOOK_ON ? 40 : 36,
 
   /* Deal temperature, shown on Board cards. Only Hot and Warm render; Low / no temperature
      shows nothing. How a temperature is decided is NOT defined yet — these are just the two
@@ -47,15 +47,10 @@ const LINK_CLASS = 'hof-link';
 const REACH_LINK_CLASS = 'hof-reach';
 
 
-/* One consistent icon library used across the whole UI — Phosphor Icons (regular weight),
-   https://phosphoricons.com, MIT. Chosen to match the Figma reference (node 6280:11094): soft
-   rounded terminals and generous corner radii instead of the sharp, geometric line set used
-   before. Every glyph comes from that one library at one weight, so stroke weight, proportions,
-   corner treatment and visual density are consistent by construction rather than by hand.
-
-   Phosphor draws its outlines as *filled* shapes on a 256 grid (the rounding is baked into the
-   geometry), so these render with `fill` rather than `stroke` — which is why the `strokeWidth`
-   prop below is inert. The uniform weight it used to control is now inherent to the set.
+/* The product's icons are Hugeicons (icons.jsx, since 2026-12-25). This table is the set before it —
+   Phosphor Icons (regular weight), https://phosphoricons.com, MIT, filled shapes on a 256 grid — and
+   still draws what icons.jsx leaves out: the small filled chevron, the companies' logos, the dotted
+   handset (myDay.jsx). `strokeWidth` is inert: the weight is the set's own.
 
    Deliberately NOT covered here: the main ERP screen's module tiles, which keep their
    hand-drawn blue/black Streamline-Freehand artwork via `ModuleIcon` (moduleIcons.jsx), and the
@@ -168,6 +163,7 @@ const ICON_PATHS = {
   target: 'M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09a8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z',
   // Records merged (merge.jsx): Phosphor GitMerge.
   merge: 'M208,112a32.05,32.05,0,0,0-30.69,23l-42.21-6a8,8,0,0,1-4.95-2.71L94.43,84.55A32,32,0,1,0,72,87v82a32,32,0,1,0,16,0V101.63l30.43,35.43a24,24,0,0,0,14.83,8.14l44,6.28A32,32,0,1,0,208,112ZM96,56A16,16,0,1,1,80,40,16,16,0,0,1,96,56ZM96,200a16,16,0,1,1-16-16A16,16,0,0,1,96,200Zm112-40a16,16,0,1,1,16-16A16,16,0,0,1,208,160Z',
+  invoice: 'M184,89.57V84c0-25.08-37.83-44-88-44S8,58.92,8,84v40c0,20.89,26.25,37.49,64,42.46V172c0,25.08,37.83,44,88,44s88-18.92,88-44V132C248,111.3,222.58,94.68,184,89.57ZM232,132c0,13.22-30.79,28-72,28-3.73,0-7.43-.13-11.08-.37C170.49,151.77,184,139,184,124V105.74C213.87,110.19,232,122.27,232,132ZM72,150.25V126.46A183.74,183.74,0,0,0,96,128a183.74,183.74,0,0,0,24-1.54v23.79A163,163,0,0,1,96,152,163,163,0,0,1,72,150.25Zm96-40.32V124c0,8.39-12.41,17.4-32,22.87V123.5C148.91,120.37,159.84,115.71,168,109.93ZM96,56c41.21,0,72,14.78,72,28s-30.79,28-72,28S24,97.22,24,84,54.79,56,96,56ZM24,124V109.93c8.16,5.78,19.09,10.44,32,13.57v23.37C36.41,141.4,24,132.39,24,124Zm64,48v-4.17c2.63.1,5.29.17,8,.17,3.88,0,7.67-.13,11.39-.35A121.92,121.92,0,0,0,120,171.41v23.46C100.41,189.4,88,180.39,88,172Zm48,26.25V174.4a179.48,179.48,0,0,0,24,1.6,183.74,183.74,0,0,0,24-1.54v23.79a165.45,165.45,0,0,1-48,0Zm64-3.38V171.5c12.91-3.13,23.84-7.79,32-13.57V172C232,180.39,219.59,189.4,200,194.87Z',   // the navigation's Invoices, as coins
   coins: 'M184,89.57V84c0-25.08-37.83-44-88-44S8,58.92,8,84v40c0,20.89,26.25,37.49,64,42.46V172c0,25.08,37.83,44,88,44s88-18.92,88-44V132C248,111.3,222.58,94.68,184,89.57ZM232,132c0,13.22-30.79,28-72,28-3.73,0-7.43-.13-11.08-.37C170.49,151.77,184,139,184,124V105.74C213.87,110.19,232,122.27,232,132ZM72,150.25V126.46A183.74,183.74,0,0,0,96,128a183.74,183.74,0,0,0,24-1.54v23.79A163,163,0,0,1,96,152,163,163,0,0,1,72,150.25Zm96-40.32V124c0,8.39-12.41,17.4-32,22.87V123.5C148.91,120.37,159.84,115.71,168,109.93ZM96,56c41.21,0,72,14.78,72,28s-30.79,28-72,28S24,97.22,24,84,54.79,56,96,56ZM24,124V109.93c8.16,5.78,19.09,10.44,32,13.57v23.37C36.41,141.4,24,132.39,24,124Zm64,48v-4.17c2.63.1,5.29.17,8,.17,3.88,0,7.67-.13,11.39-.35A121.92,121.92,0,0,0,120,171.41v23.46C100.41,189.4,88,180.39,88,172Zm48,26.25V174.4a179.48,179.48,0,0,0,24,1.6,183.74,183.74,0,0,0,24-1.54v23.79a165.45,165.45,0,0,1-48,0Zm64-3.38V171.5c12.91-3.13,23.84-7.79,32-13.57V172C232,180.39,219.59,189.4,200,194.87Z',
   // Confirmations (bold cut so a small check stays legible)
   warning: 'M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z',   // Phosphor regular warning (workflow violations)
@@ -178,8 +174,8 @@ const ICON_PATHS = {
   mic: 'M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V240a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z',
 };
 
-/* `strokeWidth` is accepted but unused — Phosphor's outlines are filled geometry, so weight is
-   fixed by the set. It stays in the signature so existing call sites keep working unchanged. */
+/* `strokeWidth` is accepted but unused — the weight is the set's own (icons.jsx). It stays in the
+   signature so existing call sites keep working unchanged. */
 const Icon = ({name, size=18, color='currentColor', strokeWidth, style={}}) => {
   /* Sidebar collapse/expand toggle — supplied as artwork by the product designer, so it's kept
      verbatim (filled paths on an 18-grid) rather than redrawn as a stroke glyph. The source
@@ -195,10 +191,14 @@ const Icon = ({name, size=18, color='currentColor', strokeWidth, style={}}) => {
       </svg>
     );
   }
+  if (ICON_STROKES[name]) return (
+    <svg data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={ICON_WEIGHT[name] || 1.5} strokeLinecap="round" strokeLinejoin="round"
+      style={style} dangerouslySetInnerHTML={{__html:ICON_STROKES[name]}}/>
+  );
   const d = ICON_PATHS[name];
   if (!d) return null;
   return (
-    <svg width={size} height={size} viewBox="0 0 256 256" fill={color} style={style}>
+    <svg data-icon={name} width={size} height={size} viewBox="0 0 256 256" fill={color} style={style}>
       <path d={d}/>
     </svg>
   );
@@ -211,14 +211,15 @@ const Icon = ({name, size=18, color='currentColor', strokeWidth, style={}}) => {
    Mohsin: colour "very, very subtle"; they were strong fills under white) — by the name, so a person
    keeps theirs everywhere, a record or a colleague: rose, blue, green, amber, violet, teal. [ground, letter] */
 const AVATAR_TINTS = [['#FBE9ED','#A8324B'], ['#E8EFFE','#2F57B8'], ['#E4F5EE','#1B7553'], ['#FCF0E0','#96590F'], ['#EFEAFC','#5F43B8'], ['#E2F4F7','#0F7181']];
-const avatarTint = (name) => { const s = String(name || '').trim().toLowerCase(); let h = 0; for(let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return AVATAR_TINTS[h % AVATAR_TINTS.length]; };
+// With the compact look (look.jsx) it is the name's record card as a circle (recordCards.jsx, 2026-12-25, Mohsin): the same person, the same colour, on their avatar and their card.
+const avatarTint = (name) => { if(LOOK_ON) return recordCardOf(name).avatar; const s = String(name || '').trim().toLowerCase(); let h = 0; for(let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return AVATAR_TINTS[h % AVATAR_TINTS.length]; };
 /* A tab's count, " (12)". `alert` on the tab (Overdue, Bounced — what needs someone): red while there is any. */
 const TabCount = ({tab, on}) => tab.count == null ? null : <span style={tab.alert && tab.count > 0 ? {color: on ? '#FFB4AC' : '#C4453A'} : undefined}>{` (${tab.count.toLocaleString('en-US')})`}</span>;
-function RecordAvatar({name, photo, size = 22}){
+function RecordAvatar({name, photo, size = 22, tint}){
   if(photo) return <img src={photo} alt="" style={{width:size, height:size, borderRadius:9999, objectFit:'cover', flexShrink:0, display:'block'}}/>;
   const letter = (String(name || '').trim()[0] || '?').toUpperCase();
   return (
-    <span aria-hidden="true" style={{width:size, height:size, borderRadius:9999, background:avatarTint(name)[0], color:avatarTint(name)[1], flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
+    <span aria-hidden="true" style={{width:size, height:size, borderRadius:9999, background:(tint || avatarTint(name))[0], color:(tint || avatarTint(name))[1], flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
       fontSize:Math.round(size * .46), fontWeight:600, lineHeight:1}}>{letter}</span>
   );
 }
@@ -348,7 +349,16 @@ function MenuShell({open, onClose, anchorRight, up, width=200, children}){
   }, [open]);
   // Motion (2026-12-04): it grows from its trigger (140 ms) and fades away when it closes.
   useCloseGhost(ref, open);
+  // Wider than the room to its trigger's right: it opens from the trigger's right edge instead (2026-12-25).
+  const [flip, setFlip] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const box = open && !anchorRight && ref.current && ref.current.offsetParent;
+    if(!box){ setFlip(false); return; }
+    const r = box.getBoundingClientRect(), w = ref.current.offsetWidth;
+    setFlip(r.left + w > window.innerWidth - 8 && r.right - w >= 8);
+  }, [open, anchorRight, width]);
   if(!open) return null;
+  if(flip) anchorRight = true;
   return (
     <div ref={ref} className={up ? 'hof-menu-in-up' : 'hof-menu-in'} style={{
       transformOrigin:`${up ? 'bottom' : 'top'} ${anchorRight ? 'right' : 'left'}`,
@@ -393,10 +403,12 @@ function PersonNameLines({name, user, style}){
 
 /* The one ⋯ actions menu (table rows, board cards, record panels): a 28px trigger and a panel
    rendered position:fixed from the trigger's rect and portalled to <body> — hosts are scroll
-   containers with sticky, z-indexed cells that would clip or paint over an in-place menu. It
-   flips above the trigger when there isn't room below (`height` is the panel's estimated
-   height) and closes on outside click, Escape, scroll or resize. `children(close)` renders the
-   items. */
+   containers with sticky, z-indexed cells that would clip or paint over an in-place menu. It always
+   opens at its button, never over it (2026-12-25, Mohsin: "the right location where it opens, so
+   shows people where it belongs to"): measured, right under it, else right above it, else beside
+   it (in a window too short for it, on the side with more room, scrolling inside); the button stays lit while it's open. It closes on
+   outside click, Escape, scroll or resize. `children(close)` renders the items. `height`: its
+   estimated height — no longer needed, the menu is measured. */
 function ActionsMenu({title = 'Actions', width = 196, height = 200, visible = true, children}){
   const [pos, setPos] = React.useState(null);
   const z = useFloatZ(!!pos);
@@ -404,29 +416,40 @@ function ActionsMenu({title = 'Actions', width = 196, height = 200, visible = tr
   const menuRef = React.useRef(null);
   const open = () => {
     const r = btnRef.current.getBoundingClientRect();
-    const up = window.innerHeight - r.bottom < height + 8, top = up ? Math.max(8, r.top - height - 4) : r.bottom + 4;
-    setPos({top, up, left:Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))});
+    setPos({top:r.bottom + 4, up:false, left:Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), measure:true});
   };
+  // Measured before it is painted.
+  React.useLayoutEffect(()=>{
+    if(!pos || !pos.measure || !menuRef.current) return;
+    const r = btnRef.current.getBoundingClientRect(), h = menuRef.current.offsetHeight, below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+    if(h > below && h > above && h <= window.innerHeight - 16){   // beside the button, whole
+      const right = r.right + 4 + width <= window.innerWidth - 8;
+      return setPos({left: right ? r.right + 4 : Math.max(8, r.left - width - 4), side: right ? 'left' : 'right', top:Math.max(8, Math.min(r.top, window.innerHeight - h - 8))});
+    }
+    const up = h > below && (h <= above || above > below), room = up ? above : below;
+    setPos({left:pos.left, up, ...(up ? {bottom:window.innerHeight - r.top + 4} : {top:r.bottom + 4}), maxHeight: h > room ? room : undefined});
+  }, [pos]);
   useCloseGhost(menuRef, !!pos);
   const close = () => setPos(null);
   React.useEffect(()=>{
     if(!pos) return;
     const onDown = (e) => { if(menuRef.current && !menuRef.current.contains(e.target) && !btnRef.current.contains(e.target)) close(); };
     const onKey = (e) => { if(e.key === 'Escape') close(); };
+    const onScroll = (e) => { if(!(menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target))) close(); };   // its own scrolling doesn't close it
     document.addEventListener('mousedown', onDown); document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true); window.addEventListener('resize', close);
+    window.addEventListener('scroll', onScroll, true); window.addEventListener('resize', close);
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey);
-                   window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+                   window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', close); };
   }, [pos]);
   return (
     <div onMouseDown={e=>e.stopPropagation()} style={{display:'flex'}}>
-      <button ref={btnRef} title={title} onClick={e=>{ e.stopPropagation(); pos ? close() : open(); }} style={{
+      <button ref={btnRef} title={title} aria-haspopup="menu" aria-expanded={!!pos} onClick={e=>{ e.stopPropagation(); pos ? close() : open(); }} style={{
         width:28, height:28, borderRadius:8, border:'none', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center',
-        flexShrink:0, background: pos ? T.headerBg : 'transparent', visibility: visible || pos ? 'visible' : 'hidden'}}>
+        flexShrink:0, background: pos ? 'rgba(20,21,26,.1)' : 'transparent', visibility: visible || pos ? 'visible' : 'hidden'}}>
         <Icon name="moreDots" size={15} color={T.attioMuted}/>
       </button>
       {pos && ReactDOM.createPortal(
-        <div ref={menuRef} className={pos.up ? 'hof-menu-in-up' : 'hof-menu-in'} onMouseDown={e=>e.stopPropagation()} style={{transformOrigin:`${pos.up ? 'bottom' : 'top'} right`, position:'fixed', top:pos.top, left:pos.left, width, zIndex:z,
+        <div ref={menuRef} className={pos.up ? 'hof-menu-in-up' : 'hof-menu-in'} onMouseDown={e=>e.stopPropagation()} style={{transformOrigin:`${pos.up ? 'bottom' : pos.side ? 'center' : 'top'} ${pos.side || 'right'}`, position:'fixed', top:pos.top, bottom:pos.bottom, left:pos.left, width, zIndex:z, maxHeight:pos.maxHeight, overflowY: pos.maxHeight ? 'auto' : undefined, boxSizing:'border-box', overscrollBehavior:'contain',
           background:'#fff', border:`1px solid ${T.border}`, borderRadius:10, padding:6,
           boxShadow:'0 4px 16px rgba(16,24,40,.12)', fontWeight:400, textAlign:'left'}}>
           {children(close)}
@@ -1048,7 +1071,7 @@ function DateTimeField({value, onChange, inputStyle, required, ariaLabel, stacke
    same 'not defined yet' treatment is used everywhere instead of being re-invented. */
 function StubPanel({title, onClose, zIndex=90}){
   return (
-    <div style={{position:'fixed', inset:0, zIndex}} onClick={onClose}>
+    <div data-hof-window="" style={{position:'fixed', inset:0, zIndex}} onClick={onClose}>
       <div style={{position:'absolute', inset:0, background:'rgba(16,24,40,.25)'}}/>
       <div onClick={e=>e.stopPropagation()} style={{position:'absolute', top:80, right:24, width:320, background:'#fff', borderRadius:10, boxShadow:'0 8px 24px rgba(16,24,40,.16)'}}>
         <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'14px 16px', borderBottom:`1px solid ${T.border}`}}>

@@ -115,10 +115,10 @@ function DealNameRow({deal, subtitle, headerActions}){
   const c = heroName(React.useContext(PanelHeroCtx));
   return (
     <div style={{display:'flex', alignItems:'center', gap:10, minWidth:0}}>
-      <RecordAvatar name={deal.name} photo={deal.photo} size={36}/>
+      <RecordAvatar name={deal.name} photo={deal.photo} size={36} tint={c.tint}/>
       <div style={{minWidth:0, flex:1}}>
-        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{deal.name}</div>
-        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{subtitle}</div>}
+        <div style={{fontSize:17, fontWeight:600, color:c.name, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.lines}}>{deal.name}</div>
+        {subtitle && <div style={{fontSize:12.5, color:c.sub, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', ...c.subLines}}>{subtitle}</div>}
       </div>
       {headerActions && <div style={{display:'flex', alignItems:'center', gap:2, flexShrink:0, ...c.actions}}>{headerActions}</div>}
     </div>
@@ -230,7 +230,9 @@ function RecordDetailBody({object, record, view, acts, email, phone, settings, d
         </div>
         {sections.quickActions()}
       </PanelHeroCard>
+      {nameRow && <ViolationNotice/>}
       <ClientTimeStrip/>
+      {nameRow && <AutomationNotice/>}
       {ps.order.filter(id => id !== 'quickActions').map(id => { const el = sections[id] && sections[id](); return el ? <React.Fragment key={id}>{el}</React.Fragment> : null; })}
     </div>
   );
@@ -248,12 +250,12 @@ function DealDetailBody({deal, view, acts, contact, contacts, customers, setting
 /* The deal ⋯ menu — the one record menu (StandardRecordMenu): the tools · Create Customer (a
    customer linked to this deal; a deal can't create a deal), Create Referral Deal (another person's
    deal, referred by this one — 2026-11-23) · Copy Email and Copy Phone Number
-   (its contact's, else its own), Edit Deal, Edit Deal Owner, Copy Deal, Enrich Deal · Layout Settings · Delete Deal. */
+   (its contact's, else its own), Edit Deal, Edit Deal Owner, Copy Deal · Layout Settings · Delete Deal. */
 const dealCopyText = (deal, contact) => [deal.name, contact && contact.name, dealPhone(deal, contact), dealEmail(deal, contact)].filter(Boolean).join('\n');
-function DealActionsMenu({deal, contact, onTool, onCreateCustomer, onCreateReferral, onEdit, onOwner, onEnrich, onDelete, onCopied, onViewSettings, visible}){
+function DealActionsMenu({deal, contact, onTool, onCreateCustomer, onCreateReferral, onEdit, onOwner, onDelete, onCopied, onViewSettings, visible}){
   return (
     <StandardRecordMenu object="deals" record={deal} noun={typeSingular('deals', 'Deal')} email={dealEmail(deal, contact)} phone={dealPhone(deal, contact)} copyText={dealCopyText(deal, contact)}
-      onTool={onTool} onCreateCustomer={onCreateCustomer} onCreateReferral={onCreateReferral} onEdit={onEdit} onOwner={onOwner} onEnrich={onEnrich} onDelete={onDelete}
+      onTool={onTool} onCreateCustomer={onCreateCustomer} onCreateReferral={onCreateReferral} onEdit={onEdit} onOwner={onOwner} onDelete={onDelete}
       onCopied={onCopied} onViewSettings={onViewSettings} visible={visible}/>
   );
 }

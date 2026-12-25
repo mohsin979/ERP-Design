@@ -63,10 +63,11 @@ const LEAD_STAGE_VALUES = CONTACT_TYPE_STAGES.map(s => s.value);
 const REMOVED_CONTACT_STAGES = ['Lead', 'Marketing Qualified Lead', 'Sales Qualified Lead', 'Subscriber', 'Customer', 'Evangelist'];
 const LEAD_STAGE_SPREAD = ['Assigned', 'Contacted', 'Opportunity', 'Not Responded', 'Others'];
 const leadIdHash = (id) => [...String(id)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-const withoutRemovedStage = (c) => {
+/* `stages`: the stages this branch's Type of Lead has — one added in Settings is a stage like the others (2026-12-25). */
+const withoutRemovedStage = (c, stages = LEAD_STAGE_VALUES) => {
   if(!c.owner) return c.contactType === 'Not Assigned' ? c : {...c, contactType:'Not Assigned'};
   if(c.contactType === 'Not Assigned') return {...c, contactType:'Assigned'};
-  return LEAD_STAGE_VALUES.includes(c.contactType) ? c : {...c, contactType:LEAD_STAGE_SPREAD[leadIdHash(c.id) % LEAD_STAGE_SPREAD.length]};
+  return LEAD_STAGE_VALUES.includes(c.contactType) || stages.includes(c.contactType) ? c : {...c, contactType:LEAD_STAGE_SPREAD[leadIdHash(c.id) % LEAD_STAGE_SPREAD.length]};
 };
 const PIPELINES = [
   {id:'typesOfContact', object:'contact', label:'Type of Lead',
@@ -121,10 +122,23 @@ function pipelineValueText(object, key, record){
    its Stage Type — Won green, Lost red, Open and Undecided grey; a closed one is named on hover.
    Before the stage's name on the board's columns, in the tables and on a record. */
 const STAGE_TYPE_TONE = {open:'#C9CDD6', won:'#3E9A6A', lost:'#D0594F', undecided:'#A9ADB8'};
-function StageDot({type}){
+/* A board column's colours (2026-12-25, Mohsin: "a slight color variations on a pipeline view … very
+   minimal and contemporary"): a flat, very light ground and the stage's dot. Open stages step from
+   blue to violet in the pipeline's order, so the color says how far along a stage is; Won green, Lost
+   red, Undecided and no stage grey. `STATUS_TONES`: the task board's, by status. */
+const stageTone = (h, s = 46) => ({ground:`hsl(${h} ${s}% 96.6%)`, dot:`hsl(${h} ${Math.min(s + 22, 80)}% 62%)`});
+const STATUS_TONES = {grey:{ground:'hsl(228 16% 96.4%)', dot:'#A9ADB8'}, blue:stageTone(220), orange:stageTone(34, 58), red:{ground:'hsl(10 60% 97.4%)', dot:STAGE_TYPE_TONE.lost}, green:{...stageTone(146, 32), dot:STAGE_TYPE_TONE.won}};
+function columnTone(stage, stages){
+  const type = stageTypeOf(stage), open = (stages || []).filter(s => stageTypeOf(s) === 'open'), i = open.findIndex(s => s.id === stage.id);
+  if(type === 'won') return STATUS_TONES.green;
+  if(type === 'lost') return STATUS_TONES.red;
+  if(type === 'undecided' || i < 0) return STATUS_TONES.grey;
+  return stageTone(Math.round(208 + (open.length > 1 ? i / (open.length - 1) : 0) * 58));
+}
+function StageDot({type, color}){
   const closed = type !== 'open', name = stageTypeLabel(type);
   return <span role={closed ? 'img' : undefined} aria-hidden={closed ? undefined : 'true'} aria-label={closed ? name : undefined} title={closed ? name : undefined}
-    style={{width:7, height:7, borderRadius:9999, background:STAGE_TYPE_TONE[type], flexShrink:0, display:'inline-block'}}/>;
+    style={{width:7, height:7, borderRadius:9999, background:color || STAGE_TYPE_TONE[type], flexShrink:0, display:'inline-block'}}/>;
 }
 /* The Stage Type of a stage shown by its name: `key` is the Stage property (in the pipeline given, by
    id or name, else any manual one with that stage) or a property a pipeline follows (Type of Lead).
@@ -307,10 +321,11 @@ function RelatedValue({field, contact, acts, right}){
           width:20, height:20, borderRadius:9999, background:avatarTint(v)[0], color:avatarTint(v)[1], flexShrink:0,
           fontSize:9, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center',
         }}>{initialsOf(v)}</span>
-        <span style={text}>{v}</span>
+        <PersonLink name={v} style={text}/>
       </span>
     );
   }
+  if(field === 'ownerAssignedBy' && v) return <PersonLink name={v} style={text}/>;
   return <span style={{...text, color: v ? T.attioText : T.attioFaint, flexShrink: right ? 0 : 1}}>{v || '—'}</span>;
 }
 
@@ -356,6 +371,8 @@ function ContactCard({contact, acts, dragging, onStub, onDragStart, actions, sel
                   <button {...stop} onClick={e=>{ e.stopPropagation(); p.key === 'deals' && actions.onOpenDeals ? actions.onOpenDeals(contact) : onStub(link.open(contact)); }}
                     className={LINK_CLASS} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontSize:12.5, fontWeight:500, color:T.attioText,
                             minWidth:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{value}</button>
+                ) : (p.key === 'owner' || p.key === 'ownerAssignedBy') && value && value !== '—' ? (
+                  <PersonLink name={value}/>
                 ) : urlProp(p) && urlHref(contact[p.key]) ? (
                   <UrlButton href={urlHref(contact[p.key])} small/>
                 ) : (
@@ -476,7 +493,7 @@ const boardSearchText = (r, k) => String((k === 'owner' ? userLabel(r.owner) : r
    record type's stage actions (see the header); without it the column menu is Select All alone. */
 function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onStub, onCardDragStart, draggingId, actions, onAddToStage, cardSettings, cardProperties,
                       selected, selectionOn, onSelectAll, onDeselectAll, onToggleSelect, onOpenContact,
-                      renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk, dropBefore, dropH = 0}){
+                      renderCard, searchKeys = RECORD_SEARCH_KEYS, noun = 'lead', bulk, dropBefore, dropH = 0, tone}){
   const [menuOpen, setMenuOpen] = React.useState(false);
 
   /* Column search — narrows this column only, on top of the page search and filters. Same
@@ -506,7 +523,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
   return (
     <div ref={columnRef} style={{
       width:COLUMN_WIDTH, flexShrink:0, display:'flex', flexDirection:'column', minHeight:0,
-      background: isDropTarget ? T.blueLight : COLUMN_BG,
+      background: isDropTarget ? T.blueLight : tone ? tone.ground : COLUMN_BG,
       border:`1px solid ${isDropTarget ? T.attioBlue : 'transparent'}`,
       borderRadius:14, transition:'background var(--hof-fast) var(--hof-out), border-color var(--hof-fast) var(--hof-out)',
     }}>
@@ -515,7 +532,7 @@ function BoardColumn({stage, contacts, activities, isDropTarget, columnRef, onSt
           <RowCheckbox checked={allSelected} indeterminate={someSelected}
             onChange={() => allSelected ? onDeselectAll(contacts.map(c => c.id)) : onSelectAll(ids)}/>
         )}
-        <StageDot type={stageTypeOf(stage)}/>
+        <StageDot type={stageTypeOf(stage)} color={tone && tone.dot}/>
         {/* One line always: a long stage name truncates rather than wrapping the header. */}
         <span title={stage.label} style={{fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0}}>{stage.label}</span>
         <span style={{
@@ -754,9 +771,9 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
 
   return (
     <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
-      <div ref={boardRef} style={{flex:1, minHeight:0, display:'flex', gap:16, alignItems:'stretch', overflowX:'auto', overflowY:'hidden', padding:'20px 24px'}}>
+      <div ref={boardRef} data-hof-board="" style={{flex:1, minHeight:0, display:'flex', gap:16, alignItems:'stretch', overflowX:'auto', overflowY:'hidden', padding:'20px 24px'}}>
         {columns.map(({stage, contacts}) => (
-          <BoardColumn key={stage.id} stage={stage} contacts={contacts} activities={activities || {}}
+          <BoardColumn key={stage.id} stage={stage} tone={LOOK_ON ? columnTone(stage, pipeline.stages) : undefined} contacts={contacts} activities={activities || {}}
             dropBefore={dropBeforeIn(stage, contacts)} dropH={drag ? drag.h : 0}
             columnRef={el => { colRefs.current[stage.id] = el; }}
             isDropTarget={!!drag && drag.overStageId === stage.id && stage.id !== '__unmapped'}
@@ -809,7 +826,7 @@ function PipelineSelector({pipelineId, onChange, pipelines = CONTACT_PIPELINES})
 Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
   CONTACT_TYPE_STAGES, PIPELINES, pipelineById, setContactPipelines, stageIdOf, withStage,
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
-  setOwnerLabels, ownerLabel, setProfileHolders, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
+  setOwnerLabels, ownerLabel, setProfileHolders, STATUS_TONES, columnTone, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
   lostStageMove, LostReasonModal, askLostReason, withLostReason,
   ContactBoard, PipelineSelector, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
 });
