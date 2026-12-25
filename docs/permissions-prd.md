@@ -357,7 +357,7 @@ A user's properties: **Full Name**, **Country**, **Language**, **Designation**, 
 - **Workflows:** none. **Customer Profile:** all answers, view and edit.
 - **Dashboard:** off. **My Day:** on, Personal level.
 - **Forms**, **Reports** (all actions) and **Spring:** on.
-- **Settings:** own signature, notifications and navigation; Brand View, Company Logo and Letterhead (see 6, open point 1).
+- **Settings:** own signature, notifications and navigation; View Brand (no editing of the company logo or letterhead).
 
 #### Team Lead SP (line manager of sales professionals)
 - **Leads and Deals:**
@@ -373,7 +373,7 @@ A user's properties: **Full Name**, **Country**, **Language**, **Designation**, 
 - **Customer Profile:** all.
 - **Dashboard:** Personal and Team. **My Day:** off.
 - **Forms**, **Reports** and **Spring:** on.
-- **Settings:** Edit Permissions for Their Team's users; View Teams, and the Brand ticks their Sales Professionals hold — View Brand, Company Logo and Letterhead (see 6, open point 1; no one changes the permissions of someone who holds more than they do); own settings.
+- **Settings:** Edit Permissions for Their Team's users; View Teams and View Brand (their Sales Professionals hold View Brand, and no one changes the permissions of someone who holds more than they do); own settings.
 
 #### Head SP (head of sales professionals)
 - **Leads and Deals:** everything on All: Create, View, Edit, Delete, Merge, Assign Owner, Import & Export, every tool, Payment Plans with delete. Create Associated All on leads only.
@@ -433,8 +433,7 @@ A user's properties: **Full Name**, **Country**, **Language**, **Designation**, 
 
 ## 6. Open points
 
-1. **Sales Professional → Brand:** the preset holds View Brand, Edit Company Logo and Edit Digital Letterhead; only Team Lead SP holds them too, so that a team lead can manage their team. To confirm, or remove.
-2. **Case Manager and Compliance → Import & Export on records:** the toggle is on, but neither may create records, so in effect they can only **export** (only what they may view). To confirm, or switch off.
+1. **Case Manager and Compliance → Import & Export on records:** the toggle is on, but neither may create records, so in effect they can only **export** (only what they may view). To confirm, or switch off.
 
 ---
 
