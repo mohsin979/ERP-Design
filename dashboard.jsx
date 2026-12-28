@@ -530,22 +530,20 @@ function DashKpiRow({items, replay, arrange}){
    breaks the line. `onAsk(text, files)`: the dashboard and Workflows open Spring full screen with
    it (spring.jsx openSpring); Reports looks for the closest report. */
 // `placeholder`: what it asks for elsewhere (Reports: "Ask Spring to generate reports").
-function SpringAsk({onAsk, placeholder = 'Ask Spring what’s wrong and what can be improved in your business.'}){
+function SpringAsk({onAsk, placeholder = SPRING_HELLO}){
   const [text, setText] = React.useState('');
   const [files, setFiles] = React.useState([]);
-  const [focus, setFocus] = React.useState(false);
   const ref = React.useRef(null);
   const voice = useSpringVoice(ref, (said) => setText(t => springAppend(t, said)));
   React.useEffect(() => { const el = ref.current; if(el){ el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight) + 'px'; } }, [text]);
   const ready = !!text.trim() || files.length > 0;
   const send = () => { if(!ready) return; onAsk(text.trim(), files); setText(''); setFiles([]); };
   return (
-    <div onClick={()=>ref.current && ref.current.focus()} data-no-dictation="1" style={{background:'#fff', borderRadius:18, border:`1px solid ${focus ? '#C9CCD3' : T.borderStrong}`,
-      boxShadow: focus ? '0 0 0 4px rgba(58,91,249,.08), 0 8px 24px rgba(16,24,40,.06)' : '0 2px 10px rgba(16,24,40,.04)', padding: LOOK_ON ? '14px 14px 10px 16px' : '18px 20px 12px', cursor:'text',
-      transition:'border-color var(--hof-fast) var(--hof-out), box-shadow var(--hof-fast) var(--hof-out)'}}>
+    <div onClick={()=>ref.current && ref.current.focus()} data-no-dictation="1" className="hof-ask" style={{background:'#fff', borderRadius:18, border:`1px solid ${T.borderStrong}`,
+      boxShadow:'0 2px 10px rgba(16,24,40,.04)', padding: LOOK_ON ? '14px 14px 10px 16px' : '18px 20px 12px', cursor:'text'}}>
       <div style={{display:'flex', alignItems:'flex-start', gap:12}}>
         <span style={{display:'flex', flexShrink:0, paddingTop:10}}><SpringMark w={22}/></span>
-        <textarea ref={ref} rows={2} value={text} onChange={e=>setText(e.target.value)} onFocus={()=>setFocus(true)} onBlur={()=>setFocus(false)}
+        <textarea ref={ref} rows={2} value={text} onChange={e=>setText(e.target.value)}
           onKeyDown={e=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); } }}
           placeholder={placeholder} aria-label="Ask Spring"
           style={{flex:1, minWidth:0, border:'none', outline:'none', resize:'none', background:'transparent', fontFamily:'inherit', fontSize:15, lineHeight:1.55, color:T.attioText, padding:'4px 0', minHeight:52}}/>

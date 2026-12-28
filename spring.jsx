@@ -15,8 +15,9 @@
        with its mark; a short "thinking" moment before each reply; at the bottom the same composer
        (Attach, Voice, Send — Enter sends, Shift+Enter breaks the line);
      · under New Chat (2026-12-28, as the live product): Search — the item becomes a field that filters
-       the chats by title and by what was said in them —, then AI Teammates (aiTeammates.jsx), a page
-       in the conversation's place: teammates and what they say stay there, never among the chats. The words
+       the chats by title and by what was said in them —, then Smart Teammates (aiTeammates.jsx), a page
+       in the conversation's place, with a navigation of its own beside this list (TeammatesNav): what teammates
+       say stays with them, never among the chats. The words
        that make one work in a chat with Spring too (springTalk). The chats are Recents. Under the last
        answer: Copy, Good Answer, Poor Answer (kept on the message, `rate`);
      · at the top right, Exit Spring, back to the page it was opened from. Picking another page in
@@ -453,7 +454,7 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
   const chats = springChatsOf(hub.data, me.id);
   // The sample chats, once per person, in the sample CRM.
   React.useEffect(() => { if(ACTIVE_CRM.sample && !(hub.data.springSampled || []).includes(me.id)){ const list = sampleSpringChats(hub, me); hub.setData(d => (d.springSampled || []).includes(me.id) ? d : withSampleSpringChats(d, me.id, list)); } }, [me.id]);
-  // AI Teammates (2026-12-28, aiTeammates.jsx): their place while they're on screen in the conversation's place, else null.
+  // Smart Teammates (2026-12-28, aiTeammates.jsx): their place while they're on screen in the conversation's place, else null.
   const mates = springCan('teammates');
   const [mateAt, setMateAt] = React.useState(mates && isTeammatePlace(chatAt) ? chatAt : null);
   const [chatId, setChatIdOnly] = React.useState(chatAt && chatAt !== 'new' && !isTeammatePlace(chatAt) ? chatAt : null);   // `chatAt`: the chat the address opens it on
@@ -505,7 +506,7 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
   useEscapeClose(onExit);
   const ready = !!text.trim() || files.length > 0;
   const composer = (
-    <div onClick={()=>box.current && box.current.focus()} data-no-dictation="1"
+    <div onClick={()=>box.current && box.current.focus()} data-no-dictation="1" className="hof-ask"
       style={{background:'#fff', borderRadius:20, border:`1px solid ${T.borderStrong}`, boxShadow:'0 4px 20px rgba(16,24,40,.05)', padding:'14px 10px 8px', cursor:'text', display:'flex', flexDirection:'column', gap:6}}>
       <textarea ref={box} rows={1} value={text} onChange={e=>setText(e.target.value)} placeholder="Ask Spring" aria-label="Ask Spring"
         onKeyDown={e=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); if(ready) send(text, files); } }}
@@ -525,7 +526,7 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
         </div>
         <div style={{padding:'0 8px', display:'flex', flexDirection:'column', gap:1}}>
           {query != null ? <SpringSearch value={query} onChange={setQuery} onClose={()=>setQuery(null)}/> : listItem('search', 'Search', ()=>setQuery(''))}
-          {mates && listItem('sparkle', 'AI Teammates', ()=>setMateAt('teammates'), !!mateAt)}
+          {mates && listItem('sparkle', 'Smart Teammates', ()=>setMateAt('teammates'), !!mateAt)}
         </div>
         <div ref={chatList} style={{flex:1, minHeight:0, overflowY:'auto', padding:'0 8px 12px', display:'flex', flexDirection:'column', gap:1}}>
           {pinned.length > 0 && <><SpringListLabel>Pinned</SpringListLabel>{pinned.map(c => rowOf(c))}</>}
@@ -540,12 +541,13 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
           </>}
         </div>
       </aside>}
-      {/* The conversation, or AI Teammates' cards */}
+      {mateAt && <TeammatesNav at={mateAt} go={setMateAt}/>}
+      {/* The conversation, or Smart Teammates */}
       <section style={{flex:1, minWidth:0, display:'flex', flexDirection:'column', minHeight:0}}>
         <div style={{display:'flex', alignItems:'center', gap:4, height:48, padding: listOpen ? '0 10px 0 20px' : '0 10px 0 8px', flexShrink:0}}>
           {!listOpen && headBtn('Expand Chats', 'sidebarCollapse', ()=>setListOpen(true))}
-          {teammateMakingTitle(mateAt) && headBtn('AI Teammates', 'arrowLeft', ()=>setMateAt('teammates'))}
-          <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{mateAt ? teammateMakingTitle(mateAt) || 'AI Teammates' : chat ? chat.title : ''}
+          {teammateMakingTitle(mateAt) && headBtn('Smart Teammates', 'arrowLeft', ()=>setMateAt('teammates'))}
+          <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{mateAt ? teammateMakingTitle(mateAt) || 'Smart Teammates' : chat ? chat.title : ''}
             {!mateAt && chat && chat.context && chat.context.label && <span style={{fontWeight:400, color:T.attioMuted}}> · {chat.context.label}</span>}</span>
           {!mateAt && springEverywhereAllowed() && <SpringEverywhereControls/>}
           {headBtn('Exit Spring', 'close', onExit, 14)}
@@ -563,10 +565,10 @@ function SpringScreen({start, onExit, chatAt, want, onChat}){
           <div style={{flexShrink:0, padding:'0 24px 20px'}}><div style={{maxWidth:744, margin:'0 auto'}}>{composer}</div></div>
         </> : (
           <div style={{flex:1, minHeight:0, overflowY:'auto', display:'flex', alignItems:'center', justifyContent:'center', padding:'24px 24px 120px'}}>
-            <div style={{width:'100%', maxWidth:680, display:'flex', flexDirection:'column', gap:24}}>
+            <div data-hof-askscope="" style={{width:'100%', maxWidth:680, display:'flex', flexDirection:'column', gap:24}}>
               <div style={{display:'flex', alignItems:'center', justifyContent:'center', gap:14}}>
                 <SpringMark w={40}/>
-                <span style={{fontSize:26, fontWeight:500, letterSpacing:-.4, color:T.attioText}}>What can I help with?</span>
+                <span style={{fontSize:26, fontWeight:500, letterSpacing:-.4, color:T.attioText}}>{SPRING_HELLO}</span>
               </div>
               {composer}
             </div>
@@ -603,7 +605,7 @@ function SpringHost({page}){
   const value = open ? chat || 'new' : null, prev = React.useRef(undefined);
   React.useEffect(() => {
     // Opening, leaving and picking a chat are places; a new chat's first message isn't one.
-    const push = prev.current !== undefined && prev.current !== value && !((prev.current === 'new' && value && !isTeammatePlace(value)) || (/^teammates\.new\./.test(prev.current || '') && /^teammate\./.test(value || '')));
+    const push = prev.current !== undefined && prev.current !== value && !((prev.current === 'new' && value && !isTeammatePlace(value)) || (/^teammates\.new\./.test(prev.current || '') && /^teammate(s\.new)?\./.test(value || '')) || (/^teammates(\.pick\.|$)/.test(prev.current || '') && /^teammates(\.pick\.|$)/.test(value || '')));
     prev.current = value;
     routePart('spring', value ? {page, value} : null, {push});
   }, [value, page]);

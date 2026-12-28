@@ -1091,7 +1091,8 @@ const Req = () => <span aria-hidden="true" style={{color:T.red}}> *</span>;
    mark (the Spring logo) on a slight orange ground. `SpringButton`: the action that hands
    something to Spring ("Ask Spring"). */
 const SPRING = {tint:'#FFF7F0', line:'#FBE2CC', soft:'#FDEBDD', accent:'#F07B1A', deep:'#9A4A0C'};
-const SpringMark = ({w = 20}) => <img src="assets/brand/spring-logo.svg" alt="" width={w} height={w / 2} style={{display:'block', flexShrink:0}}/>;
+const SpringMark = ({w = 20}) => <img src="assets/brand/spring-logo.svg" alt="" data-hof-mark="" width={w} height={w / 2} style={{display:'block', flexShrink:0}}/>;
+const SPRING_HELLO = 'Let me know how I can help today';   // what Spring says where nothing more specific fits (2026-12-28, Mohsin)
 function SpringButton({label = 'Ask Spring', onClick, disabled}){
   return <button type="button" className="hof-press" onClick={onClick} disabled={disabled}
     style={{display:'inline-flex', alignItems:'center', gap:8, height:32, padding:'0 12px', borderRadius:8, border:`1px solid ${SPRING.line}`, background:SPRING.tint,
@@ -1101,7 +1102,7 @@ function SpringButton({label = 'Ask Spring', onClick, disabled}){
 // HubSpot's mark (the sprocket, in its orange): notes that came from HubSpot (2026-11-23).
 const HubSpotMark = ({size = 13}) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{display:'block', flexShrink:0}}>
   <path fill="#FF7A59" d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"/></svg>;
-Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SpringButton, Req, RecordAvatar, avatarTint, TabCount, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, PersonNameLines, PERSON_SUB_STYLE, StubPanel});
+Object.assign(window, {TOOL_ICON_BUTTON, FitTabs, MoreTabsMenu, HubSpotMark, SPRING, SpringMark, SPRING_HELLO, SpringButton, Req, RecordAvatar, avatarTint, TabCount, REACH_LINK_CLASS, NewButton, useEscapeClose, Dropdown, Spinner, SkeletonLines, LoadingBar, LOCAL_TZ, setAppTimeZone, zonedParts, zonedDate, useFloatZ, DateField, DateTimeField, parseDate, dateLabel, TimeField, parseTime, timeLabel, ActionsMenu, menuDivider, ViewSettingsButton, T, Icon, Avatar, RowCheckbox, MenuShell, MenuItem, PersonNameLines, PERSON_SUB_STYLE, StubPanel});
 /* Status marks (2026-11-27 — Tools → Quotes, Invoices, Documents): one small mark before a status's
    name, the same on its filled tab and on its Status tag. A status map's entry may carry `mark`:
    'check' (green, as Signed / Paid — Signed, Paid), 'grey' (a grey dot — Draft, Archived), 'red'

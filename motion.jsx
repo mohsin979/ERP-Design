@@ -78,10 +78,31 @@ if(!document.getElementById('hof-motion-css')){
     // A checkbox's tick draws itself (160 ms).
     `@keyframes hof-tick{from{stroke-dashoffset:24}}.hof-tick path{stroke-dasharray:24;animation:hof-tick 160ms var(--hof-out)}`,
     `.hof-text-shimmer{background:linear-gradient(90deg,#6B6A70 0%,#6B6A70 35%,#F07B1A 50%,#6B6A70 65%,#6B6A70 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:hof-shimmer 1.2s linear infinite}`,
+    /* Spring's boxes (2026-12-28, Mohsin: "a little bit interactive", "while typing"): the pointer over one darkens
+       its edge a touch and the rays of Spring's mark rise a little; clicked, its edge and its cursor turn blue and stay
+       so while it is written in (Mohsin: "so it will tell now you are typing inside it"), each key stirring the rays
+       (below); Send wakes as there is something to send, its arrow rising under the pointer. */
+    `.hof-ask{transition:border-color var(--hof-base) var(--hof-out),box-shadow var(--hof-base) var(--hof-out)}.hof-ask textarea{caret-color:#2B6DF1}`,
+    `.hof-ask:hover{border-color:#C6CAD3!important}.hof-ask:has(textarea:focus){border-color:#2B6DF1!important}`,
+    `:not([data-hof-springdock])>.hof-ask:is(:hover,:has(textarea:focus)){box-shadow:0 4px 16px rgba(16,24,40,.07)!important}`,
+    `[data-hof-mark]{transform-origin:50% 100%}.hof-ask [data-hof-mark],[data-hof-askscope] [data-hof-mark]{transition:transform var(--hof-slow) var(--hof-out)}.hof-ask:hover [data-hof-mark],[data-hof-askscope]:has(.hof-ask:hover) [data-hof-mark]{transform:scaleY(1.14)}`,
+    `@keyframes hof-wake{from{transform:scale(.78)}60%{transform:scale(1.07)}}.hof-ask [aria-label="Send"]:not(:disabled){animation:hof-wake 260ms var(--hof-out)}`,
+    `.hof-ask [aria-label="Send"] svg{transition:transform var(--hof-base) var(--hof-out)}.hof-ask [aria-label="Send"]:not(:disabled):hover svg{transform:translateY(-2px)}`,
     // Reduce Motion: everything still.
     `@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.hof-text-shimmer{color:#6B6A70;background:none}}`,
   ].join('');
   document.head.appendChild(st);
+}
+
+/* A key in one of Spring's boxes: the rays of its mark rise and settle — once at a time, however fast the typing. */
+{
+  const stir = new WeakMap();
+  document.addEventListener('input', (e) => {
+    const box = e.target && e.target.closest && e.target.closest('.hof-ask'); if(!box) return;
+    const mark = (box.closest('[data-hof-askscope]') || box).querySelector('[data-hof-mark]'), was = mark && stir.get(mark);
+    if(!mark || (was && was.playState === 'running')) return;
+    stir.set(mark, motionAnimate(mark, [{}, {transform:'scaleY(1.5)', offset:.4}, {}], {duration:300, easing:MOTION.out}));
+  });
 }
 
 /* Hover and press (2026-12-08, Mohsin: "everything that is clickable should have a hover state, and

@@ -78,7 +78,7 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.layouts',       label:'Layout Settings', icon:'overview'},   // every shared layout and view, Navigation among them (2026-12-21 — layouts.jsx LayoutSettingsPage)
     {id:'settings.brand',         label:'Brand',         icon:'brand'},
     {id:'settings.sequenceEnrollments', label:'Sequence Control', icon:'forward'},
-    {id:'settings.teammateControl', label:'Teammate Control', icon:'sparkle'},   // the AI Teammates at work (aiTeammates.jsx, 2026-12-28)
+    {id:'settings.teammateControl', label:'Teammate Control', icon:'sparkle'},   // the Smart Teammates at work (aiTeammates.jsx, 2026-12-28)
     {id:'settings.history',       label:'Settings History', icon:'clock'},   // every Settings & Administration change (settingsHistory.jsx, 2026-11-26)
   ]},
   {id:'settings.data', label:'Data Management', group:true, items:[

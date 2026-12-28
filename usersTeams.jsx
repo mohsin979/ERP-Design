@@ -143,7 +143,7 @@ const PERMISSION_PRESETS = [SUPER_ADMIN, 'Admin', 'Team Lead', 'Sales Profession
 const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Forms', 'Reports', 'Dashboard', 'My Day', 'Layouts & Views', 'Settings & Administration'];   // Forms, Reports, Spring, My Day: 2026-11-26; Layouts & Views: 2026-12-08 (layouts.jsx)
 /* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
    Spring anywhere for the person) and a toggle for each place Spring appears. */
-const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'teammates', label:'AI Teammates'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
+const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'teammates', label:'Smart Teammates'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
   {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews', scoped:'Calls'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}, {key:'everywhere', label:'Spring Everywhere'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
 /* ── Dashboard ── which KPIs and widgets a person may have on their dashboard, at each level
    (2026-11-17): Personal (the records they own), Team (their team's) and Company (every record).
@@ -1575,8 +1575,10 @@ function UsersTeamsSettings({data, setData}){
 /* `scopeTabs` ({items:[{id, name}], active, onSelect}, 2026-11-27 — the Templates pages' All / My /
    Team / Company-wide): pills in the view pills' place, choosing which rows the page lists; the view
    itself stays the page's (its columns, filters, sort, Layout Settings and Save View). */
+/* `loneTab` (2026-12-28, Mohsin: no single tab): while the list has one view its toolbar is one row — search, Filters,
+   then Layout Settings, Save View and its buttons; the tabs come with a second view (Teammate Control). */
 /* `subTabs` (2026-12-10): a row of filled tabs under the first row — Email Templates' folders (contacts.jsx SubTabsRow). */
-function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly, scopeTabs, subTabs, place, children}){
+function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly:searchAlways, loneTab, scopeTabs, subTabs, place, children}){
   const makeDefault = (v, i) => makeRecordView(v.id, v.name, columns, {filters:v.filters || {nodes:[]}, sort:v.sort || null, isDefault:i === 0,
     ...(board ? {pipelineId:v.pipelineId || board.defaultPipelineId, ...(board.cardSettings ? {cardSettings:board.cardSettings.defaults()} : {})} : {})});
   /* A default view added later (`addOnce`, e.g. Quotes → Signed): views saved before it get it once
@@ -1661,6 +1663,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   // `viewCounts` (Deals, Customers — as Contacts): each view's name with how many records it lists (contacts.jsx viewRowCount).
   const visibleViews = React.useMemo(()=>viewAccess.bar.map(v => !viewCounts ? v : {...v, count:viewRowCount(rows, v.filters, v.search, schema)}),
     [views, viewAccess.bar.map(v => v.id).join(), viewCounts, rows, schema]);
+  const searchOnly = searchAlways || (loneTab && visibleViews.length < 2);
   const btn = toolbarButton;
   /* What's in view, for `filterControls` / `overlay` given as functions: the Board's pipeline, or
      (Table) the listed rows. */

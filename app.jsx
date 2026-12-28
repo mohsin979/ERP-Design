@@ -1856,7 +1856,7 @@ function App(){
         <CrmHeader session={session} setSession={setSession}/>
         {/* Spring full screen over the content, under the header; leaves when another page is picked (spring.jsx). */}
         <SpringHost page={crmActive}/>
-        <AiTeammatesHost/>{/* the person's AI Teammates at work (aiTeammates.jsx) */}
+        <AiTeammatesHost/>{/* the person's Smart Teammates at work (aiTeammates.jsx) */}
         {/* Spring Everywhere: the floating field at the bottom of every CRM page, while the person's switch is on (springEverywhere.jsx). */}
         <SpringEverywhere/>
         {keepAlivePane('contacts', <ContactsModule contactProperties={objectFormProperties(settingsData, 'contacts')} contacts={visContacts} setContacts={engine.setContacts}

@@ -1,26 +1,34 @@
-/* hof/one ERP — AI Teammates (2026-12-28).
+/* hof/one ERP — Smart Teammates (2026-12-28; AI Teammates for their first day).
 
-   AI Teammates do jobs in the CRM for a person. Mohsin: "AI teammates, not agents", a colorful drawn
+   Smart Teammates do jobs in the CRM for a person. Mohsin: "teammates, not agents", a colorful drawn
    character each, textless; made by talking, with no form and no schedule on screen; and kept apart from
    the chats with Spring.
-     · AI Teammates (Spring's list, spring.jsx): the ready ones as small icons to choose from;
-       under a line, the person's own — a row each: what it last said, its status, when; and at the
-       bottom of the page a box, "What should your new teammate do?".
-     · Making one, on the page itself (Mohsin: not in a side panel): say it in the box, or pick a ready one. It takes
-       the parameters from the words and asks for the ones missing, one question at a time. Then the
-       process, line by line (TeammateProcess): it reads the request, looks at the records the job is
-       about, writes the job, sets the permissions — and a card: picture, name, the job, what it may
-       use, Create. Said after the card, a change makes it again. In a chat with Spring, the same.
-     · A teammate, in the side panel (TeammatePanel), three tabs. Chat: what it reported, How's It Going?,
+     · The person's own have a navigation of their own beside Spring's list while Smart Teammates is open (TeammatesNav;
+       Mohsin: another layer of navigation, not in the chats): Search, then Active — just the face and the name, a dot
+       when it has news or needs an answer — and On Holiday when someone is. One clicked opens in the side panel.
+     · The Smart Teammates page: the specialists, small icons to choose from, and a box at the bottom, "What should
+       your new teammate do?". Choosing one puts it in the box; what is written then is its job. A job that is
+       another specialist's (teammateBetter) goes to that one by itself, and it says so, with Keep <the chosen
+       one> beside it.
+     · Making one, on the page itself (Mohsin: not in a side panel). It takes the parameters from the words and
+       asks for the ones missing, one question at a time. Then the process, line by line (TeammateProcess): it
+       reads the request, looks at the records the job is about, writes the job, sets the permissions — and a
+       card: picture, name, the job, what it may use, Activate: from then on it is in the list. Said after the
+       card, a change makes it again. In a chat with Spring, the same.
+     · A teammate, in the side panel (TeammatePanel), three tabs. Chat: beside its picture, its job and its
+       permissions (TeammateAbout), what it reported, How's It Going?,
        and a box to ask it anything or tell it things (a holiday, another name, when to work); while it
-       works a line says what it is doing. Job: its picture, its name, the job as it was written; Change
+       works a line says what it is doing. Job: its name, the job as it was written; Change
        Job says it anew and the process runs again. Permissions: explicit — each thing it can do is
        Allowed or not, and what changes something or reaches someone has Ask First: the chat waits for
        Approve. Its ⋯: Send on Holiday / Back to Work, and Lay Off (Mohsin: people's words, never
        pause or delete).
      · Teammate Control (Settings → CRM Settings, as Sequence Control): the teammates at work, one row
        each — a person's own; everyone's for a Super Admin, who reads and controls them but doesn't
-       write in their chats. A row opens the same panel.
+       write in their chats. A row opens the same panel; New Teammate opens the page they are made on, in
+       the list's place, without Spring's chats.
+     · Its picture is chosen from its job (teammateLookOf), never by hand; a job with no clear purpose has the
+       one general character.
    A teammate belongs to the person who made it, and works with that person's own view of the records.
    Something new: a dot on its row, and the bell, its face the mark.
 
@@ -34,7 +42,7 @@
    Like the rest of Spring this is mocked: nothing is emailed and no record is changed. What it reports
    is read live from the records. It works at its time, or on its event, while the CRM is open
    (AiTeammatesHost). The sample CRM gives each person three (`teammatesSampled`). Permission: Spring →
-   AI Teammates. The characters are drawn here — original, one family: Spring's rays are their hair. */
+   Smart Teammates. The characters are drawn here — original, one family: Spring's rays are their hair. */
 
 /* The drawings: a flat ground of one color, a white figure, one black line. `art`: the picture, viewBox
    0 0 240 160. `icon`: the small square one, viewBox 0 0 100 100 — a head and one thing it works with,
@@ -93,6 +101,26 @@ const TEAMMATE_LOOKS = (() => {
      ln('M28 50h26M28 64h16',4,W)+ln('M190 44l9 9 16-18',4.5,W)+
      body()+head()+hair()+eyes+brows+nose+smile+
      `<rect x="91" y="112" width="58" height="60" rx="6" fill="${W}" stroke="${K}" stroke-width="4.5"/><rect x="108" y="106" width="24" height="12" rx="4" fill="${K}"/>`+ln('M103 131h34M103 143h22',3.8)+arm('M58 160C62 146 72 140 86 142')+arm('M182 160C178 146 168 140 154 142')+ln('M83 137l7 1M82 145l8 0M157 137l-7 1M158 145l-8 0',3)},
+   report:{color:'#56BDF2', art:()=>
+     ln('M22 58l14-12 12 8 18-20',4,W)+ln('M56 34h10v10',4,W)+
+     body()+head()+hair()+eyes+brows+nose+smile+
+     arm('M174 154C184 142 184 132 180 122')+`<g transform="translate(8 0)"><rect x="158" y="44" width="64" height="76" rx="7" fill="${W}" stroke="${K}" stroke-width="4.5"/>`+ln('M172 104V88',8)+ln('M190 104V74',8)+ln('M208 104V60',8)+`</g>`+ln('M175 125l9 0M176 132l9 0',3)},
+   meeting:{color:'#D9A8F5', art:()=>
+     ln('M26 44h22M26 58h14',4,W)+
+     body()+head()+hair()+dot(107,61)+dot(132,61)+brows+nose+`<path d="M110 83q10 13 21 0z" fill="${K}"/>`+
+     arm('M174 154C186 144 188 134 186 124')+`<g transform="translate(9 0)"><rect x="156" y="52" width="68" height="66" rx="8" fill="${W}" stroke="${K}" stroke-width="4.5"/><path d="M158 60q0-6 6-6h52q6 0 6 6v12h-64z" fill="${K}"/>`+ln('M174 58V44M206 58V44',5)+ln('M176 94l9 9 18-18',5)+`</g>`+ln('M180 124l9 0M181 131l9 0',3)},
+   letter:{color:'#FFB199', art:()=>
+     ln('M24 42q8-10 16 0t16 0',4,W)+ln('M24 60q8-10 16 0',4,W)+
+     body()+head()+hair()+dot(108,62)+dot(133,62)+ln('M102 51q6-4 11-1',3.5)+ln('M128 50q6-3 11 1',3.5)+nose+ln('M112 86q8 6 16-1',3.8)+
+     arm('M174 154C188 140 190 118 184 100')+ln('M174 104L204 44',11)+ln('M174 104L204 44',4,W)+`<path d="M168 96l12 6-14 14z" fill="${K}"/>`+ln('M178 92l9 4M175 99l9 4',3)+ln('M146 124h18',4)},
+   document:{color:'#7FD3C4', art:()=>
+     ln('M24 46h26M24 60h18M24 74h22',4,W)+
+     body()+head()+hair()+eyes+brows+nose+smile+
+     `<path d="M88 116h20l7 8h37v46H88z" fill="${W}" stroke="${K}" stroke-width="4.5" stroke-linejoin="round"/><path d="M98 116v-10h40v18" fill="${W}" stroke="${K}" stroke-width="4" stroke-linejoin="round"/>`+ln('M106 113h22',3.5)+arm('M56 160C60 148 70 144 84 146')+arm('M184 160C180 148 172 144 156 146')+ln('M81 141l7 1M80 149l8 0M159 141l-7 1M160 149l-8 0',3)},
+   any:{color:'#A9B8D6', art:()=>
+     spark(36,46,7)+spark(58,72,5)+
+     body()+arm('M172 152C190 134 192 112 186 86')+ln('M177 78l-6-9M185 74l-1-12M193 77l5-10',5)+ln('M206 60q8 8 8 18M198 100q8 0 14-6',3.5,W)+
+     head()+hair()+eyes+brows+nose+smile},
   };
   // The icons: the head where `at` puts it (its left, its top, its scale), then the thing, drawn over it.
   const face = (x, y, k, parts) => `<g transform="translate(${(x - 80 * k).toFixed(1)} ${(y - 11 * k).toFixed(1)}) scale(${k})"><circle cx="88" cy="70" r="8" fill="${W}"/><circle cx="152" cy="70" r="8" fill="${W}"/><path d="M120 30c20 0 32 14 32 34 0 24-14 40-32 40s-32-16-32-40c0-20 12-34 32-34z" fill="${W}"/>${parts}</g>`;
@@ -107,17 +135,27 @@ const TEAMMATE_LOOKS = (() => {
     clean:() => face(10, 14, .74, `<path d="M86 48C90 18 150 18 154 48z" fill="${K}"/>` + ln('M90 48h72', 6) + dot(108,62) + dot(133,62) + nose + ln('M109 85q9 7 19-3', 4)) + ln('M83 14L77 56', 4.4) + thing('M68 55h17l4 26H61z', 3.6) + ln('M72.5 65l-1.5 10M78.5 65v10', 2.8),
     idea:() => face(10, 23, .72, hair() + dot(107,61) + dot(132,61) + ln('M100 50q7-6 13-2', 3.8) + ln('M127 48q7-4 12 2', 3.8) + nose + `<path d="M109 83q10 14 22 0z" fill="${K}"/>`) + thing('M63 26a13 13 0 1 1 26 0c0 7-5 9-6 16H69c-1-7-6-9-6-16z', 3.6) + ln('M70 48h12', 3.6) + ln('M72 27l4 4 4-4', 2.8),
     note:() => face(10, 10, .74, hair() + eyes + brows + nose + smile) + `<rect x="55" y="54" width="32" height="35" rx="4" fill="${W}" stroke="${K}" stroke-width="3.6"/><rect x="64" y="49" width="14" height="9" rx="3" fill="${K}"/>` + ln('M62 68h18M62 77h11', 3.2),
+    report:() => face(10, 10, .74, hair() + eyes + brows + nose + smile) + `<rect x="53" y="51" width="37" height="38" rx="5" fill="${W}" stroke="${K}" stroke-width="3.6"/>` + ln('M62 80v-7', 5) + ln('M71.5 80V67', 5) + ln('M81 80V60', 5),
+    meeting:() => face(10, 10, .74, hair() + eyes + brows + nose + `<path d="M109 82q10 12 22 0z" fill="${K}"/>`) + `<rect x="53" y="54" width="37" height="35" rx="5" fill="${W}" stroke="${K}" stroke-width="3.6"/><path d="M54 63v-4q0-4 4-4h27q4 0 4 4v4z" fill="${K}"/>` + ln('M62 56v-6M81 56v-6', 3.6) + ln('M64 75l5 5 10-10', 3.6),
+    letter:() => face(10, 10, .74, hair() + dot(108,62) + dot(133,62) + brows + nose + ln('M110 85q9 6 18-1', 4)) + ln('M66 78L83 50', 9) + ln('M66 78L83 50', 3, W) + `<path d="M60.5 74l9.5 6-11 8z" fill="${K}"/>` + ln('M70 89h18', 3.6),
+    document:() => face(10, 10, .74, hair() + eyes + brows + nose + smile) + `<path d="M60 58v-8h24v14" fill="${W}" stroke="${K}" stroke-width="3.2" stroke-linejoin="round"/><path d="M53 59h13l4 5h20v25H53z" fill="${W}" stroke="${K}" stroke-width="3.6" stroke-linejoin="round"/>` + ln('M61 76h20', 3.2),
+    any:() => face(17, 11, .82, hair() + eyes + brows + nose + smile),
   };
   Object.keys(looks).forEach(k => { looks[k].icon = icons[k]; });
   return looks;
 })();
-const TEAMMATE_LOOK_IDS = Object.keys(TEAMMATE_LOOKS);
-const TEAMMATE_OWN_LOOKS = ['idea', 'note'];   // no ready one has these: a teammate of one's own starts with them
-const teammateSvg = (look, view, gray) => { const l = TEAMMATE_LOOKS[look] || TEAMMATE_LOOKS.sales;
+/* Its picture comes from its job, never picked by hand (2026-12-28, Mohsin: "the system will automatically
+   choose an illustration for you"): a specialist has its own; one of the person's own, the first of these its job
+   is about; a job that says none of them, the one general character, 'any'. */
+const TEAMMATE_LOOK_FOR = [['meeting', /meeting|calendar|appointment|consultation|\bbook(ing)?\b/], ['report', /report|summar|\bsum\b|numbers|figures|\bkpis?\b|forecast|trend|compare|analy|how many|performance/],
+  ['document', /document|contract|passport|paperwork|\bfiles?\b|\bforms?\b|\bquotes?\b|quotation/], ['pay', /payment|invoice|\bcash\b/], ['note', /\btasks?\b|to-?dos?\b|\bremind|follow.?up|checklist|\bnotes?\b/], ['letter', /e-?mail|letter|messag|\bwrite|\bdraft|\brepl(y|ies)|newsletter|translat/],
+  ['sales', /\bcalls?\b|phone|support|question/], ['idea', /\bideas?\b|suggest|improv|\bplan/], ['finder', /\bwatch|keep an eye|monitor|\bfind|\bsearch|\blook/]];
+const teammateLookOf = (src, job) => { if(TEAMMATE_READY[src]) return src; const q = String(job || '').toLowerCase(), hit = TEAMMATE_LOOK_FOR.find(([, re]) => re.test(q)); return hit ? hit[0] : 'any'; };
+const teammateSvg = (look, view, gray) => { const l = TEAMMATE_LOOKS[look] || TEAMMATE_LOOKS.any;
   return `<svg viewBox="${view}" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="display:block;width:100%;height:100%"><rect width="240" height="160" fill="${gray ? '#D5D7DD' : l.color}"/>${l.art()}</svg>`; };
-const teammateIcon = (look) => { const l = TEAMMATE_LOOKS[look] || TEAMMATE_LOOKS.sales;
+const teammateIcon = (look) => { const l = TEAMMATE_LOOKS[look] || TEAMMATE_LOOKS.any;
   return `<svg viewBox="0 0 100 100" aria-hidden="true" style="display:block;width:100%;height:100%"><rect width="100" height="100" fill="${l.color}"/>${l.icon()}</svg>`; };
-// The picture, filling its box; the icon, a rounded square (the bell, the looks to pick from).
+// The picture, filling its box; the icon, a rounded square.
 const TeammateArt = React.memo(({look, gray}) => <span style={{display:'block', width:'100%', height:'100%'}} dangerouslySetInnerHTML={{__html:teammateSvg(look, '0 0 240 160', gray)}}/>);
 const TeammateFace = React.memo(({look, size = 30}) => <span aria-hidden="true" style={{display:'block', width:size, height:size, borderRadius:'30%', overflow:'hidden', flexShrink:0}}
   dangerouslySetInnerHTML={{__html:teammateIcon(look)}}/>);
@@ -125,7 +163,7 @@ const TeammateFace = React.memo(({look, size = 30}) => <span aria-hidden="true" 
 /* The ready ones. `line`: its card's tooltip. `job`: what it is told to do. `start`: what sets it to
    work besides a message. `first`: what a person might say to it first. `can`: its abilities. */
 const TEAMMATE_READY = {
-  cold:{name:'Outreach Specialist', line:'Turns your list into leads and emails them', job:'Contact the people I choose about what we offer, and tell me who replies.', start:{on:'ask'}, first:'Email the companies on my list', can:['leads', 'files', 'web', 'create', 'email'], steps:['Reading…', 'Writing the first email…']},
+  cold:{name:'Outreach Specialist', line:'Turns your list into leads and emails them', job:'Contact the people I choose about what we offer, and tell me who replies.', start:{on:'ask'}, first:'Email the companies on my list', can:['leads', 'files', 'web', 'create', 'email', 'sequence'], steps:['Reading…', 'Writing the first email…']},
   lost:{name:'Win-Loss Analyst', line:'Tells you why deals were lost', job:'Check the deals we lost and tell me why we lost them.', start:{on:'time', repeat:'day', time:'19:00'}, first:'Why did we lose deals?', can:['deals', 'activity'], steps:['Reading the lost deals…', 'Reading their calls and emails…']},
   sales:{name:'Sales Advisor', line:'Finds your leads to contact next', job:'Look through my leads and tell me who to contact next.', start:{on:'time', repeat:'weekday', time:'09:00'}, first:'Who should I contact next?', can:['leads', 'activity'], steps:['Reading your leads…', 'Reading their activity…']},
   finder:{name:'Market Researcher', line:'Finds companies that fit your business', job:'Find companies that fit our business and add them as leads.', start:{on:'ask'}, first:'Find new companies for us', can:['web', 'create'], steps:['Reading…']},
@@ -142,7 +180,7 @@ const TEAMMATE_CAN = {
   leads:{icon:'leads', label:'Read leads'}, deals:{icon:'deals', label:'Read deals'}, customers:{icon:'customers', label:'Read customers'}, activity:{icon:'activity', label:'Read calls, emails and notes'},
   payments:{icon:'coins', label:'Read payment plans'}, tasks:{icon:'tasks', label:'Read tasks'}, files:{icon:'paperclip', label:'Read the files you attach'}, web:{icon:'search', label:'Search the public web'},
   create:{icon:'plus', label:'Create leads', ask:true}, update:{icon:'edit', label:'Change a stage, status or property', ask:true}, todo:{icon:'tasks', label:'Create tasks', ask:true},
-  email:{icon:'envelope', label:'Send emails', ask:true}, sequence:{icon:'forward', label:'Start email sequences', ask:true},
+  email:{icon:'envelope', label:'Send emails', ask:true}, sequence:{icon:'forward', label:'Run email sequences', ask:true},
 };
 const TEAMMATE_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const TEAMMATE_EVENTS = {
@@ -188,6 +226,15 @@ function teammateKindOf(text){
   if(/sales (professional|person|rep)|\b(who|whom|which) .*(contact|call)\b/.test(q)) return 'sales';
   return 'own';
 }
+/* A job said to the specialist chosen that is another's: that one, else null (the chosen one keeps it — also
+   when the words name no job of anyone's: "give me a report"). */
+function teammateBetter(chosen, text){
+  const k = teammateKindOf(text), q = String(text || '').toLowerCase();
+  if(!TEAMMATE_READY[chosen] || k === 'own' || k === chosen) return null;
+  if(k === 'cold' && TEAMMATE_READY[chosen].can.includes('email') && !/\bcold\b|market|outreach|campaign|\bsell/.test(q)) return null;   // "email them the reminders"
+  if(chosen === 'cold' && k === 'finder' && /\b(email|write|contact|message)\b/.test(q)) return null;   // it finds companies too, to write to them
+  return k;
+}
 const TEAMMATE_WHO = ['My Leads', 'My List', 'New Companies'];
 // What the words answer. `asking`: the question they reply to. `params`: {who: 'leads' | 'list' | 'web', whom, file, offer}.
 function teammateTake(kind, params, asking, text, files = []){
@@ -213,6 +260,7 @@ function teammateNameFor(text){
   const q = text.toLowerCase(), noun = [['Accounts', /payment|invoice/], ['Deal', /\bdeals?\b/], ['Client', /customer|client|\bcases?\b/], ['Lead', /\bleads?\b/], ['Task', /\btasks?\b/], ['Meeting', /meeting/], ['Communications', /email/], ['Document', /document|\bfiles?\b/]].find(([, re]) => re.test(q));
   const role = /\b(write|draft|prepare)/.test(q) ? 'Writer' : /\bremind/.test(q) ? 'Coordinator' : /\b(watch|check|whenever|keep)/.test(q) ? 'Supervisor' : /\b(report|tell|show|sum|list)/.test(q) ? 'Analyst' : 'Associate';
   if(role === 'Writer' && /email|letter|messag/.test(q)) return 'Correspondence Officer';
+  if(noun && noun[0] === 'Meeting' && role !== 'Analyst') return 'Meetings Coordinator';
   return noun ? `${noun[0]} ${role}` : role === 'Associate' ? 'Executive Assistant' : `Business ${role}`;
 }
 const teammateCanFor = (text) => { const q = text.toLowerCase(), out = [['leads', /\bleads?\b/], ['deals', /\bdeals?\b/], ['customers', /customer|client|\bcases?\b/], ['tasks', /\btasks?\b/], ['payments', /payment|invoice/], ['activity', /call|note|email|meeting|contacted/], ['web', /\bweb\b|online|public/], ['email', /\b(send|write|email (them|him|her|the|my))\b/],
@@ -254,7 +302,7 @@ function teammateMaking(mk, text, files){
     if(!name && !start) job = `${job} ${text}`.trim();
     draft = {...draft, id:springNewId('td'), at: name || start ? 0 : Date.now(), ...(name ? {name} : {}), agent:{...draft.agent, instructions:job, params:teammateTake(kind, draft.agent.params, null, text, files), ...(start ? {start} : {}),
       abilities:[...new Set([...draft.agent.abilities, ...(!name && !start && kind === 'own' ? teammateCanFor(text) : [])])]}};
-    draft.agent.duties = teammateDuties(kind, draft.agent);
+    draft.look = teammateLookOf(kind, job); draft.agent.duties = teammateDuties(kind, draft.agent);
     return {text:'', block:{kind:'teammateNew', draft}, patch:{making:{kind, params:draft.agent.params, job, draft}}};
   }
   if(!kind){
@@ -266,7 +314,7 @@ function teammateMaking(mk, text, files){
   const need = teammateMissing(kind, params);
   if(need) return {text:need.text, ...(need.options ? {block:{kind:'teammateChoices', options:need.options}} : {}), patch:{making:{kind, params, job, asking:need.key, start, name:said}}};
   const r = TEAMMATE_READY[kind];
-  draft = {id:springNewId('td'), at:Date.now(), src:kind, name:said || (r ? r.name : teammateNameFor(job)), look: r ? kind : null,
+  draft = {id:springNewId('td'), at:Date.now(), src:kind, name:said || (r ? r.name : teammateNameFor(job)), look:teammateLookOf(kind, job),
     agent:{instructions:job, params, abilities: r ? r.can : teammateCanFor(job), start:start || (r ? r.start : {on:'ask'})}};
   draft.agent.duties = teammateDuties(kind, draft.agent);
   return {text:'', block:{kind:'teammateNew', draft}, patch:{making:{kind, params, job, draft}}};
@@ -283,10 +331,10 @@ const teammateDelete = (hub, id) => hub.setData(d => ({...d, aiTeammates:(d.aiTe
 /* The person said yes: the teammate is saved. `first`: the message it starts with; none: it starts
    on its job. → its id. */
 function teammateCreate(hub, ctx, me, draft, first){
-  const now = Date.now(), mine = teammatesOf(hub.data, me.id), used = mine.map(t => t.look), id = springNewId('tm'), taken = (n) => mine.some(t => t.name.toLowerCase() === n.toLowerCase());
+  const now = Date.now(), mine = teammatesOf(hub.data, me.id), id = springNewId('tm'), taken = (n) => mine.some(t => t.name.toLowerCase() === n.toLowerCase());
   let name = draft.name; for(let i = 2; taken(name); i++) name = `${draft.name} ${i}`;   // a second one of the same name is numbered
   const t = {id, userId:me.id, src:draft.src, name, paused:false, createdAt:now, lastRun:now, agent:draft.agent, notify:true, chat:{updatedAt:now, messages:[]},
-    look: draft.look || TEAMMATE_OWN_LOOKS.find(k => !used.includes(k)) || TEAMMATE_LOOK_IDS.find(k => !used.includes(k)) || 'idea'};
+    look:teammateLookOf(draft.src, draft.agent.instructions)};
   hub.setData(d => ({...d, aiTeammates:[...(d.aiTeammates || []), t]}));
   teammateRun(hub, ctx, me, t, first || {});
   return id;
@@ -394,6 +442,9 @@ function AiTeammatesHost(){
   const seeded = React.useRef(false);
   React.useEffect(() => { if(!lead || seeded.current || !ctx || !ctx.api) return;
     if((hub.data.aiTeammates || []).some(t => !t.agent || !t.chat || teammateNewName(t.name) !== t.name) || (hub.data.springChats || []).some(c => c.mateId)) hub.setData(withTeammateChats);
+    // An Outreach Specialist made before it could run email sequences (2026-12-28): given it once, asking first.
+    if(!hub.data.teammatesLook) hub.setData(d => d.teammatesLook ? d : {...d, teammatesLook:true, aiTeammates:(d.aiTeammates || []).map(t => t.agent ? {...t, look:teammateLookOf(t.src, t.agent.instructions)} : t)});
+    if(!hub.data.teammatesSequence) hub.setData(d => d.teammatesSequence ? d : {...d, teammatesSequence:true, aiTeammates:(d.aiTeammates || []).map(t => t.src === 'cold' && t.agent && !t.agent.abilities.includes('sequence') ? {...t, agent:{...t.agent, abilities:[...t.agent.abilities, 'sequence']}} : t)});
     if(!ACTIVE_CRM.sample || (hub.data.teammatesSampled || []).includes(me.id)) return;
     seeded.current = true;
     const mates = sampleTeammates(hub, me);
@@ -443,7 +494,7 @@ function sampleTeammates(hub, me){
 }
 
 /* ── In the chat ── the pieces a teammate's message, or the making of one, shows (spring.jsx SpringBlock).
-   SpringTalkCtx: where they are — {last: the last message's id, send(text), making, mate, made(message id,
+   SpringTalkCtx: where they are — {handOff: the message that gave the job to another, keep(): the chosen one does it, last: the last message's id, send(text), making, mate, made(message id,
    teammate id): it was created, open(teammate id)}; `mate` only for the person whose it is. */
 const SpringTalkCtx = React.createContext(null);
 const TEAMMATE_FRAME = {border:`1px solid ${T.border}`, borderRadius:12, background:'#fff', maxWidth:560, overflow:'hidden'};
@@ -469,6 +520,8 @@ function TeammateBlock({b, hub, me, m}){
     return <div style={{display:'flex', flexDirection:'column', gap:10}}><TeammateBlock b={b.of} hub={hub} me={me}/>
       {waits ? <div style={{display:'flex', gap:8}}><StCta label={b.label} disabled={!!t.chat.busy} onClick={()=>teammateDecide(hub, ctx, me, t, m, true)}/><StSecondary label="Decline" disabled={!!t.chat.busy} onClick={()=>teammateDecide(hub, ctx, me, t, m, false)}/></div>
         : b.state ? <span style={{display:'inline-flex', alignItems:'center', gap:6, fontSize:13, color:T.attioMuted}}><Icon name={b.state === 'approved' ? 'check' : 'close'} size={b.state === 'approved' ? 14 : 11} color={T.gray600}/>{b.state === 'approved' ? 'Approved' : 'Declined'}</span> : null}</div>; }
+  // The job went to another: its face, and the way back while it isn't active yet.
+  if(b.kind === 'teammateHandOff') return talk && talk.keep && m && talk.handOff === m.id ? <div style={{display:'flex', alignItems:'center', gap:10}}><TeammateFace look={b.to} size={32}/><StSecondary label={`Keep ${TEAMMATE_READY[b.from].name}`} onClick={talk.keep}/></div> : <TeammateFace look={b.to} size={32}/>;
   if(b.kind === 'teammateNew') return <TeammateNewCard b={b} m={m} hub={hub} ctx={ctx} me={me} talk={talk}/>;
   return null;
 }
@@ -488,10 +541,10 @@ function TeammateProcess({steps, at, onDone}){
 const TeammateDuties = ({list}) => <ol style={{margin:0, padding:0, listStyle:'none', display:'flex', flexDirection:'column', gap:8}}>{(list || []).map((d, i) => <li key={i} style={{display:'flex', gap:10, fontSize:13, lineHeight:1.45, color:T.attioText}}>
   <span style={{color:T.attioMuted, fontVariantNumeric:'tabular-nums', flexShrink:0}}>{i + 1}</span><span style={{minWidth:0, overflowWrap:'anywhere'}}>{d}</span></li>)}</ol>;
 /* The teammate the conversation came to: the process, then its picture, its name, its job, what it may use
-   (icons), and Create. */
+   (icons), and Activate. */
 function TeammateNewCard({b, m, hub, ctx, me, talk}){
   const [busy, setBusy] = React.useState(false), d = b.draft, made = b.madeId && (hub.data.aiTeammates || []).find(t => t.id === b.madeId);
-  const used = teammatesOf(hub.data, me.id).map(t => t.look), look = made ? made.look : d.look || TEAMMATE_OWN_LOOKS.find(k => !used.includes(k)) || 'idea';
+  const look = made ? made.look : teammateLookOf(d.src, d.agent.instructions);
   const live = talk && !b.madeId && talk.making && talk.making.draft && talk.making.draft.id === d.id;
   const steps = React.useMemo(() => teammateThinking(d.src, d.agent, hub, me), [d.id]), [ready, setReady] = React.useState(() => !live || Date.now() - (d.at || 0) > steps.length * TEAMMATE_THINK_MS);
   const create = () => { if(busy) return; setBusy(true); setTimeout(() => { const id = teammateCreate(TEAMMATE_HUB || hub, ctx, me, {...d, look}, null);
@@ -503,21 +556,21 @@ function TeammateNewCard({b, m, hub, ctx, me, talk}){
     {ready && <div className="hof-fade-in" style={{width:300, maxWidth:'100%', boxSizing:'border-box', padding:10, borderRadius:16, border:`1px solid ${T.border}`, background:'#fff', display:'flex', flexDirection:'column', gap:14}}>
       <div style={{width:'100%', aspectRatio:'3 / 2', borderRadius:10, overflow:'hidden'}}><TeammateArt look={look}/></div>
       <div style={{padding:'0 6px', display:'flex', flexDirection:'column', gap:12}}><span style={{fontSize:15, fontWeight:600, color:T.attioText}}>{made ? made.name : d.name}</span><TeammateDuties list={d.agent.duties || teammateDuties(d.src, d.agent)}/><TeammateCan ids={d.agent.abilities}/></div>
-      {live ? <div style={{padding:'0 6px 6px'}}><StCta label="Create" busy={busy} onClick={create}/></div> : made ? <div style={{padding:'0 6px 6px'}}><StSecondary label="Open" onClick={()=>talk && talk.open(made.id)}/></div> : null}
+      {live ? <div style={{padding:'0 6px 6px'}}><StCta label="Activate" busy={busy} onClick={create}/></div> : made ? <div style={{padding:'0 6px 6px'}}><StSecondary label="Open" onClick={()=>talk && talk.open(made.id)}/></div> : null}
     </div>}
   </div>;
 }
 
-/* ── Where they are ── AI Teammates in Spring's list (TeammatesPage): `at` 'teammates' — the icons and
-   the person's own —, with the side panel open on 'teammate.<id>'; 'teammates.new.<ready one | own>': one being
-   made, in the page's place. */
+/* ── Where they are ── `at`: 'teammates', the page; 'teammates.pick.<specialist>', one chosen; 'teammate.<id>',
+   one of the person's own open in the side panel; 'teammates.new.<specialist | own>', one being made, in the
+   page's place. */
 // The page's title while one is being made (spring.jsx puts a back arrow before it); null: not making one.
 const teammateMakingTitle = (at) => { const m = String(at || '').match(/^teammates\.new\.(\w+)/); return m ? (TEAMMATE_READY[m[1]] || {name:'New Teammate'}).name : null; };
 const isTeammatePlace = (x) => /^teammates?(\.|$)/.test(String(x || ''));
 function teammatePlace(at, data, me){
   const [a, b, c] = String(at || '').split('.');
   if(a === 'teammate'){ const t = teammatesOf(data, me.id).find(x => x.id === b && x.agent && x.chat); return t ? {kind:'one', t} : {kind:'list'}; }
-  return b === 'new' ? {kind:'new', src: TEAMMATE_READY[c] ? c : 'own'} : {kind:'list'};
+  return b === 'new' ? {kind:'new', src: TEAMMATE_READY[c] ? c : 'own'} : b === 'pick' && TEAMMATE_READY[c] ? {kind:'pick', src:c} : {kind:'list'};
 }
 /* What one is doing: at work; waiting for the person (an answer, an Approve); on holiday (`paused`); else active. */
 const TEAMMATE_STATUS = {working:{label:'Working', tone:'info'}, needs:{label:'Needs You', tone:'warn'}, active:{label:'Active', tone:'success'}, paused:{label:'On Holiday', tone:'neutral'}};
@@ -534,64 +587,77 @@ function TeammateLayOffModal({t, onCancel, onDone}){
     <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>{t.name} stops working and leaves your team, with its chat. This can't be undone.</div></StModal>;
 }
 // One to choose: its face and its name; what it does is its tooltip.
-function TeammatePick({name, look, tip, onClick}){
-  return <button type="button" className="hof-press" data-tip={tip} aria-label={tip ? `${name}, ${tip}` : name} onClick={onClick}
-    style={{minWidth:0, padding:'12px 4px 10px', border:'none', borderRadius:12, background:'transparent', cursor:'pointer', fontFamily:'inherit', display:'flex', flexDirection:'column', alignItems:'center', gap:8}}>
+function TeammatePick({name, look, tip, on, onClick}){
+  return <button type="button" className="hof-press" data-tip={tip} aria-label={tip ? `${name}, ${tip}` : name} aria-pressed={!!on} onClick={onClick}
+    style={{minWidth:0, padding:'12px 4px 10px', border:'none', borderRadius:12, background: on ? '#ECEDF0' : 'transparent', cursor:'pointer', fontFamily:'inherit', display:'flex', flexDirection:'column', alignItems:'center', gap:8}}>
     <TeammateFace look={look} size={64}/><span style={{fontSize:12, lineHeight:1.35, color:T.attioText, textAlign:'center', textWrap:'balance', maxWidth:92}}>{name}</span></button>;
 }
-function TeammateRow({t, on, onOpen, onDelete}){
-  const hub = useRecordHub(), news = teammateNews(t);
-  return <div data-motion-id={t.id} onClick={onOpen} style={{display:'flex', alignItems:'center', gap:12, minHeight:52, padding:'0 6px 0 10px', borderRadius:10, cursor:'pointer', background: on ? '#ECEDF0' : 'transparent'}}>
-    <TeammateFace look={t.look} size={32}/>
-    <span style={{flex:'1 1 170px', minWidth:0, display:'flex', alignItems:'center', gap:8}}>
-      <button type="button" onClick={e=>{ e.stopPropagation(); onOpen(); }} data-hof-nohover="" style={{border:'none', background:'transparent', padding:0, fontFamily:'inherit', cursor:'pointer', fontSize:13, fontWeight: news ? 600 : 500, color:T.attioText, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{t.name}</button>
-      {news > 0 && <span role="img" aria-label={`${news} new`} style={{width:7, height:7, borderRadius:9999, background:T.attioBlue, flexShrink:0}}/>}</span>
-    <span style={{flex:'2 1 200px', minWidth:0, fontSize:13, color:T.attioMuted, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{teammateLatest(t)}</span>
-    <span style={{width:92, flexShrink:0}}><StatusTag status={teammateStatus(t)} map={TEAMMATE_STATUS}/></span>
-    <span style={{width:118, flexShrink:0, fontSize:12, color:T.attioMuted, textAlign:'right', whiteSpace:'nowrap'}}>{fmtActStamp(new Date(t.chat.updatedAt))}</span>
-    <span onClick={e=>e.stopPropagation()} style={{display:'flex', flexShrink:0}}><RowActionsMenu title="Teammate Actions" width={185} items={teammateMenu(hub, t, onDelete)}/></span>
+/* The person's own: a column beside Spring's list (spring.jsx), there once they have one. Search, then Active and
+   On Holiday, scrolling. */
+function TeammatesNav({at, go}){
+  const hub = useRecordHub(), me = teammateMe(hub), [leaving, setLeaving] = React.useState(null), [query, setQuery] = React.useState(''), q = query.trim().toLowerCase();
+  const all = teammatesOf(hub.data, me.id).filter(t => t.agent && t.chat), mine = all.filter(t => !q || t.name.toLowerCase().includes(q)).sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name));
+  if(!all.length) return null;
+  const part = (label, list) => list.length > 0 && <><SpringListLabel>{label}</SpringListLabel>{list.map(t => <TeammateNavRow key={t.id} t={t} on={at === teammatePlaceOf(t.id)} onOpen={()=>go(teammatePlaceOf(t.id))} items={teammateMenu(hub, t, ()=>setLeaving(t))}/>)}</>;
+  return <nav aria-label="Your teammates" style={{width:232, flexShrink:0, borderRight:`1px solid ${T.border}`, background:'#fff', display:'flex', flexDirection:'column', minHeight:0}}>
+    <div style={{padding:'8px 8px 0'}}><label style={{display:'flex', alignItems:'center', gap:8, height:32, padding:'0 4px 0 10px', borderRadius:8, background:'#F4F5F7', boxSizing:'border-box', cursor:'text'}}><Icon name="search" size={15} color={T.gray600}/>
+      <input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{ if(e.key === 'Escape' && query){ e.preventDefault(); e.stopPropagation(); setQuery(''); } }} placeholder="Search Teammates" aria-label="Search teammates"
+        style={{flex:1, minWidth:0, border:'none', outline:'none', background:'transparent', fontFamily:'inherit', fontSize:13, color:T.attioText, padding:0}}/>
+      {query && <button type="button" aria-label="Clear search" onClick={()=>setQuery('')} style={{width:24, height:24, border:'none', borderRadius:6, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0, flexShrink:0}}><Icon name="close" size={10} color={T.gray600}/></button>}</label></div>
+    <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'0 8px 12px', display:'flex', flexDirection:'column', gap:1}}>
+      {part('Active', mine.filter(t => !t.paused))}{part('On Holiday', mine.filter(t => t.paused))}
+      {!mine.length && <div style={{fontSize:12.5, color:T.attioMuted, padding:'14px 10px'}}>No teammates match</div>}</div>
+    {leaving && <TeammateLayOffModal t={leaving} onCancel={()=>setLeaving(null)} onDone={()=>{ if(at === teammatePlaceOf(leaving.id)) go('teammates'); setLeaving(null); }}/>}
+  </nav>;
+}
+function TeammateNavRow({t, on, onOpen, items}){
+  const [h, setH] = React.useState(false), status = teammateStatus(t), needs = status === 'needs', news = teammateNews(t) > 0, tip = needs ? 'Needs You' : news ? 'New' : null;
+  return <div onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} onClick={onOpen} style={{display:'flex', alignItems:'center', gap:10, minHeight:36, flexShrink:0, padding:'0 2px 0 10px', borderRadius:8, cursor:'pointer', background: on ? '#ECEDF0' : 'transparent'}}>
+    <span style={{display:'flex', opacity: t.paused ? .5 : 1}}><TeammateFace look={t.look} size={24}/></span>
+    <button type="button" aria-current={on ? 'page' : undefined} data-hof-nohover="" onClick={e=>{ e.stopPropagation(); onOpen(); }} style={{flex:1, minWidth:0, border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:13, color:T.attioText, textAlign:'left', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{t.name}</button>
+    {status === 'working' ? <Spinner size={12}/> : tip && <span role="img" data-tip={tip} aria-label={tip} style={{width:7, height:7, borderRadius:9999, background: needs ? STATUS_MARK_COLORS.orange[0] : T.attioBlue, flexShrink:0}}/>}
+    <span onClick={e=>e.stopPropagation()} style={{display:'flex', flexShrink:0, opacity: h ? 1 : 0, transition:'opacity var(--hof-fast) var(--hof-out)'}}><RowActionsMenu title="Teammate Actions" width={185} items={items}/></span>
   </div>;
 }
-/* The page: a conversation with its box at the bottom. Before a word is said, the icons and the person's
-   own (or the ready one picked, its picture); then the making of the new one, and it joins the list. */
-function TeammatesPage({at, go}){
-  const hub = useRecordHub(), me = teammateMe(hub), place = teammatePlace(at, hub.data, me), [deleting, setDeleting] = React.useState(null);
-  const mine = teammatesOf(hub.data, me.id).filter(t => t.agent && t.chat).sort((a, b) => b.chat.updatedAt - a.chat.updatedAt), list = React.useRef(null);
-  useListMotion(list, mine.map(t => t.id).join(','));
-  const src = place.kind === 'new' ? place.src : 'own', r = TEAMMATE_READY[src], blank = (k) => ({src:k, messages:[], making: TEAMMATE_READY[k] ? {kind:k, params:{}, job:TEAMMATE_READY[k].job} : {asking:'job'}, thinking:false});
-  const [talk, setTalk] = React.useState(() => blank(src)), timer = React.useRef(null), making = place.kind === 'new' && talk.src === src && (talk.messages.length > 0 || talk.thinking);
-  // Another ready one, or back to the list: that conversation is over. A new one of one's own with nothing said yet (a reload) is the list.
-  React.useEffect(() => { if(place.kind !== 'new' || talk.src !== src){ clearTimeout(timer.current); setTalk(blank(src)); } else if(src === 'own' && !talk.messages.length) go('teammates'); }, [place.kind, src]);
+/* The page: a conversation with its box at the bottom. Before a word is said, the specialists to choose
+   from; then the making of the new one. */
+function TeammatesPage({at, go, onExit}){
+  const hub = useRecordHub(), me = teammateMe(hub), place = teammatePlace(at, hub.data, me), chosen = place.kind === 'pick' ? place.src : null;
+  const blank = {src:null, messages:[], making:null, thinking:false}, [talk, setTalk] = React.useState(blank), timer = React.useRef(null), making = place.kind === 'new' && talk.src === place.src;
+  // Left: that conversation is over. A new one with nothing said (a reload, Forward): back to choosing.
+  React.useEffect(() => { if(place.kind !== 'new'){ clearTimeout(timer.current); if(talk.src) setTalk(blank); } else if(talk.src !== place.src) go(place.src === 'own' ? 'teammates' : `teammates.pick.${place.src}`); }, [place.kind, place.src]);
   React.useEffect(() => () => clearTimeout(timer.current), []);
-  const said = (role, text, more) => ({id:springNewId('sm'), role, text, files:[], at:Date.now(), ...(more || {})});
-  const send = (text, files) => { const was = talk.src === src ? talk : blank(src);
-    setTalk({...was, thinking:true, messages:[...was.messages, said('user', text, {files})]}); if(place.kind !== 'new') go('teammates.new.own');
-    timer.current = setTimeout(() => { const a = teammateMaking(was.making, text, files); setTalk(x => ({...x, making:a.patch.making, thinking:false, messages:[...x.messages, said('spring', a.text, a.block ? {block:a.block} : {})]})); }, 900); };
-  const start = place.kind === 'new' && r ? <div style={{margin:'auto', display:'flex', flexDirection:'column', alignItems:'center', gap:20, padding:'20px 0'}}><TeammateBig look={src}/><StSecondary label={r.first} onClick={()=>send(r.first, [])}/></div>
-    : <div style={{width:'100%', maxWidth:900, margin:'0 auto'}}>
-      <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(96px, 1fr))', gap:4}}>{Object.keys(TEAMMATE_READY).map(k => <TeammatePick key={k} name={TEAMMATE_READY[k].name} look={k} tip={TEAMMATE_READY[k].line} onClick={()=>go(`teammates.new.${k}`)}/>)}</div>
-      {mine.length > 0 && <><div style={{height:1, background:T.border, margin:'18px 10px 12px'}}/>
-        <div ref={list} style={{display:'flex', flexDirection:'column', gap:2}}>{mine.map(t => <TeammateRow key={t.id} t={t} on={place.kind === 'one' && place.t.id === t.id} onOpen={()=>go(teammatePlaceOf(t.id))} onDelete={()=>setDeleting(t)}/>)}</div></>}
-    </div>;
+  const said = (role, text, more) => ({id:springNewId('sm'), role, text, files:[], at:Date.now(), ...(more || {})}), begin = (src, text) => { const r = TEAMMATE_READY[src]; return r ? {kind:src, params:{}, job: teammateKindOf(text) === src ? text.replace(/^./, c => c.toUpperCase()) : r.job} : {asking:'job'}; };
+  // `keep`: the one chosen does it, whatever the words are about.
+  const answer = (was, text, files, keep) => { timer.current = setTimeout(() => {
+    const first = !was.messages.length, to = first && !keep ? teammateBetter(was.src, text) : null, src = to || was.src, a = teammateMaking(to ? begin(to, text) : was.making, text, files), out = [];
+    if(to) out.push(said('spring', `${TEAMMATE_READY[to].name} is trained for this, so I gave it the job.`, {block:{kind:'teammateHandOff', from:was.src, to}}));
+    out.push(said('spring', a.text, a.block ? {block:a.block} : {}));
+    setTalk(x => ({...x, src, making:a.patch.making, thinking:false, messages:[...x.messages, ...out], ...(to ? {handOff:{id:out[0].id, from:was.src, text, files}} : {})})); if(to) go(`teammates.new.${to}`); }, 900); };
+  const send = (text, files) => { const was = making ? talk : {...blank, src:chosen || 'own', making:begin(chosen, text)};
+    setTalk({...was, thinking:true, messages:[...was.messages, said('user', text, {files})]}); if(!making) go(`teammates.new.${was.src}`); answer(was, text, files); };
+  const keep = () => { const h = talk.handOff, was = {...blank, src:h.from, making:begin(h.from, h.text)}; setTalk({...was, thinking:true, messages:[said('user', h.text, {files:h.files})]}); go(`teammates.new.${h.from}`); answer(was, h.text, h.files, true); };
+  const start = <div style={{width:'100%', maxWidth:900, margin:'0 auto', display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(96px, 1fr))', gap:4}}>
+    {Object.keys(TEAMMATE_READY).map(k => <TeammatePick key={k} name={TEAMMATE_READY[k].name} look={k} tip={TEAMMATE_READY[k].line} on={chosen === k} onClick={()=>go(chosen === k ? 'teammates' : `teammates.pick.${k}`)}/>)}</div>;
   return <div className="hof-fade-in" style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
-    <TeammateTalk key={r ? src : 'own'} page onClose={place.kind === 'new' ? ()=>go('teammates') : null} messages={making ? talk.messages : []} thinking={making && talk.thinking} start={start} readOnly={place.kind === 'one'}
-      placeholder={place.kind === 'new' && r ? `Message ${r.name}` : making && talk.making ? 'Reply' : 'What should your new teammate do?'} onSend={send}
-      talk={{making:talk.making, made:(m, id)=>go(teammatePlaceOf(id)), open:(id)=>go(teammatePlaceOf(id))}} onRate={(id, v)=>setTalk(x => ({...x, messages:x.messages.map(m => m.id === id ? {...m, rate:v} : m)}))}/>
+    <TeammateTalk page onClose={place.kind === 'list' ? onExit || null : ()=>go('teammates')} messages={making ? talk.messages : []} thinking={making && talk.thinking} start={start} readOnly={place.kind === 'one'}
+      to={chosen} onDrop={()=>go('teammates')} placeholder={chosen ? TEAMMATE_READY[chosen].first : making ? 'Reply' : 'What should your new teammate do?'} onSend={send}
+      talk={{making:talk.making, handOff: talk.handOff && talk.handOff.id, keep: talk.handOff ? keep : null, made:(m, id)=>go(teammatePlaceOf(id)), open:(id)=>go(teammatePlaceOf(id))}} onRate={(id, v)=>setTalk(x => ({...x, messages:x.messages.map(m => m.id === id ? {...m, rate:v} : m)}))}/>
     {place.kind === 'one' && <TeammatePanel key={place.t.id} t={place.t} onClose={()=>go('teammates')}/>}
-    {deleting && <TeammateLayOffModal t={deleting} onCancel={()=>setDeleting(null)} onDone={()=>{ setDeleting(null); go('teammates'); }}/>}
   </div>;
 }
 
 /* A conversation: its messages, followed down as they come, and the box (`readOnly`: none — someone else's, or
-   the page's while a teammate's panel is open). `page`: across the page, not in the side panel. */
-function TeammateTalk({messages, thinking, busy, mate, placeholder, onSend, onRate, talk, start, readOnly, quick, onClose, page}){
+   the page's while a teammate's panel is open). `page`: across the page, not in the side panel; `to`: the
+   specialist chosen, in the box, `onDrop` its ×. */
+function TeammateTalk({messages, thinking, busy, mate, placeholder, onSend, onRate, talk, start, readOnly, quick, onClose, page, to, onDrop}){
   const hub = useRecordHub(), me = teammateMe(hub), [text, setText] = React.useState(''), [files, setFiles] = React.useState([]);
   const box = React.useRef(null), scroller = React.useRef(null), lines = React.useRef(null), cameAt = React.useRef(0), voice = useSpringVoice(box, (said) => setText(x => springAppend(x, said)));
   React.useEffect(() => { cameAt.current = Date.now(); const el = scroller.current; if(el) el.scrollTop = messages.length || thinking ? el.scrollHeight : 0; }, [messages.length, thinking]);
   const saying = React.useRef(false); saying.current = messages.length > 0;
   React.useEffect(() => { if(!lines.current || typeof ResizeObserver === 'undefined') return;
     const o = new ResizeObserver(() => { const el = scroller.current; if(el && saying.current && Date.now() - cameAt.current < 7000) el.scrollTop = el.scrollHeight; }); o.observe(lines.current); return () => o.disconnect(); }, []);
-  React.useEffect(() => { if(!readOnly && box.current) box.current.focus({preventScroll:true}); }, []);
+  React.useEffect(() => { if(!readOnly && box.current) box.current.focus({preventScroll:true}); }, [to, readOnly]);
   React.useEffect(() => { const el = box.current; if(el){ el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight) + 'px'; } }, [text]);
   const ready = (!!text.trim() || files.length > 0) && !thinking;
   const send = (words = text, list = files) => { if(thinking || (!String(words).trim() && !list.length)) return; setText(''); setFiles([]); onSend(String(words).trim(), list); };
@@ -604,7 +670,9 @@ function TeammateTalk({messages, thinking, busy, mate, placeholder, onSend, onRa
     </div>
     {!readOnly && <div style={{flexShrink:0, padding: page ? '0 24px 20px' : '0 16px 16px', display:'flex', flexDirection:'column', gap:10, ...(page ? {width:'100%', maxWidth:792, margin:'0 auto', boxSizing:'border-box'} : {})}}>
       {quick && !thinking && messages.length > 0 && <div style={{display:'flex'}}><StSecondary label={quick} onClick={()=>send(quick, [])}/></div>}
-      <div onClick={()=>box.current && box.current.focus()} data-no-dictation="1" style={{background:'#fff', borderRadius: page ? 20 : 16, border:`1px solid ${T.borderStrong}`, ...(page ? {boxShadow:'0 4px 20px rgba(16,24,40,.05)'} : {}), padding: page ? '14px 10px 8px' : '12px 8px 8px', cursor:'text', display:'flex', flexDirection:'column', gap:6}}>
+      <div onClick={()=>box.current && box.current.focus()} data-no-dictation="1" className="hof-ask" style={{background:'#fff', borderRadius: page ? 20 : 16, border:`1px solid ${T.borderStrong}`, ...(page ? {boxShadow:'0 4px 20px rgba(16,24,40,.05)'} : {}), padding: page ? '14px 10px 8px' : '12px 8px 8px', cursor:'text', display:'flex', flexDirection:'column', gap:6}}>
+        {to && <span className="hof-fade-in" key={to} style={{alignSelf:'flex-start', display:'flex', alignItems:'center', gap:8, height:32, margin:'0 0 4px 4px', padding:'0 4px 0 5px', borderRadius:10, background:'#F1F2F4', fontSize:13, fontWeight:500, color:T.attioText}}><TeammateFace look={to} size={22}/>{TEAMMATE_READY[to].name}
+          <button type="button" aria-label={`Remove ${TEAMMATE_READY[to].name}`} onClick={onDrop} style={{width:24, height:24, border:'none', borderRadius:7, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0}}><Icon name="close" size={10} color={T.gray600}/></button></span>}
         <textarea ref={box} rows={1} value={text} onChange={e=>setText(e.target.value)} placeholder={placeholder} aria-label={placeholder}
           onKeyDown={e=>{ if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); } else if(e.key === 'Escape' && onClose && !text.trim() && !files.length){ e.preventDefault(); e.stopPropagation(); onClose(); } }}
           style={{border:'none', outline:'none', resize:'none', background:'transparent', fontFamily:'inherit', fontSize: page ? (LOOK_ON ? 16 : 15) : 14.5, lineHeight:1.5, color:T.attioText, padding:'0 8px', minHeight:24, maxHeight:160, overflowY:'auto'}}/>
@@ -614,37 +682,50 @@ function TeammateTalk({messages, thinking, busy, mate, placeholder, onSend, onRa
   </>;
 }
 const TeammateTitle = ({look, name}) => <span style={{display:'flex', alignItems:'center', gap:10, minWidth:0}}><TeammateFace look={look} size={28}/><span style={{overflow:'hidden', textOverflow:'ellipsis'}}>{name}</span></span>;
-const TeammateBig = ({look}) => <div style={{width:240, maxWidth:'100%', aspectRatio:'3 / 2', borderRadius:16, overflow:'hidden'}}><TeammateArt look={look}/></div>;
-/* ── The side panel ── */
+/* ── The side panel ── beside the teammates' own navigation, which stays in reach. */
+const TEAMMATE_PANEL_W = 'max(min(480px, calc(100vw - 72px)), min(840px, calc(100vw - 544px)))';
+function useWideScreen(px){
+  const mq = React.useMemo(() => window.matchMedia(`(min-width: ${px}px)`), [px]), [on, setOn] = React.useState(mq.matches);
+  React.useEffect(() => { const f = () => setOn(mq.matches); f(); mq.addEventListener('change', f); return () => mq.removeEventListener('change', f); }, [mq]);
+  return on;
+}
+// Beside its chat: its picture, its job, and what it may do — what changes something first, then what it reads.
+function TeammateAbout({t}){
+  const a = t.agent, free = a.free || [], ids = Object.keys(TEAMMATE_CAN).filter(k => a.abilities.includes(k)), can = [...ids.filter(k => TEAMMATE_CAN[k].ask), ...ids.filter(k => !TEAMMATE_CAN[k].ask)], head = {fontSize:13, fontWeight:600, color:T.attioText, marginBottom:10};
+  return <aside style={{width:272, flexShrink:0, boxSizing:'border-box', borderLeft:`1px solid ${T.border}`, overflowY:'auto', padding:16, display:'flex', flexDirection:'column', gap:22}}>
+    <div style={{width:'100%', aspectRatio:'3 / 2', borderRadius:12, overflow:'hidden', flexShrink:0}}><TeammateArt look={t.look}/></div>
+    <div><div style={head}>Job</div><TeammateDuties list={a.duties || teammateDuties(t.src, a)}/></div>
+    <div><div style={head}>Permissions</div><div style={{display:'flex', flexDirection:'column', gap:10}}>{can.map(k => { const c = TEAMMATE_CAN[k]; return <div key={k} style={{display:'flex', alignItems:'center', gap:10, fontSize:13, lineHeight:1.35, color:T.attioText}}>
+      <span style={{display:'flex', flexShrink:0}}><Icon name={c.icon} size={16} color={T.gray600}/></span><span style={{flex:1, minWidth:0}}>{c.label}</span>{c.ask && !free.includes(k) && <span style={{flexShrink:0, fontSize:12, color:T.attioMuted}}>Asks first</span>}</div>; })}</div></div>
+  </aside>;
+}
 /* A teammate: Chat, Job and Permissions. `mine` false — someone else's, from Teammate Control: read and controlled, not written to. */
 function TeammatePanel({t, onClose, mine = true}){
-  const hub = useRecordHub(), ctx = useWorkflowEngineCtx(), me = teammateMe(hub), [tab, setTab] = React.useState('chat'), [deleting, setDeleting] = React.useState(false), news = teammateNews(t), chat = t.chat;
+  const hub = useRecordHub(), ctx = useWorkflowEngineCtx(), me = teammateMe(hub), [tab, setTab] = React.useState('chat'), [deleting, setDeleting] = React.useState(false), news = teammateNews(t), chat = t.chat, wide = useWideScreen(1240);
   // On screen, what it says is read as it comes (no bell for it meanwhile).
   React.useEffect(() => { if(!mine || tab !== 'chat') return; TEAMMATE_OPEN = t.id; return () => { TEAMMATE_OPEN = null; }; }, [t.id, tab]);
   React.useEffect(() => { if(mine && tab === 'chat' && news) teammateSaveChat(hub, t.id, c => ({...c, unread:0})); }, [news, tab]);
-  return <PageSidePanel title={<TeammateTitle look={t.look} name={t.name}/>} onClose={onClose} width={PANEL_FORM} menuItems={teammateMenu(hub, t, ()=>setDeleting(true))}>
+  return <PageSidePanel title={<TeammateTitle look={t.look} name={t.name}/>} onClose={onClose} width={TEAMMATE_PANEL_W} menuItems={teammateMenu(hub, t, ()=>setDeleting(true))}>
     <div style={{display:'flex', gap:4, padding:'0 14px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
       <UtTab label="Chat" active={tab === 'chat'} onClick={()=>setTab('chat')}/><UtTab label="Job" active={tab === 'job'} onClick={()=>setTab('job')}/><UtTab label="Permissions" active={tab === 'permissions'} onClick={()=>setTab('permissions')}/></div>
-    {tab === 'chat' ? <TeammateTalk onClose={onClose} messages={chat.messages} thinking={!!chat.busy} busy={chat.busy} mate={t} readOnly={!mine} quick={teammateStatus(t) === 'needs' ? null : 'How’s it going?'} placeholder={`Message ${t.name}`} onSend={(text, files)=>teammateRun(hub, ctx, me, t, {text, files})}
-        talk={{mate: mine ? t : null, open:()=>{}}} onRate={mine ? (id, v)=>teammateSaveChat(hub, t.id, c => ({...c, messages:c.messages.map(m => m.id === id ? {...m, rate:v} : m)})) : null}/>
+    {tab === 'chat' ? <div style={{flex:1, minHeight:0, display:'flex'}}><div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}><TeammateTalk onClose={onClose} messages={chat.messages} thinking={!!chat.busy} busy={chat.busy} mate={t} readOnly={!mine} quick={teammateStatus(t) === 'needs' ? null : 'How’s it going?'} placeholder={`Message ${t.name}`} onSend={(text, files)=>teammateRun(hub, ctx, me, t, {text, files})}
+        talk={{mate: mine ? t : null, open:()=>{}}} onRate={mine ? (id, v)=>teammateSaveChat(hub, t.id, c => ({...c, messages:c.messages.map(m => m.id === id ? {...m, rate:v} : m)})) : null}/></div>{wide && <TeammateAbout t={t}/>}</div>
       : tab === 'job' ? <TeammateJob t={t}/> : <TeammatePermissions t={t}/>}
     {deleting && <TeammateLayOffModal t={t} onCancel={()=>setDeleting(false)} onDone={()=>{ setDeleting(false); onClose(); }}/>}
   </PageSidePanel>;
 }
 const TeammateFoot = ({children}) => <div style={{display:'flex', justifyContent:'flex-end', gap:8, padding:'12px 20px', borderTop:`1px solid ${T.border}`, flexShrink:0}}>{children}</div>;
-/* Job: picture, name, and the job as it was written. Change Job: said anew, the process runs again and
-   writes it, with only the permissions the new job needs (the same kind of job keeps the ones set). Cancel / Save show once the picture or the name changed. */
+/* Job: its name, and the job as it was written. Change Job: said anew, the process runs again and
+   writes it, with only the permissions the new job needs (the same kind of job keeps the ones set) and the picture of the new one. Cancel / Save show once the name changed. */
 function TeammateJob({t}){
-  const hub = useRecordHub(), me = teammateMe(hub), a = t.agent, was = {look:t.look, name:t.name}, [v, setV] = React.useState(was), changed = v.look !== t.look || v.name !== t.name;
+  const hub = useRecordHub(), me = teammateMe(hub), a = t.agent, was = {name:t.name}, [v, setV] = React.useState(was), changed = v.name !== t.name;
   const [words, setWords] = React.useState(null), [next, setNext] = React.useState(null);   // the new words being typed; the job being written {at, src, agent}
   const write = () => { const text = words.trim(), src = teammateKindOf(text), same = src === t.src, r = TEAMMATE_READY[src], agent = {...a, instructions:text, asking:null, params:{...teammateTake(src, same ? a.params : {}, null, text, []), done:false},
       abilities: same && r ? a.abilities : r ? r.can : teammateCanFor(text), start:teammateStartSaid(text) || (same || !r ? a.start : r.start)}; if(src === 'cold') delete agent.sent;
     agent.duties = teammateDuties(src, agent); setNext({at:Date.now(), src, agent}); };
-  const wrote = () => { teammateSave(hub, t.id, x => ({...x, src:next.src, agent:{...next.agent, free:(x.agent.free || []).filter(k => next.agent.abilities.includes(k))}})); setNext(null); setWords(null); };
+  const wrote = () => { teammateSave(hub, t.id, x => ({...x, src:next.src, look:teammateLookOf(next.src, next.agent.instructions), agent:{...next.agent, free:(x.agent.free || []).filter(k => next.agent.abilities.includes(k))}})); setNext(null); setWords(null); };
   return <>
     <div style={{flex:1, minHeight:0, overflowY:'auto', padding:'20px'}}><div style={{display:'flex', flexDirection:'column', gap:20}}>
-      <div role="radiogroup" aria-label="Picture" style={{display:'flex', flexWrap:'wrap', gap:10}}>{TEAMMATE_LOOK_IDS.map((k, i) => <button key={k} type="button" role="radio" aria-checked={v.look === k} aria-label={`Picture ${i + 1}`} className="hof-press" onClick={()=>setV(x => ({...x, look:k}))}
-        style={{border:'none', padding:0, background:'transparent', borderRadius:12, cursor:'pointer', boxShadow: v.look === k ? `0 0 0 2px #fff, 0 0 0 4px ${T.black}` : 'none'}}><TeammateFace look={k} size={40}/></button>)}</div>
       <div><label style={fieldLabel} htmlFor="teammate-name">Name<Req/></label><input id="teammate-name" value={v.name} onChange={e=>setV(x => ({...x, name:e.target.value}))} style={fieldInput}/></div>
       {next ? <TeammateProcess steps={teammateThinking(next.src, next.agent, hub, me)} at={next.at} onDone={wrote}/>
         : words != null ? <div><label style={fieldLabel} htmlFor="teammate-job">What should it do?<Req/></label><textarea id="teammate-job" autoFocus rows={3} value={words} onChange={e=>setWords(e.target.value)} style={{...fieldInput, height:'auto', padding:'8px 10px', lineHeight:1.5, resize:'vertical'}}/>
@@ -652,7 +733,7 @@ function TeammateJob({t}){
         : <div style={{border:`1px solid ${T.border}`, borderRadius:12, padding:16, display:'flex', flexDirection:'column', gap:14}}><span style={{fontSize:14, fontWeight:500, lineHeight:1.5, color:T.attioText, overflowWrap:'anywhere'}}>{a.instructions}</span>
           <TeammateDuties list={a.duties || teammateDuties(t.src, a)}/><div><StSecondary label="Change Job" onClick={()=>setWords(a.instructions)}/></div></div>}
     </div></div>
-    {changed && !next && words == null && <TeammateFoot><StSecondary label="Cancel" onClick={()=>setV(was)}/><StCta label="Save Changes" disabled={!v.name.trim()} onClick={()=>teammateSave(hub, t.id, x => ({...x, look:v.look, name:v.name.trim()}))}/></TeammateFoot>}
+    {changed && !next && words == null && <TeammateFoot><StSecondary label="Cancel" onClick={()=>setV(was)}/><StCta label="Save Changes" disabled={!v.name.trim()} onClick={()=>teammateSave(hub, t.id, x => ({...x, name:v.name.trim()}))}/></TeammateFoot>}
   </>;
 }
 /* Permissions: every thing it can do, Allowed or not; Ask First on what changes something or reaches
@@ -678,7 +759,7 @@ function TeammatePermissions({t}){
 
 /* ── Teammate Control ── Settings → CRM Settings, as Sequence Control: every teammate at work. */
 function TeammateControlSettings({data}){
-  const hub = useRecordHub(), me = teammateMe(hub), all = !ACCESS_ON() || superAdminHolds(), [openId, setOpenId] = React.useState(null), [deleting, setDeleting] = React.useState(null);
+  const hub = useRecordHub(), me = teammateMe(hub), all = !ACCESS_ON() || superAdminHolds(), [openId, setOpenId] = React.useState(null), [deleting, setDeleting] = React.useState(null), [making, setMaking] = React.useState(null);
   const list = (data.aiTeammates || []).filter(t => t.agent && t.chat && (all || t.userId === me.id)), open = list.find(t => t.id === openId) || null;
   const cols = [{key:'name', label:'Teammate', width:210}, {key:'status', label:'Status', width:105}, {key:'latest', label:'Latest', width:210}, {key:'owner', label:'Owner', width:120}, {key:'worked', label:'Last Worked', width:140}];
   const rows = list.map(t => ({id:t.id, name:t.name, status:TEAMMATE_STATUS[teammateStatus(t)].label, latest:teammateLatest(t), owner:userLabel(t.userId), worked:new Date(t.chat.updatedAt).toISOString(), _t:t}));
@@ -690,12 +771,20 @@ function TeammateControlSettings({data}){
       : key === 'status' ? <StatusTag status={teammateStatus(r._t)} map={TEAMMATE_STATUS}/> : key === 'worked' ? fmtActStamp(new Date(r.worked)) : undefined,
     renderActions:(r) => <RowActionsMenu title="Teammate Actions" width={185} items={[{label:'View Teammate', onClick:()=>setOpenId(r.id)}, ...teammateMenu(hub, r._t, ()=>setDeleting(r._t))]}/>,
   };
+  // New Teammate: the page Spring makes them on, without Spring's chats (2026-12-28, Mohsin); activated, it opens over the list.
+  if(making) return <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden', background:'#fff'}}>
+    <div style={{display:'flex', alignItems:'center', gap:4, height:48, padding:'0 8px', flexShrink:0}}>
+      <button type="button" data-tip={making === 'teammates' ? 'Teammate Control' : 'New Teammate'} aria-label="Back" onClick={()=>setMaking(teammateMakingTitle(making) ? 'teammates' : null)}
+        style={{width:32, height:32, flexShrink:0, border:'none', borderRadius:8, background:'transparent', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', padding:0}}><Icon name="arrowLeft" size={17} color={T.gray600}/></button>
+      <span style={{fontSize:13, fontWeight:500, color:T.attioText}}>{teammateMakingTitle(making) || 'New Teammate'}</span></div>
+    <TeammatesPage at={making} onExit={()=>setMaking(null)} go={(to)=>{ const m = String(to).match(/^teammate\.(.+)$/); if(m){ setMaking(null); setOpenId(m[1]); } else setMaking(to); }}/>
+  </div>;
   return <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
     <SettingsPage fill><div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-      <RecordViewsModule flushTop schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:teammate-control" defaultViews={[{id:'tmc-all', name:'All Teammates', sort:{key:'worked', dir:'desc'}}]}/></div></SettingsPage>
+      <RecordViewsModule flushTop loneTab actions={springCan('teammates') ? () => <NewButton label="New Teammate" onClick={()=>setMaking('teammates')}/> : null} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey="views:teammate-control" defaultViews={[{id:'tmc-all', name:'All Teammates', sort:{key:'worked', dir:'desc'}}]}/></div></SettingsPage>
     {open && <TeammatePanel key={open.id} t={open} mine={open.userId === me.id} onClose={()=>setOpenId(null)}/>}
     {deleting && <TeammateLayOffModal t={deleting} onCancel={()=>setDeleting(null)} onDone={()=>setDeleting(null)}/>}
   </div>;
 }
 SETTINGS_PAGES['settings.teammateControl'] = TeammateControlSettings;
-Object.assign(window, {TEAMMATE_LOOKS, TEAMMATE_READY, TeammateArt, TeammateFace, TeammatesPage, TeammateBlock, AiTeammatesHost, SpringTalkCtx, teammatesOf, isTeammatePlace, teammateMakingTitle, teammateMaking, teammateWanted});
+Object.assign(window, {TEAMMATE_LOOKS, TEAMMATE_READY, TeammateArt, TeammateFace, TeammatesPage, TeammatesNav, TeammateBlock, AiTeammatesHost, SpringTalkCtx, teammatesOf, isTeammatePlace, teammateMakingTitle, teammateMaking, teammateWanted});

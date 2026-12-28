@@ -302,7 +302,7 @@ function SpringEverywhere(){
     <div data-hof-springdock="" data-no-dictation="1" onKeyDown={e=>{ if(e.key === 'Escape' && chat){ e.preventDefault(); setChatId(null); } }}
       style={{...dock, width:'min(640px, calc(100vw - 32px))', display:'flex', flexDirection:'column', alignItems:'center', gap:8}}>
       {chat && <SpringAnswerPanel chat={chat} thinking={thinking} hub={hub} me={me} onClose={()=>setChatId(null)} onOpen={()=>{ const id = chat.id; setChatId(null); openSpringChat(id); }}/>}
-      <div ref={field} className={unfolding.current ? undefined : 'hof-rise-in'} onClick={()=>box.current && box.current.focus()}
+      <div ref={field} className={unfolding.current ? 'hof-ask' : 'hof-ask hof-rise-in'} onClick={()=>box.current && box.current.focus()}
         style={{width:'100%', boxSizing:'border-box', background:'#fff', border:`1px solid ${T.borderStrong}`, borderRadius:16, boxShadow:'0 8px 30px rgba(16,24,40,.12)', padding:'8px 8px 8px 14px', display:'flex', flexDirection:'column', gap:6, cursor:'text'}}>
         {files.length > 0 && <div style={{display:'flex', flexWrap:'wrap', gap:6, paddingTop:2}}>{files.map((f, i) => (
           <span key={i} style={{display:'inline-flex', alignItems:'center', gap:6, height:26, padding:'0 6px 0 10px', borderRadius:8, background:T.headerBg, border:`1px solid ${T.attioLine}`, fontSize:12.5, color:T.attioText, maxWidth:220}}>
