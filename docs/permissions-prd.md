@@ -213,7 +213,7 @@ Per report: **View · Download & Export · Send · Share**, grouped as Leads, De
 
 ### 4.10 Spring (the AI assistant)
 
-A master toggle, then one tick per place: Dashboard (the Ask Spring box and full-screen chat), Notes, Reports, Workflows, My Day Brief & Draft Email, Smart Summary, Call Copilot, Call Reviews, Team Call Performance, Ask Spring in Searches, Spring Everywhere (the person's Available Everywhere switch and the floating Spring field on every page; Clear Memory with it). Off hides Spring entirely, including My Day's Spring ordering, reasons and signals, and the answer extraction in Run Customer Profile. Dictation stays.
+A master toggle, then one tick per place: Dashboard (the Ask Spring box and full-screen chat), AI Teammates (their page in Spring and Settings → Teammate Control: a person's own teammates, everyone's for a Super Admin; a teammate sees and changes only what its owner may), Notes, Reports, Workflows, My Day Brief & Draft Email, Smart Summary, Call Copilot, Call Reviews, Team Call Performance, Ask Spring in Searches, Spring Everywhere (the person's Available Everywhere switch and the floating Spring field on every page; Clear Memory with it). Off hides Spring entirely, including My Day's Spring ordering, reasons and signals, and the answer extraction in Run Customer Profile. Dictation stays.
 
 **Call Reviews has a Type** (2026-12-18), a single choice under its tick, with no Permission Life:
 - **Their Calls**: reviews of the calls the person made.

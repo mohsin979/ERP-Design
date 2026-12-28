@@ -486,7 +486,7 @@ function BookingLinkSettings({data, setData}){
   const quiet = {fontSize:13, color:T.attioMuted, lineHeight:1.5};
   const textAction = (label, onClick) => <button type="button" className={LINK_CLASS} onClick={onClick} style={{border:'none', background:'transparent', padding:0, cursor:'pointer', fontFamily:'inherit', fontSize:13, color:T.attioText}}>{label}</button>;
   if(!st) return head(null, <SkeletonLines lines={4} style={{maxWidth:420}}/>);
-  if(st.off) return head(null, <div style={quiet}>{st.off === 'hosted' ? 'A booking link needs Pulse running on its own server.' : 'Restart the Pulse server to use the booking link.'}</div>);
+  if(st.off) return head(null, <div style={quiet}>{st.off === 'hosted' ? 'A booking link needs hof/one ERP running on its own server.' : 'Restart the hof/one ERP server to use the booking link.'}</div>);
   const cal = st.design ? {email:(accessUser() || {}).email || CURRENT_USER.email} : calendar;
   if(!cal) return head(null, <div style={{display:'flex', flexDirection:'column', gap:8, alignItems:'flex-start'}}>
     <div style={quiet}>Your booking link needs a Google Calendar.</div>{textAction('Connect Calendar', ()=>openSettingsPage('settings.calendar'))}</div>);
@@ -547,7 +547,7 @@ function BookingLinkSettings({data, setData}){
             {online ? <span style={{display:'inline-flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText}}><span aria-hidden="true" style={{width:7, height:7, borderRadius:9999, background:'#12A150'}}/>Online</span>
               : <span style={quiet}>{cloud.error ? `Not online yet: ${cloud.error}` : 'Not online yet'}</span>}
           </div>
-          : st.port == null ? <div style={quiet}>The booking page’s port could not be opened: restart the Pulse server.</div>
+          : st.port == null ? <div style={quiet}>The booking page’s port could not be opened: restart the hof/one ERP server.</div>
           : <div style={{display:'flex', alignItems:'center', gap:12, minHeight:29}}>
               {sharing ? <span style={{display:'inline-flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText}}><span aria-hidden="true" style={{width:7, height:7, borderRadius:9999, background:'#12A150'}}/>Sharing on</span>
                 : <span style={quiet}>Opens only on this Mac</span>}

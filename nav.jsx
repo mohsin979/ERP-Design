@@ -78,6 +78,7 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.layouts',       label:'Layout Settings', icon:'overview'},   // every shared layout and view, Navigation among them (2026-12-21 — layouts.jsx LayoutSettingsPage)
     {id:'settings.brand',         label:'Brand',         icon:'brand'},
     {id:'settings.sequenceEnrollments', label:'Sequence Control', icon:'forward'},
+    {id:'settings.teammateControl', label:'Teammate Control', icon:'sparkle'},   // the AI Teammates at work (aiTeammates.jsx, 2026-12-28)
     {id:'settings.history',       label:'Settings History', icon:'clock'},   // every Settings & Administration change (settingsHistory.jsx, 2026-11-26)
   ]},
   {id:'settings.data', label:'Data Management', group:true, items:[
@@ -112,7 +113,7 @@ const SETTINGS_PAGE_CAN = {
   'settings.usersTeams':() => usersTeamsTabsFor().length > 0,
   'settings.goals':() => goalsCan('view'), 'settings.commission':() => commissionCan('view'),
   'settings.ads':() => adsCan('view'), 'settings.layouts':() => layoutSettingsTabs().length > 0, 'settings.brand':() => brandCan('view') || brandCan('signature'),
-  'settings.sequenceEnrollments':() => anyTemplate(['emailSequences']), 'settings.history':() => settingsHistoryCan(),
+  'settings.sequenceEnrollments':() => anyTemplate(['emailSequences']), 'settings.teammateControl':() => springCan('teammates'), 'settings.history':() => settingsHistoryCan(),
   'settings.objects':() => adminRecordsCan('view'),
   'settings.properties':() => ADMIN_RECORD_OBJECTS.some(o => adminPropertyCan(o, 'view')),
   'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),

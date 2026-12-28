@@ -838,6 +838,7 @@ const NOTIF_MARKS = {
 const notifMark = (n) => { const key = n.kind === 'handoverAnswer' ? (/accepted/.test(n.text) ? 'handoverAccepted' : /declined/.test(n.text) ? 'handoverDeclined' : 'handoverCancelled') : n.kind;
   const [name, color] = NOTIF_MARKS[key] || [n.event ? 'workflows' : 'notification', '#8B8D98']; return {name, color}; };
 function NotifMark({n}){
+  if(n.kind === 'teammate') return <TeammateFace look={n.look} size={30}/>;   // an AI Teammate's own face (aiTeammates.jsx)
   const m = notifMark(n);
   return <span aria-hidden="true" style={{width:30, height:30, borderRadius:10, flexShrink:0, display:'inline-flex', alignItems:'center', justifyContent:'center',
     background:`linear-gradient(140deg, ${m.color}26, ${m.color}12)`, boxShadow:`inset 0 0 0 1px ${m.color}1F`}}><Icon name={m.name} size={15} color={m.color}/></span>;
@@ -849,7 +850,8 @@ function NotifMark({n}){
 function NotificationRow({n, close, onDetail}){
   const {hub, ctx, target, undo, open, doUndo} = useNotificationActions(n, close);
   const legacy = !n.kind ? (n.event ? () => { close(); ctx.openEvent(n.event); } : n.recordId != null && ctx.openRecord ? () => { close(); ctx.openRecord(n.recordId, n.tab ? {id:n.tab} : null, true); } : null) : null;
-  const click = n.kind ? onDetail : legacy;
+  // An AI Teammate's opens the teammate (2026-12-28).
+  const click = n.kind === 'teammate' ? () => { close(); openSpringChat(`teammate.${n.teammateId}`); } : n.kind ? onDetail : legacy;
   const stop = (fn) => (e) => { e.stopPropagation(); ctx.api.markRead(n.userId, n.id); fn(); };
   const handover = n.kind === 'handover' ? ((ctx.state.handovers) || []).find(h => h.id === n.handoverId) : null;
   const link = (label, fn) => <button key={label} className={LINK_CLASS} onClick={stop(fn)} style={notifLinkStyle}>{label}</button>;

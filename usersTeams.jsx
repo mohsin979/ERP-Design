@@ -143,7 +143,7 @@ const PERMISSION_PRESETS = [SUPER_ADMIN, 'Admin', 'Team Lead', 'Sales Profession
 const PERMISSION_CATEGORIES = ['Spring', 'Records', 'Customer Profile Properties', 'Templates', 'Workflows', 'Forms', 'Reports', 'Dashboard', 'My Day', 'Layouts & Views', 'Settings & Administration'];   // Forms, Reports, Spring, My Day: 2026-11-26; Layouts & Views: 2026-12-08 (layouts.jsx)
 /* Spring (2026-11-26, Mohsin): its own category, first, with Spring's logo — a master switch (off: no
    Spring anywhere for the person) and a toggle for each place Spring appears. */
-const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
+const SPRING_PLACES = [{key:'dashboard', label:'Dashboard'}, {key:'teammates', label:'AI Teammates'}, {key:'notes', label:'Notes'}, {key:'reports', label:'Reports'}, {key:'workflows', label:'Workflows'},
   {key:'myDay', label:'My Day Brief & Draft Email'}, {key:'smartSummary', label:'Smart Summary'}, {key:'callCopilot', label:'Call Copilot'}, {key:'callReviews', label:'Call Reviews', scoped:'Calls'}, {key:'callPerformance', label:'Team Call Performance'}, {key:'search', label:'Ask Spring in Searches'}, {key:'everywhere', label:'Spring Everywhere'}];   // Call Reviews, Team Call Performance (its nav item): 2026-11-26
 /* ── Dashboard ── which KPIs and widgets a person may have on their dashboard, at each level
    (2026-11-17): Personal (the records they own), Team (their team's) and Company (every record).

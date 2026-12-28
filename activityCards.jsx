@@ -1074,7 +1074,7 @@ function askOfficeHost(hub, ctx, object, record, a, hostId, suggestedBy){
     const html = emailHtmlOf({format:'html', includeSignature:false, body:[`Hi ${emailFirstName(host.name) || host.name},`, line, `Address: ${a.location}`,
       ...(a.description ? [a.description] : [])].map(p).join('') + '<p><a data-cta="primary" href="#">Review Request</a></p>'}, orgBrand());
     hub.add(object, record.id, {type:'email', direction:'sent', status:'sent', title:`Office host request: ${record.name} · ${when}`,
-      body:`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}\n\nReview Request: accept or reject it in Pulse.`, html,
+      body:`Hi ${emailFirstName(host.name) || host.name},\n\n${line}\n\nAddress: ${a.location}\n\nReview Request: accept or reject it in hof/one ERP.`, html,
       to:[host.email], source:'team', by:'System', officeMeetingId:a.id, internal:true});
   }
 }

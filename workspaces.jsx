@@ -196,7 +196,7 @@ const orgUserByEmail = (email) => orgUsers().find(u => sameEmail(u.email, email)
    ACCESS: no acting user). Only they change a branch's seats (usersTeams.jsx SeatsModule). They
    start on their companies (erpAdmin.jsx), not the ERP home. The default is signed in, in the
    prototype, from the Persona Switcher (app.jsx); an invited one with their email. */
-const ERP_ADMIN = {id:'erp-admin', name:'ERP Admin', email:'admin@pulse-erp.com'};
+const ERP_ADMIN = {id:'erp-admin', name:'ERP Admin', email:'admin@hofone.ai'};
 // Every ERP Admin of the company: the default first, then the invited.
 const erpAdmins = () => [{...ERP_ADMIN, status:'Activated', isDefault:true}, ...(ORG_REGISTRY.erpAdmins || [])];
 const erpAdminByEmail = (email) => erpAdmins().find(a => sameEmail(a.email, email)) || null;
@@ -609,7 +609,7 @@ function BranchPanel({label, module, branch, others, onClose, onSave}){
 }
 
 /* ── Sign-in ── the first screen, on the workflow canvas's dotted ground: a square card with the
-   Pulse logo, then Continue with email → the email (or one of this browser's recent accounts) and
+   hof/one logo, then Continue with email → the email (or one of this browser's recent accounts) and
    Sign in. If this browser can't keep the sign-in, it says so rather than starting over. */
 function LoginScreen(){
   const [step, setStep] = React.useState('start');   // start | email
@@ -630,7 +630,7 @@ function LoginScreen(){
   return (
     <div style={{...WORKFLOW_CANVAS, minHeight:'100%', display:'flex', alignItems:'center', justifyContent:'center', padding:'24px 16px', boxSizing:'border-box'}}>
       <div style={card}>
-        <img src="assets/brand/pulse-logo.svg" alt="Pulse" height={40} style={{display:'block', height:40, alignSelf:'center'}}/>
+        <img src="assets/brand/hof-one-logo.png" alt="hof/one ERP" height={32} style={{display:'block', height:32, alignSelf:'center'}}/>
         {step === 'start' ? (
           <button onClick={()=>{ setStep('email'); setError(''); }} style={outlineBtn}>
             <Icon name="envelope" size={16} color={T.gray600}/> Continue with email

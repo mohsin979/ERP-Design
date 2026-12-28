@@ -368,7 +368,7 @@ function FormConnectionsModal({form, saved, onClose, onToggle, onSetLink, onSimu
   const [copied, setCopied] = React.useState(null);   // 'link' | 'snippet'
   const [linking, setLinking] = React.useState(null); // {id, value}: the link being entered
   const [disconnecting, setDisconnecting] = React.useState(null);   // a source asked to be disconnected (confirmed first)
-  const snippet = `<script src="https://forms.pulse.app/embed/${form.id}.js" async></script>`;
+  const snippet = `<script src="https://forms.hofone.ai/embed/${form.id}.js" async></script>`;
   const copy = (what, text) => { try { navigator.clipboard.writeText(text); } catch(e){} setCopied(what); setTimeout(()=>setCopied(null), 1500); };
   const tile = (mark) => <span style={{width:40, height:32, borderRadius:8, background:'#fff', border:`1px solid ${T.attioLine}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>{mark}</span>;
   const row = {display:'flex', alignItems:'center', gap:12};

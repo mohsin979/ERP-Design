@@ -565,7 +565,7 @@ function HeaderRightIcons({context, session, setSession}){
 }
 
 /* ERP header — the Organization's lockup (workspaces.jsx), then the global search (headerSearch.jsx). */
-/* `console`: an ERP Admin's companies (erpAdmin.jsx) — the Pulse lockup in the company's place, no
+/* `console`: an ERP Admin's companies (erpAdmin.jsx) — the hof/one logo in the company's place, no
    search. `onCompanies`: an ERP Admin inside a company's ERP — a back arrow to their companies. */
 function Header({session, setSession, console:isConsole, onCompanies}){
   return (
@@ -580,7 +580,7 @@ function Header({session, setSession, console:isConsole, onCompanies}){
       <div style={{display:'flex', alignItems:'center', gap:24, flexShrink:0}}>
       {onCompanies && <button onClick={onCompanies} title="Companies" aria-label="Companies" style={{display:'flex', alignItems:'center', border:'none', background:'transparent', padding:0, cursor:'pointer', marginRight:-12}}>
         <Icon name="arrowLeft" size={16} color={T.gray600}/></button>}
-      {isConsole ? <img src="assets/brand/pulse-logo.svg" alt="Pulse" height={20} style={{display:'block', height:20}}/> : <OrgLockup/>}
+      {isConsole ? <img src="assets/brand/hof-one-logo.png" alt="hof/one ERP" height={18} style={{display:'block', height:18}}/> : <OrgLockup/>}
       </div>
       {!isConsole && <HeaderSearch context="erp"/>}
       <HeaderRightIcons context="erp" session={session} setSession={setSession}/>
@@ -1856,6 +1856,7 @@ function App(){
         <CrmHeader session={session} setSession={setSession}/>
         {/* Spring full screen over the content, under the header; leaves when another page is picked (spring.jsx). */}
         <SpringHost page={crmActive}/>
+        <AiTeammatesHost/>{/* the person's AI Teammates at work (aiTeammates.jsx) */}
         {/* Spring Everywhere: the floating field at the bottom of every CRM page, while the person's switch is on (springEverywhere.jsx). */}
         <SpringEverywhere/>
         {keepAlivePane('contacts', <ContactsModule contactProperties={objectFormProperties(settingsData, 'contacts')} contacts={visContacts} setContacts={engine.setContacts}
