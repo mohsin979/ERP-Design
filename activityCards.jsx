@@ -1838,7 +1838,7 @@ function ActivityTrail({list, contact, contactOf, recordOf, selectedId, onOpen, 
   if(!list.length) return <EmptyState compact title={empty}/>;
   return <div ref={trailBox}>{[...groups].map(([key, items]) => (
     <section key={key} style={{paddingBottom:8}}>
-      <div style={{padding:'14px 20px 6px', fontSize:13, fontWeight:600, color:T.attioText}}>{key}</div>
+      <div style={{padding:'14px 20px 0', fontSize:13, fontWeight:600, color:T.attioText}}>{key}</div>
       {items.map((a, i) => <TrailRow key={a.id} a={a} contact={contactOf ? contactOf(a) : contact} upcoming={key === 'Upcoming'} first={i === 0} last={i === items.length - 1} context={context}
         count={countOf ? countOf(a) : 1} record={recordOf && recordOf(a)} selected={selectedId === a.id} onOpen={onOpen} onAction={onAction} canDo={canDo} env={envOf ? envOf(a) : undefined} actions={actions} pick={pick}/>)}
     </section>
@@ -1852,6 +1852,7 @@ const trailDot = (a) => { const good = '#3E9A6A', bad = '#D0594F', quiet = '#C3C
   if(a.type === 'email') return emailFailed(a) ? bad : a.direction === 'received' ? '#4F81E8' : quiet;
   if(a.type === 'task'){ const s = taskState(a); return s === 'overdue' ? bad : s === 'completed' ? good : quiet; }
   return quiet; };
+// Each activity is set apart by the space around it, no line between (2026-12-29, Mohsin).
 function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, onAction, canDo, context = 'all', count = 1, env, actions = true, pick}){
   const [h, setH] = React.useState(false);
   const plainRecords = !!(React.useContext(OpenRecordCtx) || {}).all;
@@ -1860,22 +1861,22 @@ function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, 
   return (
     <div data-act-id={a.id} onClick={()=>onOpen(a)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent'}}>
-      {pick && <div style={{width:20, flexShrink:0, paddingTop:15}}>{pick.can(a) && <RowCheckbox checked={pick.has(a)} onChange={()=>pick.toggle(a)}/>}</div>}
-      <div style={{width: pick ? TRAIL_TIME_W - 12 : TRAIL_TIME_W, flexShrink:0, textAlign:'right', padding:'14px 0 10px', whiteSpace:'nowrap'}}>
+      {pick && <div style={{width:20, flexShrink:0, paddingTop:27}}>{pick.can(a) && <RowCheckbox checked={pick.has(a)} onChange={()=>pick.toggle(a)}/>}</div>}
+      <div style={{width: pick ? TRAIL_TIME_W - 12 : TRAIL_TIME_W, flexShrink:0, textAlign:'right', padding:'26px 0 22px', whiteSpace:'nowrap'}}>
         <div style={{fontSize:12.5, fontWeight:600, color:T.attioText, lineHeight:'17px'}}>{fmtActTime(d)}</div>
         <div style={{fontSize:11.5, color:T.attioMuted, marginTop:1}}>{fmtActDate(d)}</div>
       </div>
       {/* The rail: one line through the month, a dot at each activity — hollow while it's still to come. */}
       <div style={{width:36, flexShrink:0, position:'relative', display:'flex', justifyContent:'center'}}>
-        <span style={{position:'absolute', left:'50%', width:1, marginLeft:-0.5, top: first ? 19 : 0, bottom: last ? 'calc(100% - 19px)' : 0, background:T.border}}/>
-        <span style={{position:'relative', marginTop:14, width:9, height:9, borderRadius:9, boxSizing:'border-box',
+        <span style={{position:'absolute', left:'50%', width:1, marginLeft:-0.5, top: first ? 34 : 0, bottom: last ? 'calc(100% - 34px)' : 0, background:T.border}}/>
+        <span style={{position:'relative', marginTop:29, width:9, height:9, borderRadius:9, boxSizing:'border-box',
           background: upcoming ? '#fff' : trailDot(a), border:`1.5px solid ${upcoming ? T.gray400 : trailDot(a)}`}}/>
       </div>
-      <div style={{flex:1, minWidth:0, padding:'6px 0'}}>
+      <div style={{flex:1, minWidth:0, padding:'18px 0'}}>
         {/* On a record's journey (`all`) the row names no record (2026-11-19). */}
         <ActivityRow a={a} contact={contact} context={context} first hideWhen record={record && !plainRecords ? {object:record.object, id:record.record.id, name:record.record.name} : null}/>
       </div>
-      <div style={{flexShrink:0, minWidth: actions ? 72 : 0, display:'flex', flexDirection:'column', alignItems:'flex-end', gap:8, paddingTop:13}}>
+      <div style={{flexShrink:0, minWidth: actions ? 72 : 0, display:'flex', flexDirection:'column', alignItems:'flex-end', gap:8, paddingTop:25}}>
         {shownAction && (TRAIL_ACTION_ICON[shownAction]
           ? <button onClick={e=>{ e.stopPropagation(); onAction(a, shownAction); }} title={TRAIL_ACTION_LABEL[shownAction]} aria-label={TRAIL_ACTION_LABEL[shownAction]}
               style={{border:'none', background:'transparent', padding:2, height:18, cursor:'pointer', display:'flex', alignItems:'center'}}><Icon name={TRAIL_ACTION_ICON[shownAction]} size={14} color={T.gray600}/></button>

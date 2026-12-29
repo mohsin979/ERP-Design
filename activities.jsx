@@ -660,7 +660,11 @@ function CallDirection({incoming}){
    mixed lists (All Activity); single-type lists already say what they are. */
 /* An activity's first line — "[Type] by [avatar] [Name] (Owner)", plus the call arrow and CC'd
    names. Used by the activity rows and, as the header, by every activity detail. */
-function ActivityLead({a, lead, style}){
+/* The words that say what kind of activity a line is: "Note" of "Note by", "Email" of "Email sent by" — what
+   happened to it (sent, assigned, created …) left out. */
+const leadType = (prefix) => { const t = String(prefix || '').trimEnd().replace(/\s+(by|from)$/i, ''); return t.replace(/\s+(\w+ed|sent|done|ran|found|split|frozen|unfrozen)$/, '') || t; };
+// `strong`: that word stands out — the type of each activity on a trail of every kind (2026-12-29, Mohsin).
+function ActivityLead({a, lead, style, strong}){
   const cut = {whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0};
   const internal = lead.kind === 'team' || lead.kind === 'you';
   return (
@@ -668,7 +672,7 @@ function ActivityLead({a, lead, style}){
        do; CC'd names are all-or-nothing (they wrap onto the hidden second line). */
     <div title={leadText(lead)} style={{...style, display:'flex', flexWrap:'wrap', columnGap:6, height:18, lineHeight:'18px', overflow:'hidden', minWidth:0, flex:(style && style.flex) || 1}}>
       <span style={{display:'flex', alignItems:'center', gap:6, minWidth:0, maxWidth:'100%', flex:'0 1 auto', whiteSpace:'nowrap', height:18}}>
-        {lead.prefix && <span style={{...cut, flexShrink: lead.owner ? 1 : 0, whiteSpace:'pre'}}>{lead.prefix.trimEnd()}</span>}
+        {lead.prefix && <span style={{...cut, flexShrink: lead.owner ? 1 : 0, whiteSpace:'pre'}}>{strong ? <><b style={{fontWeight:600, color:T.attioText}}>{leadType(lead.prefix)}</b>{lead.prefix.trimEnd().slice(leadType(lead.prefix).length)}</> : lead.prefix.trimEnd()}</span>}
         {lead.name && (
           <span style={{display:'flex', alignItems:'center', gap:4, minWidth:0, flexShrink:1000}}>
             <PersonAvatar kind={lead.kind} name={lead.name}/>
@@ -690,18 +694,19 @@ function ActivityRow({a, contact, first, context = 'all', compact = false, recor
   const l = activityLines(a, contact, context);
   const meta = ACTIVITY_TYPES[a.type];
   const one = {whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'};
-  const quiet = {fontSize:12, color:T.attioMuted};
+  // On the trail the line is the content's size, and in a list of every kind its type is bold.
+  const quiet = {fontSize: hideWhen ? 13 : 12, color:T.attioMuted}, strong = hideWhen && context === 'all';
   const showIcon = context === 'all' || context === 'calls';
   const lead = l.lead;
   return (
     <div style={{display:'flex', gap:10, padding:'8px 0', borderTop: first ? 'none' : `1px solid ${T.attioLine}`, minWidth:0}}>
-      {showIcon && <Icon name={meta ? meta.icon : 'activity'} size={13} color={T.attioMuted} style={{marginTop:3, flexShrink:0}}/>}
+      {showIcon && <Icon name={meta ? meta.icon : 'activity'} size={strong ? 15 : 13} color={strong ? T.attioText : T.attioMuted} style={{marginTop: strong ? 1.5 : 3, flexShrink:0}}/>}
       <div style={{minWidth:0, flex:1}}>
         <div style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
         {record ? (
           <span style={{...quiet, flex:1, minWidth:0, display:'flex', alignItems:'center', gap:6, whiteSpace:'nowrap'}}>
             {/* The record's name is what matters here: the lead gives way first. */}
-            <span style={{minWidth:0, flex:'0 1000 auto', overflow:'hidden', display:'flex'}}><ActivityLead a={a} lead={lead} style={quiet}/></span>
+            <span style={{minWidth:0, flex:'0 1000 auto', overflow:'hidden', display:'flex'}}><ActivityLead a={a} lead={lead} strong={strong} style={quiet}/></span>
             <span style={{flexShrink:0}}>·</span>
             <span onClick={ev=>ev.stopPropagation()} style={{minWidth:0, flex:'0 1 auto', overflow:'hidden', display:'flex'}}>
               <HubRecordLink object={record.object} id={record.id} name={record.name}/>
@@ -712,22 +717,22 @@ function ActivityRow({a, contact, first, context = 'all', compact = false, recor
         ) : a.type === 'note' && noteTypeOf(a) !== 'general' ? (
           /* A Client Request or Support note: its tag right after who wrote it, a short line between (2026-11-23; the Support Note tag of 2026-11-19). */
           <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
-            <ActivityLead a={a} lead={lead} style={{...quiet, flex:'0 1 auto'}}/>
+            <ActivityLead a={a} lead={lead} strong={strong} style={{...quiet, flex:'0 1 auto'}}/>
             <SupportNoteDivider/><NoteTypeTag a={a}/>
           </span>
         ) : a.type === 'task' ? (
           /* A task: its type as a tag after who it's with, and Due date passed while it's overdue (2026-11-23). */
           <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
-            <ActivityLead a={a} lead={lead} style={{...quiet, flex:'0 1 auto'}}/>
+            <ActivityLead a={a} lead={lead} strong={strong} style={{...quiet, flex:'0 1 auto'}}/>
             <TaskTypeTag a={a}/>{isOverdue(a) && <TaskDueTag/>}
           </span>
         ) : a.type === 'email' && (emailFailed(a) || a.held) ? (
           /* A failed email: Failed, red; a sequence email waiting for it: Held (2026-12-08). */
           <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
-            <ActivityLead a={a} lead={lead} style={{...quiet, flex:'0 1 auto'}}/>
+            <ActivityLead a={a} lead={lead} strong={strong} style={{...quiet, flex:'0 1 auto'}}/>
             {emailFailed(a) ? <EmailFailedTag/> : <EmailHeldTag/>}
           </span>
-        ) : <ActivityLead a={a} lead={lead} style={quiet}/>}
+        ) : <ActivityLead a={a} lead={lead} strong={strong} style={quiet}/>}
         {compact && !hideWhen && <span style={{...quiet, flexShrink:0, whiteSpace:'nowrap'}}>{l.when}</span>}
         </div>
         {l.detail && <div title={l.detail} style={{...one, fontSize:13, fontWeight:500, color:T.attioText, marginTop:4}}>{l.detail}</div>}
