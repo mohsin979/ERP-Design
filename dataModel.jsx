@@ -1196,6 +1196,12 @@ const PROPERTY_COLS = [
   // Enabled (2026-11-27): a built-in Lead, Deal or Customer property's switch (propertyEnabled).
   {key:'enabled', label:'Enabled', width:120},
 ];
+/* Properties' and Pipelines' tabs, one per record type the workspace has, by its name: Lead / Deal /
+   Customer <Plural>, each the list filtered to that record type. */
+const objectFilter = (name) => ({nodes:[{id:`f-obj-${name}`, kind:'row', joinOp:'AND', prop:'objectName', op:'is', value:name, value2:'', values:[]}]});
+const recordTypeViews = (data, prefix, plural) => [['contacts', 'Lead'], ['deals', 'Deal'], ['customers', 'Customer']].filter(([id]) => data.objects.some(o => o.id === id))
+  .map(([id, one]) => ({id:`${prefix}-${id}`, name:`${typeSingular(id, one)} ${plural}`, filters:objectFilter(objectName(data, id))}));
+
 function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkflowOpen, target, onTargetDone}){
   const [editing, setEditing] = React.useState(null);   // 'new' | property
   const [review, setReview] = React.useState(null);     // {title, lines, blockers, confirmLabel, danger, apply}
@@ -1288,7 +1294,6 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
   /* Views: All Properties, Contact / Deal / Customer Properties (by default). From a record type's
      Properties count: its view opens; any other record type filters All Properties to it
      (unsaved) — no view is created. */
-  const objectFilter = (name) => ({nodes:[{id:`f-obj-${name}`, kind:'row', joinOp:'AND', prop:'objectName', op:'is', value:name, value2:'', values:[]}]});
   const [focus] = React.useState(() => fromObject ? {prop:'objectName', op:'is', value:objectName(data, fromObject), nonce:Date.now()} : null);
   const same = (a, b) => a.key === b.key && a.objectId === b.objectId;
   // Saved before Contact was called Lead (2026-11-19): "Contact Properties" and its Contacts filter take the object's name, once (`leadName`).
@@ -1306,9 +1311,7 @@ function PropertiesSettings({data, setData, records = {}, updateRecords, onWorkf
         {/* Its own store (views saved before these defaults keep theirs elsewhere). */}
         <RecordViewsModule flushTop storeKey="views:prv-all-v3" schema={schema} rows={rows} columns={PROPERTY_COLS.map(c => c.key)}
           defaultViews={[{id:'prv-all', name:'All Properties'},
-            // One per record type the workspace has, by its name (HOF Partners: Lead Properties, Customer Properties).
-            ...[['contacts', 'Lead'], ['deals', 'Deal'], ['customers', 'Customer']].filter(([id]) => data.objects.some(o => o.id === id))
-              .map(([id, one]) => ({id:`prv-${id}`, name:`${typeSingular(id, one)} Properties`, filters:objectFilter(objectName(data, id))})),
+            ...recordTypeViews(data, 'prv', 'Properties'),
             {id:'prv-users', name:'User Properties', filters:objectFilter('Users')}]} focus={focus} adaptSaved={leadPropertiesView}
           actions={() => addableHolders.length > 0 && <NewButton label="New Property" onClick={()=>setEditing('new')}/>}/>
       </div>
@@ -1605,8 +1608,9 @@ function PipelinesSettings({data, setData, records = {}, updateRecords, onWorkfl
     <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden'}}>
     <SettingsPage fill>
       <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
-        {/* Add Pipeline: the "+" after Layout Settings and Save View, as Add Record on Records. */}
-        <RecordViewsModule flushTop storeKey="views:plv-all-v2" schema={schema} rows={rows} columns={PIPELINE_COLS.map(c => c.key)} defaultViews={[{id:'plv-all', name:'All Pipelines'}]}
+        {/* Tabs: All, Lead, Deal and Customer Pipelines, as Properties (2026-12-29); views saved before take them once. Add Pipeline: the "+" after Layout Settings and Save View, as Add Record on Records. */}
+        <RecordViewsModule flushTop storeKey="views:plv-all-v2" schema={schema} rows={rows} columns={PIPELINE_COLS.map(c => c.key)}
+          defaultViews={[{id:'plv-all', name:'All Pipelines'}, ...recordTypeViews(data, 'plv', 'Pipelines').map(v => ({...v, addOnce:true}))]}
           actions={() => RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'create')) && <NewButton label="New Pipeline" onClick={()=>setCreating(true)}/>}/>
       </div>
     </SettingsPage>
