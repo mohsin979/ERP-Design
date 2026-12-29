@@ -841,8 +841,8 @@ function BuiltTemplatesTab({kit, data, setData, say, flushTop}){
 const BUILT_TEMPLATES = {
   quoteTemplates:{kind:'quoteTemplates', prefix:'QT', noun:'Quote Template', plural:'Quote Templates', of:(d) => quoteTemplatesOf(d), get Builder(){ return QuoteBuilder; },
     cols:[{key:'file', label:'File', width:240}],
-    row:(t) => ({file:t.fileName || ''}),
-    fields:(t) => [['File', t.fileName || '']],
+    row:(t) => ({file:t.fileName || (t.pageId === QUOTE_TEXT_PAGE ? 'Free Text' : '')}),
+    fields:(t) => [['File', t.fileName || (t.pageId === QUOTE_TEXT_PAGE ? 'Free Text' : '')]],
     preview:(t) => <QuoteDocument quote={sampleQuoteOf(t)}/>, deleteNote:'Quotes made from it keep what they were given.'},
   // What a document template holds: its payment plan's type and how many signatures.
   documentTemplates:{kind:'documentTemplates', prefix:'DT', noun:'Document Template', plural:'Document Templates', of:(d) => documentTemplatesOf(d), get Builder(){ return DocumentBuilder; },

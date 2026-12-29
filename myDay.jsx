@@ -334,7 +334,7 @@ function MyDayBrief({hub, me, row, onClose}){
           record.source ? ['Lead Source', record.source] : null,
           ['Last Contacted', touch ? fmtActStamp(new Date(touch.at)) : 'Not yet'],
           tries ? ['Unanswered Calls', String(tries)] : null,
-          quote ? ['Quote', `${quote.number} · ${quote.status === 'signed' ? 'Signed' : quote.viewedAt ? 'Opened' : 'Sent'} · ${moneyText(quoteTotal(quote), quote.currency)}`] : null,
+          quote ? ['Quote', `${quote.number} · ${quote.status === 'signed' ? 'Signed' : quote.viewedAt ? 'Opened' : 'Sent'}${quote.noPlan ? '' : ` · ${moneyText(quoteTotal(quote), quote.currency)}`}`] : null,
         ]}/>)}
         {answers.length > 0 && section('Form Answers', <PanelFields rows={answers.map(([l, v]) => [l, Array.isArray(v) ? v.join(', ') : String(v)])}/>)}
         {last.length > 0 && section('Last Activity', <div style={{display:'flex', flexDirection:'column'}}>{last.map(a => (

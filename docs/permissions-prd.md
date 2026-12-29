@@ -123,9 +123,9 @@ Rules:
 - **Tools pages** (Tools → Calls, Emails …) show when that tool's View is on for some record type. They list only items on records the person may view *and* whose tool View covers them.
 - **The assignee of a task always works their own task** (status, board drag), whatever their Tasks permission.
 - **Where quotes are made** follows Quotes → Create per record type: the presets give it on Deals only, so New Quote offers deals only. Tick it on another record type and it's offered there too.
-- **Sending a quote puts its payment plan on the record**; signing dates it. Quotes Edit is enough. A document's plan is made when it's signed.
-- **A quote's page** (its texts and colors) is edited by whoever may create or edit Quote Templates; anyone else only picks the template. The steps are Basics, Quote Template, Payment Plan, Preview.
-- **A quote's payment plan** starts as its template's and is changed only with **Payment Plans → Edit** on the record; without it the plan is shown and can't be changed, and a template without a plan can't be sent. A template's own plan goes with editing the template. A Sales Professional edits the plan on their own deals and never the page.
+- **Sending a quote puts its payment plan on the record**; signing dates it, or sending does when the quote has no signature. Quotes Edit is enough. A document's plan is made when it's signed.
+- **A quote's page** (its texts and colors) is edited by whoever may create or edit Quote Templates; anyone else only picks the template. They may also give a quote a page of its own (Free Text or Upload HTML) and turn its payment plan or its electronic signature on or off; for anyone else those come from the template. The steps are Basics, Quote Template, Payment Plan, Signature, Preview; one with nothing for the person to do isn't shown.
+- **A quote's payment plan** starts as its template's and is changed only with **Payment Plans → Edit** on the record; without it the plan is shown and can't be changed, and a template whose payment plan has no amount can't be sent (one with its payment plan turned off can). A template's own plan goes with editing the template. A Sales Professional edits the plan on their own deals and never the page.
 - **Only the client signs for the client**, on their link. Nobody marks a quote signed for them.
 - **On the activity trail:** payments need Payment Plans View; invoices need Invoices View.
 

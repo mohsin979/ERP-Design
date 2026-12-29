@@ -33,12 +33,20 @@
    and Bulleted List, Link, text and background color — on the words selected, else the whole text —, and
    Fill From; with nothing picked, the page's own colors. The page's scripts don't run here.
 
+   FREE TEXT (2026-12-29, Mohsin: "similar to what we have in the documents"). A page needs no file: written on
+   the brand's Digital Letterhead with the document editor (QuoteTextEditor). Its `pageId` is QUOTE_TEXT_PAGE, a
+   page of the CRM's own, and what's written is `pageEdits.body`; the number, the date and Valid Until stand under
+   the logo. A template's text holds fetched properties (Fetch Property), filled in for the deal as a quote is made.
+
+   TURNED OFF. A template or a quote may go without its payment plan (`noPlan`) or its signature (`noSign`): that
+   section isn't on the page, nor are the page's links to it.
+
    THE PAGE (QuotePageView). Its scripts run in a frame of their own with no access to the CRM. In the
    CRM it can't be signed; on the client's link it can (quotes.jsx PublicQuotePage): the signature comes
    back as `onSigned({name, png, width, hash})`. A signed quote opens signed. */
 
 const QUOTE_PAGE_FILES = {'file:usa-eb2-niw':{path:'assets/quotes/usa-eb2-niw.html', name:'USA EB-2 NIW.html'},
-  'file:australia-pr':{path:'assets/quotes/australia-pr.html', name:'Australia.html'}, 'file:canada-pr':{path:'assets/quotes/canada-pr.html', name:'Canada.html'}};
+  'file:australia-pr':{path:'assets/quotes/australia-pr.html', name:'Australia.html'}, 'file:canada-pr':{path:'assets/quotes/canada-pr.html', name:'Canada.html'}, ...partnerFiles()};   // HOF Partners' (partnerQuotes.jsx)
 const QUOTE_FILLS = {
   'recipient.name':'Client Name', 'recipient.email':'Client Email', 'recipient.phone':'Client Phone', 'recipient.initials':'Client Initials',
   number:'Quote Number', sentAt:'Issue Date', validUntil:'Valid Until', 'owner.name':'Consultant Name', 'owner.email':'Consultant Email', 'owner.phone':'Consultant Phone', 'owner.designation':'Consultant Designation',
@@ -52,9 +60,19 @@ const MAX_PAGE_BYTES = 3 * 1024 * 1024;
 let QUOTE_PAGES = null;
 const quotePagesOf = () => QUOTE_PAGES || (QUOTE_PAGES = savedSlice('quotePages') || {});
 const QUOTE_PAGE_TEXT = new Map(), QUOTE_PAGE_BASE = new Map();
+// Free Text: the sheet every written page stands on (freeTextFill puts the letterhead and the text in).
+const QUOTE_TEXT_PAGE = 'text';
+QUOTE_PAGE_TEXT.set(QUOTE_TEXT_PAGE, '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap"><style>'
+  + '*{box-sizing:border-box}html,body{margin:0}body{font-family:"DM Sans",system-ui,sans-serif;font-size:14px;line-height:1.6;color:#141416;background:#fff}.bar{height:4px}.in{max-width:968px;margin:0 auto;padding:0 24px}.head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:16px;padding-top:28px;padding-bottom:22px;border-bottom:1px solid #EDEDEF}'
+  + '.head img{display:block;max-height:28px;max-width:220px;object-fit:contain}.no{margin-top:14px;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}.no i,.co{color:#6B6B70}.no i{font-style:normal}.co{max-width:320px;text-align:right;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.co b{display:block;font-size:13.5px;font-weight:600;color:#141416}.pre{white-space:pre-line}'
+  + '#ftBody{padding-top:28px;padding-bottom:56px;min-height:220px}.foot{padding-top:10px;padding-bottom:18px;border-top:1px solid #EDEDEF;font-size:11.5px;color:#6B6B70;text-align:center}@media(max-width:720px){.co{text-align:left}}@media print{.in{padding-left:48px;padding-right:48px}#ftBody{min-height:0;padding-bottom:28px}}'
+  + '</style></head><body><main><div class="bar"></div><header class="in head"></header><div class="in hof-rich" id="ftBody"></div><footer class="in foot"></footer></main></body></html>');
+const quotePageId = (html) => { let h = 5381; for(let i = 0; i < html.length; i++) h = (h * 33 + html.charCodeAt(i)) | 0; return `p${(h >>> 0).toString(36)}${html.length.toString(36)}`; };
+// A page written but not saved yet (a quote from before pages, being edited): shown from here, kept once its quote is saved (keepStagedPage).
+const stageQuotePage = (html) => { const id = quotePageId(html); QUOTE_PAGE_TEXT.set(id, html); return id; };
+const keepStagedPage = (id) => { if(id && id !== QUOTE_TEXT_PAGE && !QUOTE_PAGE_FILES[id] && !quotePagesOf()[id] && QUOTE_PAGE_TEXT.has(id)) keepQuotePage(QUOTE_PAGE_TEXT.get(id)); };
 function keepQuotePage(html){
-  let h = 5381; for(let i = 0; i < html.length; i++) h = (h * 33 + html.charCodeAt(i)) | 0;
-  const id = `p${(h >>> 0).toString(36)}${html.length.toString(36)}`;
+  const id = quotePageId(html);
   if(!quotePagesOf()[id]){ QUOTE_PAGES = {...quotePagesOf(), [id]:html}; persistSlice('quotePages', QUOTE_PAGES); }
   return id;
 }
@@ -102,7 +120,7 @@ function quotePlanHtml(q, brand){
   const rows = q ? quotePageRows(q) : [{name:'Deposit', when:'Upon signing', amount:4500}, {name:'Installment 1', when:'30 days after signing', amount:3000}, {name:'Installment 2', when:'60 days after signing', amount:3000}];
   // A subscription is one line, not one a month.
   const p = q && q.payment ? quotePlanOf(q) : {}, sub = p.paymentType === 'recurring', yearly = p.frequency === 'yearly', unit = p.duration === 'months' ? 'month' : 'year', n = Number(p.count) || 0;
-  const lines = sub ? [{name: yearly ? 'Yearly payment' : 'Monthly payment', when:`Upon signing, then every ${yearly ? 'year' : 'month'}${planOngoing(p) ? ' until cancelled' : n ? ` for ${n} ${unit}${n === 1 ? '' : 's'}` : ''}`, amount:t.total}] : rows;
+  const lines = sub ? [{name: yearly ? 'Yearly payment' : 'Monthly payment', when:`${q.noSign ? 'On the issue date' : 'Upon signing'}, then every ${yearly ? 'year' : 'month'}${planOngoing(p) ? ' until cancelled' : n ? ` for ${n} ${unit}${n === 1 ? '' : 's'}` : ''}`, amount:t.total}] : rows;
   const off = (d) => d && d.type !== 'amount' ? ` (${Number(d.value)}%)` : '', line = (l, v, c = '') => `<div class="${c}"><i style="font-style:normal">${qpEsc(l)}</i><i style="font-style:normal">${v}</i></div>`, bank = quoteBankRows(brand);
   const more = t.discount > 0 || t.referralDiscount > 0 || t.vat > 0;
   return `<div class="in"><div class="top"><h2>Payment Plan</h2><div class="total">${m(t.total)}</div></div>`
@@ -264,9 +282,10 @@ function quotePageColors(doc){
 /* ── What the CRM fills in ── */
 const qpDate = (v) => { if(!v) return ''; const day = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v); return new Date(day ? `${v}T12:00:00` : v).toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'}); };
 const qpMoney = (n, cur) => `${cur} ${(Number(n) || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
-const qpWhen = (date, day) => date ? qpDate(date) : day ? (/^Day 0$/.test(day) ? 'Upon signing' : /^Day (\d+)$/.test(day) ? `${day.slice(4)} days after signing` : day) : '';
+// `noSign`: a quote without a signature counts from the day it's sent, its issue date.
+const qpWhen = (date, day, noSign) => date ? qpDate(date) : day ? (/^Day 0$/.test(day) ? (noSign ? 'On the issue date' : 'Upon signing') : /^Day (\d+)$/.test(day) ? `${day.slice(4)} days after ${noSign ? 'the issue date' : 'signing'}` : day) : '';
 // A quote's payments as the page lists them; one saved before payment plans keeps its own installments.
-const quotePageRows = (q) => q.payment ? quoteSchedule(q).map(x => ({name:x.description, when:qpWhen(x.dueDate, x.tentative) || 'Not decided yet', amount:x.amount, now:x.tentative === 'Day 0' || (!!x.dueDate && x.dueDate <= ymdOf(new Date(q.sentAt || Date.now())))}))
+const quotePageRows = (q) => q.payment ? quoteSchedule(q).map(x => ({name:x.description, when:qpWhen(x.dueDate, x.tentative, q.noSign) || 'Not decided yet', amount:x.amount, now:x.tentative === 'Day 0' || (!!x.dueDate && x.dueDate <= ymdOf(new Date(q.sentAt || Date.now())))}))
   : (q.installments || []).map((x, i) => { const due = fmtTentative(x.due) && x.due.type !== 'date' && !q.sentAt ? '' : tentativeDate(x.due, q.sentAt); return {name:x.description, when:qpWhen(due, fmtTentative(x.due)), amount:installmentAmount(q, x), now:i === 0}; });
 /* The client: as written on the quote, a phone it doesn't carry from their record. The consultant: whoever
    makes the quote, signed in (Mohsin, 2026-12-29 — it was the record's owner, who stays the consultant of quotes sent
@@ -297,8 +316,21 @@ function fillQuotePage(doc, q, who, edit){
   const link = (k, v, href) => each(k, el => { if(el.tagName === 'A'){ el.setAttribute('href', href); if(el.hasAttribute('data-reveal')) el.setAttribute('data-reveal', v); } if(el.tagName !== 'A' || el.textContent.trim() && (/[@+\d]/.test(el.textContent))) el.textContent = v; el.toggleAttribute('hidden', !v); });
   link('recipient.email', who.email, `mailto:${who.email}`); link('recipient.phone', who.phone, `tel:${who.phone.replace(/[^\d+]/g, '')}`); link('owner.email', who.owner.email, `mailto:${who.owner.email}`); link('owner.phone', who.owner.phone || '', `tel:${(who.owner.phone || '').replace(/[^\d+]/g, '')}`);
   if(who.owner.whatsapp) each('owner.whatsapp', el => el.setAttribute('href', `https://wa.me/${who.owner.whatsapp.replace(/\D/g, '')}`));
-  if(q.isTemplate && !(t.total > 0)) return;   // a template without a payment plan keeps the file's own amounts
+  if(q.noPlan) return;   // without a payment plan the file's own amounts stay
   each('totals.subtotal', money(t.subtotal)); each('totals.total', money(t.total)); each('installments[0].amount', money(rows.length ? rows[0].amount : t.total));
+}
+
+// A written page: the brand's letterhead (as Documents': quotes.jsx BrandedDocument), then the text.
+function freeTextFill(doc, edits, q, brand){
+  const b = brand || orgBrand(), lh = quoteLetterhead(b), E = qpEsc, line = (l, v) => v ? `<div>${l ? `<i>${l}</i> ` : ''}${E(v)}</div>` : '';
+  doc.querySelector('.bar').style.background = b.colors.primary;
+  doc.querySelector('.head').innerHTML = `<div><img src="${E(b.logo || `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvgString('main', 28, '#141416'))}`)}" alt="${E((lh || {}).companyName || b.name || '')}">`
+    + (q ? `<div class="no">${line('#', q.number)}${line('', qpDate(q.sentAt || new Date()))}${line('Valid until', qpDate(q.validUntil))}</div>` : '') + '</div>'
+    + (lh ? `<div class="co"><b>${E(lh.companyName)}</b>${[lh.address, lh.additional].filter(Boolean).map(x => `<div class="pre">${E(x)}</div>`).join('')}${[lh.phone, lh.email, lh.website].filter(Boolean).map(x => `<div>${E(x)}</div>`).join('')}</div>` : '');
+  doc.querySelector('.foot').innerHTML = lh ? E(lh.footer || [lh.companyName, lh.website].filter(Boolean).join(' · ')) : '';
+  if(!lh) doc.querySelector('.foot').remove();
+  doc.getElementById('ftBody').innerHTML = sanitizeRichText(richHtmlOf((edits || {}).body || ''), {sizes:true, images:true});
+  const st = doc.createElement('style'); st.textContent = RICH_CSS; doc.head.appendChild(st);
 }
 
 /* ── Building the page ── the file with its changes, filled in for a quote (`q`; none: as uploaded).
@@ -392,11 +424,14 @@ function buildQuotePage(base, {edits, q, who, brand, edit, live, side} = {}){
   if(!edit) doc.querySelectorAll('[data-qp-text]').forEach(x => { if(!x.textContent.trim() && !x.querySelector('img')) x.remove(); });
   quoteAnchors(doc);
   qpColors(doc, base, (edits || {}).colors);
+  if(base.id === QUOTE_TEXT_PAGE) freeTextFill(doc, edits, q, brand);
   if(q) fillQuotePage(doc, q, who, edit);
   // The Payment Plan and Signature are each quote's: the editor and its layers don't have them; a template's preview shows the payment plan it carries, if any (Mohsin, 2026-12-29).
   const plan = doc.getElementById('qpPlan'), sign = doc.getElementById('qpSign');
-  if(edit || !q || (q.isTemplate && !(quoteTotal(q) > 0))) plan.remove(); else plan.innerHTML = quotePlanHtml(q, brand);
-  if(edit || !q || q.isTemplate) sign.remove(); else sign.innerHTML = quoteSignHtml(q, who, side);
+  if(edit || !q || q.noPlan) plan.remove(); else plan.innerHTML = quotePlanHtml(q, brand);
+  if(edit || !q || q.isTemplate || q.noSign) sign.remove(); else sign.innerHTML = quoteSignHtml(q, who, side);
+  // Turned off: "Review and sign" and the like go with their section.
+  if(!edit && q) [q.noPlan && 'qpPlan', q.noSign && 'qpSign'].filter(Boolean).forEach(id => doc.querySelectorAll(`a[href="#${id}"]`).forEach(a => a.remove()));
   const add = (tag, text, first) => { const el = doc.createElement(tag); el.textContent = text; first ? doc.head.prepend(el) : doc.head.appendChild(el); return el; };
   if(edit){
     qpStrip(doc);
@@ -437,7 +472,77 @@ function QuotePageView({quote, brand, stored, live, side, toSign, onSigned, heig
   return <iframe ref={ref} title={quote.number ? `Quote ${quote.number}` : 'Quote'} srcDoc={html} sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write"
     style={{display:'block', width:'100%', height, border: bare ? 'none' : `1px solid ${T.border}`, borderRadius: bare ? 0 : 12, background:'#fff', boxSizing:'border-box'}}/>;
 }
-// Download PDF: the page's own print layout, saved from the browser's print window.
+/* Download PDF (Mohsin, 2026-12-29). A file that brings its own Download PDF (`data-pdf`: the Migration agreements) keeps
+   its print layout, saved from the browser's print window. Any other page: the CRM makes the PDF. */
+async function downloadQuotePage(hub, q){
+  await loadQuotePage(q.pageId);
+  if(quotePageBase(q.pageId).doc.querySelector('[data-pdf]')) return printQuotePage(hub, q);
+  saveBlob(await quotePagePdf(hub, q), `${q.number}.pdf`);
+}
+const HTML2CANVAS_JS = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', JSPDF_JS = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+const A4_W = 794, A4_H = 1123, A4_TOP = 44, A4_END = 36;   // an A4 page in CSS pixels, and the room kept where a page breaks
+/* The page laid out A4 wide with its own print styles, drawn, and cut into pages. No block is cut in two: one that would
+   be starts the next page, and its heading goes with it. → a Blob. */
+async function quotePagePdf(hub, q){
+  await Promise.all([loadFileScript(HTML2CANVAS_JS), loadFileScript(JSPDF_JS)]);
+  const f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-same-origin'); f.style.cssText = `position:fixed;left:-${A4_W + 400}px;top:0;width:${A4_W}px;height:${A4_H}px;border:0`;   // no scripts
+  f.srcdoc = buildQuotePage(quotePageBase(q.pageId), {edits:q.pageEdits, q, who:quotePageFill(hub, q), brand:quoteBrand(q), side:'team'});
+  const loaded = new Promise(r => { f.onload = r; }); document.body.appendChild(f); let faces = null;
+  try {
+    await loaded; const d = f.contentDocument, add = (css) => { const s = d.createElement('style'); s.textContent = css; d.head.appendChild(s); };
+    // Its print styles, as they'd apply on paper.
+    [...d.styleSheets].forEach(s => { let rules; try { rules = [...s.cssRules]; } catch(e){ return; } rules.filter(r => r.media && /\bprint\b/.test(r.media.mediaText)).forEach(r => add([...r.cssRules].filter(x => x.selectorText).map(x => x.cssText).join(''))); });
+    add('html,body{background:#fff!important}html body #qpPlan,html body #qpSign{padding:36px 48px}#qpPlan .in,#qpSign .in{break-inside:avoid!important}*{animation:none!important;transition:none!important}');
+    await Promise.race([d.fonts.ready, new Promise(r => setTimeout(r, 5000))]);
+    await Promise.all([...d.images].map(i => i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })));
+    faces = await quotePdfFonts(d); await quotePdfShapes(d);
+    quotePageBreaks(d);
+    const h = d.documentElement.scrollHeight, pages = Math.max(1, Math.ceil((h - 2) / A4_H)), scale = Math.min(2, 30000 / (pages * A4_H));
+    const all = await window.html2canvas(d.body, {scale, width:A4_W, height:pages * A4_H, windowWidth:A4_W, windowHeight:pages * A4_H, useCORS:true, backgroundColor:'#ffffff', logging:false});
+    const pdf = new window.jspdf.jsPDF({unit:'pt', format:'a4', compress:true}), w = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), cut = Math.round(A4_H * scale);
+    for(let i = 0; i < pages; i++){
+      const c = document.createElement('canvas'); c.width = all.width; c.height = cut; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, cut); x.drawImage(all, 0, -i * cut);
+      if(i) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', .93), 'JPEG', 0, 0, w, ph);
+    }
+    pdf.setProperties({title:`${q.number} ${q.ownPage ? '' : q.title || ''}`.trim()});
+    return pdf.output('blob');
+  } finally { f.remove(); faces && faces.remove(); }
+}
+// The drawing is done in the CRM's own document, so the page's fonts are lent to it meanwhile. → the <style> to take away.
+async function quotePdfFonts(d){
+  const faceOf = (css, base) => (css.match(/@font-face\s*{[^}]*}/g) || []).map(x => x.replace(/url\((['"]?)(?!data:)([^'")]+)\1\)/g, (m, q, u) => `url("${new URL(u, base).href}")`)).join('\n');
+  const linked = await Promise.all([...d.querySelectorAll('link[rel~="stylesheet"][href]')].map(l => fetch(l.href).then(r => r.ok ? r.text() : '').then(t => faceOf(t, l.href)).catch(() => '')));
+  const st = document.createElement('style'); st.textContent = [...linked, ...[...d.querySelectorAll('style')].map(x => faceOf(x.textContent, document.baseURI))].join('\n'); document.head.appendChild(st);
+  const used = new Set([...d.fonts].filter(x => x.status === 'loaded').map(x => [x.family, x.weight, x.style, x.unicodeRange].join()));
+  await Promise.race([Promise.all([...document.fonts].filter(x => used.has([x.family, x.weight, x.style, x.unicodeRange].join())).map(x => x.load().catch(() => {}))), new Promise(r => setTimeout(r, 5000))]);
+  return st;
+}
+// Drawn shapes (SVG) become pictures of themselves, their colors as the page's styles give them.
+async function quotePdfShapes(d){
+  const win = d.defaultView;
+  await Promise.all([...d.querySelectorAll('svg')].filter(x => !x.parentElement.closest('svg')).map(svg => { const b = svg.getBoundingClientRect(); if(!b.width || !b.height) return;
+    const c = svg.cloneNode(true), from = [svg, ...svg.querySelectorAll('*')], to = [c, ...c.querySelectorAll('*')];
+    from.forEach((e, i) => { const s = win.getComputedStyle(e); ['fill', 'stroke', 'color', 'opacity', 'stroke-width'].forEach(k => to[i].style.setProperty(k, s.getPropertyValue(k))); });
+    c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', b.width * 3); c.setAttribute('height', b.height * 3); if(!c.getAttribute('viewBox')) c.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
+    c.removeAttribute('class');
+    const img = d.createElement('img'), s = win.getComputedStyle(svg); img.className = svg.getAttribute('class') || ''; img.alt = ''; img.style.cssText = `width:${b.width}px;height:${b.height}px;display:${s.display === 'inline' ? 'inline-block' : s.display};vertical-align:${s.verticalAlign}`;
+    return new Promise(r => { img.onload = img.onerror = r; img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(c))}`; svg.replaceWith(img); }); }));
+}
+function quotePageBreaks(d){
+  const win = d.defaultView, top = (e) => e.getBoundingClientRect().top + win.scrollY, bottom = (e) => e.getBoundingClientRect().bottom + win.scrollY;
+  const whole = (e, s) => bottom(e) - top(e) < A4_H * .62 && (/^(P|H[1-6]|LI|TR|IMG|SVG|FIGURE|DT|DD|BUTTON)$/i.test(e.tagName) || /grid|flex/.test(s.display) || s.breakInside === 'avoid' || (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && !/^(SECTION|MAIN|BODY)$/.test(e.tagName)));
+  const heading = (e) => e && /^H[1-6]$/.test(e.tagName);
+  // What moves: the block, and the heading right before it (or before the box it opens).
+  const lead = (e) => { for(let p = e; p && p !== d.body; p = p.parentElement){ if(heading(p.previousElementSibling)) return p.previousElementSibling; if(p.previousElementSibling) break; } return e; };
+  const push = (e) => { const at = lead(e), t = top(at), next = (Math.floor(top(e) / A4_H) + 1) * A4_H, by = next + A4_TOP - t; if(by <= 0 || by > A4_H) return;
+    if(at.tagName === 'TR'){ const r = d.createElement('tr'), c = d.createElement('td'); c.colSpan = 99; c.style.cssText = `height:${by}px;padding:0;border:0`; r.appendChild(c); at.before(r); return; }
+    const gap = d.createElement('div'); gap.style.cssText = `display:block;height:${by}px;grid-column:1/-1;border:0;background:none`; at.before(gap); };
+  const walk = (e) => { const s = win.getComputedStyle(e); if(s.display === 'none' || /^(SCRIPT|STYLE)$/.test(e.tagName) || s.position === 'absolute' || s.position === 'fixed') return;
+    const t = top(e), b = bottom(e), end = (Math.floor(t / A4_H) + 1) * A4_H; if(b <= end - (t % A4_H < 2 ? 0 : A4_END) || b - t < 1) return;
+    if(whole(e, s)) return push(e);
+    [...e.children].forEach(walk); };
+  walk(d.body);
+}
 async function printQuotePage(hub, q){
   await loadQuotePage(q.pageId);
   const f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts allow-modals'); f.style.cssText = 'position:fixed;left:-1300px;top:0;width:1200px;height:900px;border:0';
@@ -627,7 +732,7 @@ function QuotePageEditor({pageId, edits, onChange, quote, onReplace}){
           <span style={{display:'inline-flex', alignItems:'center'}}>
             {tool('textLayer', 'Add Text Area', addText)}{bar}
             {tool('undo', 'Undo', ()=>step(past, next), !past.current.length)}{tool('redo', 'Redo', ()=>step(next, past), !next.current.length)}
-            {onReplace && tool('files', 'Replace File', onReplace)}
+            {onReplace && tool('files', 'Replace Page', onReplace)}
           </span>
         </div>
         <div ref={host} style={{flex:1, minHeight:0, overflow:'hidden', background:T.headerBg}}>
@@ -637,22 +742,49 @@ function QuotePageEditor({pageId, edits, onChange, quote, onReplace}){
     </div>
   );
 }
-/* Upload: the HTML file, dropped or chosen. `onPage({pageId, fileName})`. */
-function QuotePageUpload({onPage}){
+/* Where a page starts (2026-12-29, Mohsin): Free Text, or an HTML file, chosen or dropped anywhere here.
+   `onPage({pageId, fileName, pageEdits})`. */
+function QuotePageStart({onPage}){
   const ref = React.useRef(null), [over, setOver] = React.useState(false), [error, setError] = React.useState('');
   const take = (f) => { if(!f) return; if(!/\.html?$/i.test(f.name)) return setError('Choose an HTML file.'); if(f.size > MAX_PAGE_BYTES) return setError('The file is larger than 3 MB.');
-    f.text().then(t => { if(!isHtmlPage(t)) return setError('This file has no page in it.'); setError(''); onPage({pageId:keepQuotePage(t), fileName:f.name}); }).catch(() => setError('The file could not be read.')); };
+    f.text().then(t => { if(!isHtmlPage(t)) return setError('This file has no page in it.'); setError(''); onPage({pageId:keepQuotePage(t), fileName:f.name, pageEdits:{}}); }).catch(() => setError('The file could not be read.')); };
+  const card = (icon, label, onClick, on) => <button type="button" className="hof-press" onClick={onClick} style={{width:220, height:132, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:12, border:`1px solid ${on ? T.blue : T.borderStrong}`, borderRadius:12, background:'#fff', cursor:'pointer', fontFamily:'inherit', fontSize:14, fontWeight:500, color:T.attioText}}>
+    <Icon name={icon} size={22} color={T.gray600}/>{label}</button>;
   return (
-    <div style={{flex:1, display:'flex', alignItems:'center', justifyContent:'center', padding:24}}
+    <div style={{flex:1, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:14, padding:24}}
       onDragOver={e=>{ e.preventDefault(); setOver(true); }} onDragLeave={()=>setOver(false)} onDrop={e=>{ e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); }}>
-      <div style={{width:380, border:`1px dashed ${over ? T.blue : T.borderStrong}`, borderRadius:12, padding:'36px 24px', display:'flex', flexDirection:'column', alignItems:'center', gap:14, background: over ? T.headerBg : '#fff'}}>
-        <Icon name="files" size={24} color={T.gray600}/>
-        <span style={{fontSize:13.5, color:T.attioText}}>Drop the quote’s HTML file here</span>
-        <input ref={ref} type="file" accept=".html,.htm,text/html" style={{display:'none'}} onChange={e=>{ take(e.target.files[0]); e.target.value = ''; }}/>
-        <StCta label="Upload File" onClick={()=>ref.current.click()}/>
-        {error && <span role="alert" style={{fontSize:12.5, color:T.red}}>{error}</span>}
+      <div style={{display:'flex', flexWrap:'wrap', justifyContent:'center', gap:16}}>
+        {card('textLayer', 'Free Text', ()=>onPage({pageId:QUOTE_TEXT_PAGE, fileName:'', pageEdits:{body:''}}))}
+        {card('files', over ? 'Drop the file' : 'Upload HTML', ()=>ref.current.click(), over)}
       </div>
+      <input ref={ref} type="file" accept=".html,.htm,text/html" style={{display:'none'}} onChange={e=>{ take(e.target.files[0]); e.target.value = ''; }}/>
+      {error && <span role="alert" style={{fontSize:12.5, color:T.red}}>{error}</span>}
+    </div>);
+}
+/* Free Text: the page written in place, on the letterhead, with the document editor's toolbar (documents.jsx
+   DocumentBuilder). `template`: Fetch Property; a quote: Add Record Info, from its record (`target`) to start with.
+   The Payment Plan and Signature have steps of their own, so they aren't put in the text. */
+function QuoteTextEditor({body, onChange, quote, template, target, onReplace}){
+  const hub = useRecordHub(), brand = orgBrand(), [bar, setBar] = React.useState(null), [adding, setAdding] = React.useState(false), insertRef = React.useRef(null);
+  const put = (html) => { const insert = insertRef.current; setAdding(false); if(insert) setTimeout(() => insert(html), 0); };
+  const line = {fontSize:13, color:T.attioText, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}, soft = {color:T.attioMuted};
+  const tools = ({insert, keep}) => <>
+    <button type="button" onMouseDown={e=>{ e.preventDefault(); keep(); }} onClick={()=>{ insertRef.current = insert; setAdding(true); }} style={{...btnSecondarySm, height:26, padding:'0 10px'}}><Icon name="contacts" size={12} color={T.gray600}/> {template ? 'Fetch Property' : 'Add Record Info'}</button>
+    {onReplace && <button type="button" onClick={onReplace} style={{...btnSecondarySm, height:26, padding:'0 10px'}}><Icon name="files" size={12} color={T.gray600}/> Replace Page</button>}</>;
+  return (
+    <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column'}}>
+      <div ref={setBar} style={{padding:'4px 16px', borderBottom:`1px solid ${T.border}`, background:'#fff', flexShrink:0, minHeight:34, display:'flex', alignItems:'center'}}/>
+      <div style={{flex:1, minHeight:0, overflowY:'auto', background:T.headerBg, padding:'24px 20px'}}>
+        <div style={{maxWidth:DOC_PAGE_W, margin:'0 auto'}}>
+          <BrandedDocument brand={brand} label="Quote" number="" noNumber beneathLogo={<div style={{display:'flex', flexDirection:'column', gap:2}}>
+              <span style={line}><span style={soft}>#</span> {quote.number}</span><span style={line}>{qpDate(new Date())}</span>{quote.validUntil && <span style={line}><span style={soft}>Valid until</span> {qpDate(quote.validUntil)}</span>}</div>}>
+            <div style={{padding:'20px 24px 24px'}}><RichTextEditor page sizes images tools={tools} toolbarTarget={bar} value={body || ''} onChange={onChange} minHeight={380} placeholder="Start writing…" ariaLabel="Quote page"/></div>
+          </BrandedDocument>
+        </div>
+      </div>
+      {adding && (template ? <FetchPropertyModal data={hub.data} onCancel={()=>setAdding(false)} onPick={(key, label)=>put(`${emailTokenHtml(key, label)}&nbsp;`)}/>
+        : <RecordInfoModal defaultRecord={target} onCancel={()=>setAdding(false)} onSave={({fields})=>put(recordInfoText(fields))}/>)}
     </div>);
 }
 
-Object.assign(window, {QUOTE_PAGE_FILES, QUOTE_FILLS, keepQuotePage, loadQuotePage, quotePageBase, quoteLayers, quotePageRows, quotePageFill, quotePerson, buildQuotePage, QuotePageView, QuotePageEditor, QuotePageUpload, printQuotePage, qpFlat});
+Object.assign(window, {QUOTE_PAGE_FILES, QUOTE_FILLS, keepQuotePage, stageQuotePage, keepStagedPage, downloadQuotePage, quotePagePdf, loadQuotePage, quotePageBase, quoteLayers, quotePageRows, quotePageFill, quotePerson, buildQuotePage, QuotePageView, QuotePageEditor, QuotePageStart, QuoteTextEditor, QUOTE_TEXT_PAGE, printQuotePage, qpFlat});

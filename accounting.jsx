@@ -439,6 +439,8 @@ const rollSubscription = (s) => s && planOngoing(s.plan) && !s.archived ? refres
    the client signs (`unsigned`, planOwed): its dates read Day N, and it counts in no figure of money owed,
    due or forecast. A quote cloned from another (quoteFamily) changes that one's plan: its next revision
    (revisePlan — what's paid stays), owed as it was before.
+   Sent without a signature (`noSign`, 2026-12-29): owed and dated from the day it's sent. A quote without a
+   payment plan (`noPlan`) puts none here.
    Signed (plansOnQuoteSigned): dated from that day, and owed. An older quote of the same family signed
    after a newer one was sent: the plan is what was signed. An unsigned plan whose quote expired or was
    deleted isn't listed while nothing is paid on it (planListed). `sentQuoteId`: the quote it was taken from,
@@ -470,8 +472,9 @@ function putQuotePlan(hub, quote, s0, {signedOn = '', unsigned, by}){
 }
 function plansOnQuoteSent(hub, quote){
   const s0 = planOfQuote(hub, quote);
-  if(s0 && (s0.sentQuoteId === quote.id || s0.quoteId === quote.id)) return;
-  putQuotePlan(hub, quote, s0, {signedOn:(s0 && s0.signedOn) || '', unsigned: s0 ? !!s0.unsigned : true});
+  if(quote.noPlan || (s0 && (s0.sentQuoteId === quote.id || s0.quoteId === quote.id))) return;
+  // Sent without a signature: the plan starts that day (`startedOn`), owed at once; one already running keeps its dates.
+  putQuotePlan(hub, quote, s0, {signedOn:(s0 && s0.signedOn) || (quote.noSign ? quote.startedOn : '') || '', unsigned: !quote.noSign && (s0 ? !!s0.unsigned : true)});
 }
 function plansOnQuoteSigned(hub, quote, signedAt){
   const on = dayOf(signedAt), s0 = planOfQuote(hub, quote), own = !!s0 && s0.quoteId === quote.id;

@@ -820,6 +820,8 @@ function App(){
       ...(SEED && loaded.countryTemplates !== 1 && loaded.quoteTemplates ? {quoteTemplates:withCountryTemplates(loaded.quoteTemplates)} : {}),
       // The sample quote templates' payment plans, once (2026-12-29).
       ...(SEED && loaded.templatePlans !== 1 && loaded.quoteTemplates ? {quoteTemplates:withTemplatePlans(loaded.countryTemplates !== 1 ? withCountryTemplates(loaded.quoteTemplates) : loaded.quoteTemplates)} : {}),
+      // HOF Partners' quote templates (2026-12-29; partnerQuotes.jsx), once, in a branch made from the accounting template.
+      ...(CRM_TEMPLATE === 'accounting' && loaded.partnerTemplates !== 1 ? {partnerTemplates:1, quoteTemplates:withPartnerTemplates(loaded.quoteTemplates || [])} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
