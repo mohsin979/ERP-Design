@@ -16,7 +16,7 @@ const SAMPLE_PLAYBOOKS = () => [
     {id:'pb-d-3', header:'Close with a next step', text:'Summarise what you heard. Offer the eligibility assessment and book the follow-up before the call ends.'},
   ]},
   {id:'pb-fee', name:'Fee Discussion', createdAt:new Date('2026-10-22T15:30:00'), sections:[
-    {id:'pb-f-1', header:'Recap the service', text:'Remind them of the programme and the services included in the quotation.'},
+    {id:'pb-f-1', header:'Recap the programme', text:'Remind them of the programme and what the quotation includes.'},
     {id:'pb-f-2', header:'Explain the payment terms', text:'Walk through the installments and when each one is due. Ask whether the customer is willing to pay, and when.'},
   ]},
 ];

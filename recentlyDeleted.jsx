@@ -1,7 +1,7 @@
 /* HOF Pulse ERP — Recently Deleted (2026-12-23, Mohsin: 90 days; restored by permission).
 
    Settings → Data Management → Recently Deleted: what was deleted in the last 90 days — leads, deals
-   and customers, quotes, documents, archived invoices, every kind of template, services, workflows
+   and customers, quotes, documents, archived invoices, every kind of template, workflows
    and marketing forms — with who deleted it, when and how many days are left; Restore on a row, or on
    the ticked ones (Bulk Actions). After 90 days an item is gone for good.
    Who: Edit Permissions → Settings & Administration → Recently Deleted → Restore Deleted Items —
@@ -31,7 +31,7 @@ const RD_KINDS = {
   quotes:{label:'Quote', name:rdNumbered}, documents:{label:'Document', name:rdNumbered}, invoices:{label:'Invoice', name:rdNumbered},
   emailTemplates:{label:'Email Template'}, emailSequences:{label:'Email Sequence'},
   quoteTemplates:{label:'Quote Template', name:rdNumbered, prefix:'QT'}, documentTemplates:{label:'Document Template', name:rdNumbered, prefix:'DT'},
-  playbooks:{label:'Playbook'}, services:{label:'Service'}, profileForms:{label:'Customer Profile'}, workflows:{label:'Workflow'}, forms:{label:'Form'},
+  playbooks:{label:'Playbook'}, profileForms:{label:'Customer Profile'}, workflows:{label:'Workflow'}, forms:{label:'Form'},
 };
 const rdLabel = (kind) => RD_RECORDS.includes(kind) ? typeSingular(kind, HUB_NOUN[kind] || kind) : (RD_KINDS[kind] || {}).label || '';
 const rdName = (kind, x) => ((RD_KINDS[kind] || {}).name || (y => y.name))(x) || rdLabel(kind);
@@ -51,7 +51,7 @@ function useRecentlyDeleted(s){
     clear(); const t = setInterval(clear, 3600000); return () => clearInterval(t);
   }, []);
   const store = (kind) => ({quotes:[s.quotes, s.setQuotes], documents:[s.documents, s.setDocuments], invoices:[s.invoices, s.setInvoices],
-    services:[s.services, s.setServices], forms:[s.forms, s.setForms]})[kind];
+    forms:[s.forms, s.setForms]})[kind];
   const settingsList = {emailTemplates:emailTemplatesOf, emailSequences:emailSequencesOf, playbooks:playbooksOf, quoteTemplates:quoteTemplatesOf, documentTemplates:documentTemplatesOf};
   const dataList = (d, kind) => settingsList[kind] ? settingsList[kind](d) : d[kind] || [];
 

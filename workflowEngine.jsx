@@ -404,7 +404,7 @@ const PROFILE_TRIGGER_FIELDS = () => [
 /* Accounting properties (decided 2026-11-13: the full set, named by payment — a One-Time and a
    Recurring plan have payments too) — each read across the record's Payment Plans (Accounting),
    oldest first: amounts summed (in their currency; plans in different currencies, in the default
-   one); a frozen plan counts what was received on it, not what's left. Payments in schedule order,
+   one); a frozen plan, or one whose quote isn't signed, counts what was received on it, not what's left. Payments in schedule order,
    frozen plans' left out. A payment whose rest moved to a balance payment counts through that
    balance (it carries what's left). Overdue: not fully paid, its due date before today. A record
    with no plan reads Unpaid where a payment status is asked (decided 2026-11-12), no plans as 0 and
@@ -418,9 +418,9 @@ const termsCurrency = (terms) => { const cs = [...new Set(terms.map(scheduleCurr
 // An amount of plan `s` in the currency the record's totals read in.
 const termsMoney = (terms) => { const cur = termsCurrency(terms); return (n, s) => scheduleCurrency(s) === cur ? n : toDefaultCurrency(n, scheduleCurrency(s)); };
 const termsTotals = (terms) => { const money = termsMoney(terms);
-  return terms.reduce((t, s) => { const x = scheduleTotals(s), out = s.frozen ? 0 : x.outstanding;
-    return {total:r2(t.total + money(s.frozen ? x.received + x.refunded : x.total, s)), received:r2(t.received + money(x.received, s)), refunded:r2(t.refunded + money(x.refunded, s)), outstanding:r2(t.outstanding + money(out, s))}; }, {total:0, received:0, refunded:0, outstanding:0}); };
-const liveInstallments = (terms) => termsInOrder(terms.filter(s => !s.frozen)).flatMap(s => (s.installments || []).filter(i => !(s.installments || []).some(x => x.parentId === i.id)).map(i => ({s, i})));
+  return terms.reduce((t, s) => { const x = scheduleTotals(s), held = s.frozen || !planOwed(s), out = held ? 0 : x.outstanding;
+    return {total:r2(t.total + money(held ? x.received + x.refunded : x.total, s)), received:r2(t.received + money(x.received, s)), refunded:r2(t.refunded + money(x.refunded, s)), outstanding:r2(t.outstanding + money(out, s))}; }, {total:0, received:0, refunded:0, outstanding:0}); };
+const liveInstallments = (terms) => termsInOrder(terms.filter(s => !s.frozen && planOwed(s))).flatMap(s => (s.installments || []).filter(i => !(s.installments || []).some(x => x.parentId === i.id)).map(i => ({s, i})));
 const installmentStatusLabel = (s, i) => (PAYMENT_STATUS[installmentState(s, i).status] || {}).label || '';
 const paymentPaid = ({s, i}) => installmentState(s, i).status === 'paid';
 const nextInstallment = (terms) => liveInstallments(terms).find(x => !paymentPaid(x)) || null;

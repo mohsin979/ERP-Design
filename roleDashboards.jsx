@@ -66,18 +66,16 @@ function rdIndex(hub){
   const lost = (x) => x.o === 'deals' && (x.stageType === 'lost' || dealPostponed(x.rec));
   /* Money, record by record — the same rules as the dashboard's totals (dashBusinessData): in the
      default currency; a split payment's rest is its balance's; a refund comes off on its own day. */
-  ix.money = once('money', () => { const pays = [], invoiced = [], forecast = [], owed = [], plans = new Map(), issued = new Map();
-    (hub.accounting || []).forEach(s => plans.set(s.id, s));
-    (hub.invoices || []).forEach(v => { const s = plans.get(v.planId), x = s && anyRec(s.object, s.recordId), at = dashDayTime(v.issueDate, 10); if(v.status !== 'archived') issued.set(`${v.planId}|${v.instId}`, {at, number:v.number});
-      if(!x || !x.owner || at == null || (v.status === 'archived' && v.archivedReason !== 'partial')) return;
-      invoiced.push({...x, id:`inv_${v.id}`, plan:s, at, amt:toDefaultCurrency(v.status === 'archived' ? v.received || 0 : v.amount, v.currency), number:v.number, item:v.description || '', due:v.dueDate || '', on:v.issueDate}); });
-    (hub.accounting || []).forEach(s => { const x = anyRec(s.object, s.recordId); if(!x) return; const cur = scheduleCurrency(s), dflt = (n) => toDefaultCurrency(n, cur), counts = !s.frozen && !lost(x);
-      (s.installments || []).forEach(i => { const inv = issued.get(`${s.id}|${i.id}`) || {}, split = (s.installments || []).some(z => z.parentId === i.id), paid = (i.payments || []).reduce((n, p) => n + (Number(p.amount) || 0), 0), due = dashDayTime(i.dueDate, 9);
-        const row = {...x, plan:s, inst:i, item:i.description || '', due:i.dueDate || '', number:inv.number || s.number || ''};
+  ix.money = once('money', () => { const pays = [], invoiced = [], forecast = [], owed = [], issued = new Map();
+    (hub.invoices || []).forEach(v => { if(v.status === 'paid') issued.set(`${v.planId}|${v.instId}`, v.number); });
+    (hub.accounting || []).forEach(s => { const x = anyRec(s.object, s.recordId); if(!x) return; const cur = scheduleCurrency(s), dflt = (n) => toDefaultCurrency(n, cur), counts = !s.frozen && planOwed(s) && !lost(x), billed = new Map(planBilled(s).map(b => [b.inst.id, b]));
+      (s.installments || []).forEach(i => { const bill = billed.get(i.id), split = (s.installments || []).some(z => z.parentId === i.id), paid = (i.payments || []).reduce((n, p) => n + (Number(p.amount) || 0), 0), due = dashDayTime(i.dueDate, 9);
+        const row = {...x, plan:s, inst:i, item:i.description || '', due:i.dueDate || '', number:issued.get(`${s.id}|${i.id}`) || s.number || ''};
+        if(x.owner && bill) invoiced.push({...row, id:`inv_${s.id}_${i.id}`, at:dashDayTime(bill.on, 10), on:bill.on, amt:dflt(bill.amount)});
         if(x.owner && counts && due != null) forecast.push({...row, id:`due_${s.id}_${i.id}`, at:due, amt:dflt(split ? paid : i.amount), paid:dflt(paid)});
         const rest = installmentState(s, i).outstanding;
         if(counts && due != null && rest > 0.5) owed.push({...row, id:`owe_${s.id}_${i.id}`, at:due, amt:dflt(rest), late:Math.round((today - rdDayStart(due)) / RDB_DAY)});
-        if(x.owner) (i.payments || []).forEach((p, k) => { const at = dashDayTime(p.paidOn, 12); if(at != null) pays.push({...row, id:`pay_${s.id}_${i.id}_${k}`, at, on:p.paidOn, amt:dflt(Number(p.amount) || 0), sent:inv.at || null}); }); });
+        if(x.owner) (i.payments || []).forEach((p, k) => { const at = dashDayTime(p.paidOn, 12); if(at != null) pays.push({...row, id:`pay_${s.id}_${i.id}_${k}`, at, on:p.paidOn, amt:dflt(Number(p.amount) || 0), sent:bill ? dashDayTime(bill.on, 10) : null}); }); });
       if(x.owner) (s.refunds || []).forEach((f, k) => { const at = dashDayTime(f.refundedOn, 12); if(at != null) pays.push({...x, plan:s, id:`ref_${s.id}_${k}`, at, on:f.refundedOn, amt:-dflt(Number(f.amount) || 0), item:'Refund', number:s.number || '', sent:null}); }); });
     return {pays, invoiced, forecast, owed}; });
   // How long each open case has been in its stage against how long others usually are (My Cases' own rule).
@@ -123,7 +121,7 @@ const rdIn = (c, a) => a.from ? [dashDayTime(a.from, 0), dashDayTime(a.to || a.f
    without: the narrowing's keys} —, sort, empty}. */
 const RD_LISTS = {
   received:{title:() => 'Cash Received', tone:'money', sum:true, period:true, noun:'payment', cols:'name item amt on ownerName number', sort:'-on', dateLabel:'Paid On', money:true, rows:(c, a) => c.ix.money().pays.filter(x => c.inn(x.owner) && dashIn(x.at, rdIn(c, a))), why:(x) => x.amt < 0 ? `Refunded AED ${rdNum(-x.amt)}` : `Paid ${rdMoney(x.amt)}`, empty:'No payments in this period'},
-  invoiced:{title:() => 'Cash Invoiced', tone:'money', sum:true, period:true, noun:'invoice', cols:'name item amt on due ownerName number', sort:'-on', dateLabel:'Invoice Issue Date', money:true, rows:(c, a) => c.ix.money().invoiced.filter(x => c.inn(x.owner) && dashIn(x.at, rdIn(c, a))), why:(x) => `Invoiced ${rdMoney(x.amt)}`, empty:'No invoices in this period'},
+  invoiced:{title:() => 'Cash Invoiced', tone:'money', sum:true, period:true, noun:'payment', cols:'name item amt on due ownerName number', sort:'-on', dateLabel:'Invoice Issue Date', money:true, rows:(c, a) => c.ix.money().invoiced.filter(x => c.inn(x.owner) && dashIn(x.at, rdIn(c, a))), why:(x) => `Invoiced ${rdMoney(x.amt)}`, empty:'Nothing invoiced in this period'},
   forecast:{title:() => 'Cash Forecasted', tone:'money', sum:true, period:true, noun:'payment', cols:'name item amt due ownerName number', sort:'due', money:true, rows:(c, a) => c.ix.money().forecast.filter(x => c.inn(x.owner) && dashIn(x.at, rdIn(c, a))), why:(x) => `${rdMoney(x.amt)} due ${rdDate(x.due)}`, empty:'Nothing due in this period'},
   ahead:{title:() => 'Cash Ahead', tone:'money', sum:true, noun:'payment', cols:'name item amt due ownerName number', sort:'due', money:true, chips:(a, c) => a.wk != null ? [{label:`Week of ${rdShortDay(c.ix.today + a.wk * 7 * RDB_DAY)}`, without:['wk']}] : [{label:'Next 8 Weeks'}],
     rows:(c, a) => c.ix.money().owed.filter(x => { const d = -x.late; return c.inn(x.owner) && d >= 0 && d < 56 && (a.wk == null || Math.floor(d / 7) === Number(a.wk)); }), why:(x) => `${rdMoney(x.amt)} due ${rdDate(x.due)}`, empty:'Nothing due in the next 8 weeks'},
@@ -317,7 +315,7 @@ function RdGlance({row, list, c, tone, why, onStep, onClose, onOpen}){
   const tasks = ix.tasks().filter(t => t.o === o && String(t.rid) === String(x.rid) && activityVisible(o, r, t.act)).sort((p, z) => (p.dueAt || Infinity) - (z.dueAt || Infinity));
   // Its plans' money, where the person may see it: paid, owed, late.
   const plans = o && typeof recordPlansOf === 'function' ? recordPlansOf(hub.accounting, o, r, hub.records).filter(s => { const p = ix.anyRec(s.object, s.recordId); return p && paymentTermsCan('view', s.object, p.rec); }) : [], ids = new Set(plans.map(s => s.id));
-  const money = plans.length ? plans.reduce((m, s) => { livePayments(s).forEach(i => { m.owed += toDefaultCurrency(installmentState(s, i).outstanding, scheduleCurrency(s)); }); (s.installments || []).forEach(i => { m.paid += toDefaultCurrency(installmentState(s, i).received, scheduleCurrency(s)); }); m.paid -= toDefaultCurrency(refundedOf(s), scheduleCurrency(s)); return m; }, {paid:0, owed:0}) : null;
+  const money = plans.length ? plans.reduce((m, s) => { planOwed(s) && livePayments(s).forEach(i => { m.owed += toDefaultCurrency(installmentState(s, i).outstanding, scheduleCurrency(s)); }); (s.installments || []).forEach(i => { m.paid += toDefaultCurrency(installmentState(s, i).received, scheduleCurrency(s)); }); m.paid -= toDefaultCurrency(refundedOf(s), scheduleCurrency(s)); return m; }, {paid:0, owed:0}) : null;
   const late = money ? ix.money().owed.filter(z => ids.has(z.plan.id) && z.late > 0).reduce((s, z) => s + z.amt, 0) : 0;
   const pl = STAGE_PIPELINES.find(p => p.id === r.pipeline), step = myCasesStage(hub, r), chain = ['contacts', 'deals', 'customers'].map(t => ({t, list: t === o ? [r] : seenLinkedOf(o, r, t)}));
   React.useEffect(() => { const key = (e) => { if((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.metaKey || e.ctrlKey || e.altKey) return; const el = e.target; if(el && el.closest && el.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]')) return;

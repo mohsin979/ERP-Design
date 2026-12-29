@@ -1,12 +1,19 @@
 /* HOF Pulse ERP — Accounting: a record's Payment Plans (record detail → Accounting tab, on
    Contacts, Deals and Customers). Invoicing: invoices.jsx.
 
-   Payment Plans (were Payment Terms; decided 2026-11-12): a record has any number of them, none to
-   start with — Add Payment Plan makes one, and signing a quote or a document with a payment term
-   makes one from it (plansOnQuoteSigned; documents.jsx plansFromDocument), linked to it ("From
-   Quote" / "From Document"). Each has a number (PP-<year>-<nnnn>) and sits in one of the tab's
-   three tabs: Active; Paid — every payment reconciled and nothing left to bill (planState); Frozen.
-   Marking the payment that settles a plan switches the tab to Paid, where the plan now is (2026-11-23).
+   Rebuilt on 2026-12-29 (Mohsin). A payment plan is part of its quote: sending the quote puts it here,
+   owed once the client signs, and a clone sent later changes it (plansOnQuoteSent, plansOnQuoteSigned).
+   There is no Add Payment Plan on a record: here payments are confirmed (Update Status, proof required)
+   and refunded, the plan is frozen or, a subscription, cancelled, and once signed its installments' dates
+   change (Edit Payment Plan — EditPlanModal): their invoices follow. An installment's and a
+   subscription's invoice is sent on its Invoice Issue Date (invoices.jsx InvoiceIssuer); the deposit's and a One-Time
+   payment's is made as the payment is confirmed (confirmInvoice). A document's own payment terms still make a plan when it's
+   signed (documents.jsx plansFromDocument). Where the notes below say Add or Edit Payment Plan, or an invoice
+   issued on its date, they are how it was before.
+
+   A record has any number of plans, each with a number (PP-<year>-<nnnn>), in one of the tab's three tabs:
+   Active; Paid — every payment reconciled and nothing left to bill (planState); Frozen. Marking the payment
+   that settles a plan switches the tab to Paid, where the plan now is (2026-11-23).
    A plan's fields (PaymentTermsFields — the same on a quote's Payment Plan step and a document's
    Add Payment Plan) are one of three types:
      One-Time Payment    — currency, amount, invoice issue date (Quote Signed or a fixed date) and
@@ -33,18 +40,6 @@
    when: the dates, or the Deposit and the Installments; the schedule. No section headings and no worked
    sums (Mohsin: "textless"): a line parts the groups. A deposit already paid is its amount, ticked; its
    dates are in the schedule. An edited schedule whose payments no longer come to the Total says so. The tab shows each plan as a card (PaymentScheduleCard).
-   A plan and a quote link (2026-11-24): Add Payment Plan's Quote pulls a draft or sent quote in
-   (its terms, its services subtotal as the Amount, its discount — a Referral Discount added in as
-   an amount — and its VAT: the same Total), and a quote's Payment Plan step can start from one of
-   its record's plans (quotes.jsx). Linked (`linkedPlanId` on the quote, `quoteId` on the plan,
-   "From Q-…"), sending the quote updates that plan — the next revision (revisePlan) — and signing
-   dates it and makes no other (plansOnQuoteSent, 2026-12-14; until then signing updated it). A plan made from a signed quote can still be edited; its changed invoices are
-   archived and issued again.
-   Quote Signed only with a sent quote (2026-12-14, ERP-863): on a record's Add / Edit Payment Plan
-   the invoice issue date offers Quote Signed only while the plan is linked to a sent quote (pulled
-   from it, or the quote built on it); with no quote, or a draft one, it's a Fixed Date — a new plan
-   starts there, a draft's Quote Signed becomes one. A plan already on Quote Signed keeps it. A
-   quote's Payment Plan step and a document's plan offer theirs always.
    Valid dates only (2026-12-14, ERP-864): a due date is never before its invoice issue date — the
    calendars grey out the days before it, a Day under the issue Day can't be set (DayOrDateField
    `min`), a value already before it shows red; a payment is dated today or later (Mohsin: no back-dated
@@ -188,7 +183,7 @@ const recordHasPayments = (object, id, list = WF_LIVE.accounting) => (list || []
 /* What a delete window says about the plans that stop with the records (2026-12-25; invoices.jsx
    recordStands): what's unpaid on them — in their currency, or the default one when they differ. */
 const unpaidPlansNote = (object, ids, noun, list = WF_LIVE.accounting) => {
-  const has = new Set((ids || []).map(String)), plans = (list || []).filter(s => s.object === object && has.has(String(s.recordId)) && scheduleTotals(s).outstanding > 0);
+  const has = new Set((ids || []).map(String)), plans = (list || []).filter(s => s.object === object && has.has(String(s.recordId)) && planOwed(s) && scheduleTotals(s).outstanding > 0);
   if(!plans.length) return '';
   const curs = [...new Set(plans.map(scheduleCurrency))], one = plans.length === 1;
   const sum = curs.length === 1 ? fmtMoney(r2(plans.reduce((n, s) => n + scheduleTotals(s).outstanding, 0)), curs[0])
@@ -224,7 +219,7 @@ function migratePlans(list){
    (with a Referral Discount: the two together, as an amount), VAT = the quote's rate — so the plan's
    Total is the quote's total. The quote's payment terms with it, in the quote's currency. */
 const quotePlanMoney = (q) => { const t = quoteTotals(q), d = q.discount || {};
-  return {amount:t.subtotal, vatRate:t.vatRate, discount: t.referralDiscount > 0 ? {type:'amount', value:r2(t.discount + t.referralDiscount)}
+  return {amount:t.exact, vatRate:t.vatRate, discount: t.referralDiscount > 0 ? {type:'amount', value:r2(t.discount + t.referralDiscount)}
     : {type:d.type === 'amount' ? 'amount' : 'percent', value:Number(d.value) || 0}}; };
 const planFromQuote = (q) => newPaymentPlan({...(q.payment || {}), ...quotePlanMoney(q), currency:quoteCurrency(q)});
 /* A quote's Payment Plan, made when it's signed (plansOnQuoteSigned): its plan (the quote's money, in
@@ -291,10 +286,10 @@ const newPaymentPlan = (p = {}) => {
 /* A plan's money (2026-11-24): its Amount, less its Discount (a percentage of the amount, or an
    amount — never more than it), plus VAT on what's left (`vatRate`, %; a plan saved before VAT has
    none) = the Total its payments split. A quote's plan takes the quote's total instead (`total`). */
-const planMoney = (plan) => { const amount = r2((plan || {}).amount), d = (plan || {}).discount || {}, dv = Math.max(0, Number(d.value) || 0);
+const planMoney = (plan) => { const exact = Math.round((Number((plan || {}).amount) || 0) * 10000) / 10000, amount = r2(exact), d = (plan || {}).discount || {}, dv = Math.max(0, Number(d.value) || 0);
   const discount = r2(d.type === 'amount' ? Math.min(dv, amount) : amount * Math.min(dv, 100) / 100);
-  const discounted = r2(amount - discount), vatRate = Number((plan || {}).vatRate) || 0, vat = r2(discounted * vatRate / 100);
-  return {amount, discount, discounted, vatRate, vat, total:r2(discounted + vat)}; };
+  const discounted = r2(amount - discount), vatRate = Number((plan || {}).vatRate) || 0, total = exact === amount ? r2(discounted + r2(discounted * vatRate / 100)) : r2((exact - discount) * (1 + vatRate / 100));   // as quotes.jsx quoteTotals
+  return {amount, discount, discounted, vatRate, vat:r2(total - discounted), total}; };
 const discountWithin = (d, base) => !d || d.value === '' || d.value == null || (Number(d.value) >= 0 && (d.type === 'amount' ? Number(d.value) <= base : Number(d.value) <= 100));
 const dayOf = (v) => !v ? '' : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ymdOf(new Date(v));
 const addDays = (ymd, n) => ymdOf(new Date(new Date(`${ymd}T00:00:00`).getTime() + n * 86400000));
@@ -341,13 +336,25 @@ function planSchedule(plan, {id = 'pt', signedOn = '', total, asOf = ymdOf(new D
     /* An edited installment's dates (2026-11-24, `rowDates:'own'`): each a Date, a Day (N days from
        Day 0 — the deposit's invoice day: the signing or the fixed date) or nothing — then it has no
        date and isn't invoiced until one is set. Edited before: a date not set is the 30-day one. */
+    /* An installment with no amount of its own (2026-12-29) shares evenly what the others leave; the last one takes the cents. */
+    const own = (k) => { const x = locked && locked[`${id}-i${k}`], a = (over[k - 1] || {}).amount; return x ? r2(x.amount) : a !== '' && a != null ? r2(a) : null; }, free = custom ? Array.from({length:n}, (_, i) => i + 1).filter(k => own(k) == null) : [];
+    const spare = custom ? Math.max(0, r2((locked && locked[`${id}-d`] ? amount - r2(locked[`${id}-d`].amount) : rest) - Array.from({length:n}, (_, i) => own(i + 1) || 0).reduce((a, x) => a + x, 0))) : 0, share = free.length ? Math.floor(spare / free.length * 100) / 100 : 0;
+    const evenly = (k) => k === free[free.length - 1] ? r2(spare - share * (free.length - 1)) : share;
+    /* A quote's (`fit`, 2026-12-29, Mohsin: never "short"): its payments always come to the Total. The amounts typed
+       no longer do (the Amount, the discount … changed): the last one still open takes the difference; no room
+       for that: they're all shared evenly. */
+    const fitted = {}; if(custom && plan.fit){
+      const lock = (k) => locked && locked[`${id}-i${k}`], open = Array.from({length:n}, (_, i) => i + 1).filter(k => !lock(k)), last = open[open.length - 1];
+      const pool = r2((locked && locked[`${id}-d`] ? amount - r2(locked[`${id}-d`].amount) : rest) - Array.from({length:n}, (_, i) => lock(i + 1) ? own(i + 1) : 0).reduce((a, x) => a + x, 0)), gap = r2(pool - open.reduce((a, k) => a + (own(k) || 0), 0));
+      if(last && (free.length ? gap < 0 : gap !== 0)){ const part = Math.floor(Math.max(0, pool) / open.length * 100) / 100;
+        if(!free.length && r2(own(last) + gap) > 0) fitted[last] = r2(own(last) + gap); else open.forEach(k => { fitted[k] = k === last ? r2(Math.max(0, pool) - part * (open.length - 1)) : part; }); } }
     const ownDates = custom && plan.rowDates === 'own', dayAt = (d) => at(start.date ? addDays(start.date, Number(d)) : '', start.fixed);
     for(let k = 1; k <= n; k++){
       const o = over[k - 1] || {}, set = (v) => v !== '' && v != null;
       const pickDate = (date, d, fallback) => set(date) ? at(date, true) : set(d) ? dayAt(d) : ownDates ? at('', false) : fallback();
       const du = pickDate(o.dueDate, o.dueDay, () => at(depositDue.date ? addDays(depositDue.date, INSTALLMENT_INTERVAL * k) : '', depositDue.fixed));
       const inv = pickDate(o.invoiceDate, o.invoiceDay, () => after(du, -lead));
-      rows.push(row(`${id}-i${k}`, String(o.name || '').trim() || `Installment ${k}`, set(o.amount) ? r2(o.amount) : custom ? 0 : k === n ? r2(rest - each * (n - 1)) : each, inv, du));
+      rows.push(row(`${id}-i${k}`, String(o.name || '').trim() || `Installment ${k}`, fitted[k] != null ? fitted[k] : set(o.amount) ? r2(o.amount) : custom ? evenly(k) : k === n ? r2(rest - each * (n - 1)) : each, inv, du));
     }
   }
   if(locked) rows = rows.map(x => locked[x.id] ? {...x, amount:locked[x.id].amount, invoiceDate:locked[x.id].invoiceDate || '', dueDate:locked[x.id].dueDate || '', invoiceTentative:'', tentative:'', locked:true} : x);
@@ -382,7 +389,7 @@ function planOk(plan, total){
 }
 // A plan as saved: numbers as numbers; an edited schedule's rows, as many as the installments.
 const dayNumOrEmpty = (v) => v === '' || v == null || !Number.isFinite(Number(v)) ? '' : Math.round(Number(v));
-const normalizePlan = (p) => ({...p, amount:r2(p.amount), discount:{type:(p.discount || {}).type === 'amount' ? 'amount' : 'percent', value:Number((p.discount || {}).value) || 0},
+const normalizePlan = (p) => ({...p, amount:Math.round((Number(p.amount) || 0) * 10000) / 10000, discount:{type:(p.discount || {}).type === 'amount' ? 'amount' : 'percent', value:Number((p.discount || {}).value) || 0},
   ...(p.vatRate == null || p.vatRate === '' ? {vatRate:undefined} : {vatRate:Number(p.vatRate) || 0}), depositPercent:p.depositPercent === '' ? '' : Number(p.depositPercent), count:p.count === '' ? '' : Number(p.count), lead:Number(p.lead) || 0,
   issue:p.issue.type === 'date' ? {type:'date', date:p.issue.date || ''} : {type:'signed'}, due:p.due.type === 'date' ? {type:'date', date:p.due.date || ''} : {type:p.due.type, days:Number(p.due.days) || 0},
   rows:p.schedule === 'custom' ? (p.rows || []).slice(0, planCount(p)).map(x => ({amount:x.amount === '' || x.amount == null ? '' : r2(x.amount), invoiceDate:x.invoiceDate || '', dueDate:x.dueDate || '',
@@ -407,12 +414,6 @@ const planOfShares = (list) => !(list || []).length ? newPaymentPlan()
   : list.length === 1 ? newPaymentPlan() : newPaymentPlan({paymentType:'installments', depositPercent:Number(list[0].percent) || '', count:list.length - 1});
 // An installment's invoice: issued on its invoice date once that's come (or recorded, before plans).
 const invoicedOn = (inst, today = ymdOf(new Date())) => inst.invoicedAt || (inst.invoiceDate && inst.invoiceDate <= today ? inst.invoiceDate : '');
-// The day a "Quote Signed" plan counts from: its quote's signing, else the record's latest signed quote.
-// A plan linked to a quote (made from it, or pulled from it — 2026-11-24) waits for that quote only.
-const quoteSignedOn = (quotes, s) => { const signed = (quotes || []).filter(q => q.status === 'signed' && q.signedAt);
-  const own = signed.find(q => q.id === s.quoteId); if(own) return dayOf(own.signedAt);
-  if(s.quoteId) return '';
-  return signed.filter(q => q.object === s.object && String(q.recordId) === String(s.recordId)).map(q => dayOf(q.signedAt)).sort().pop() || ''; };
 /* A plan's rows as it makes them now (`patch`: dated from a signing, cancelled) — a row kept keeps
    everything but its dates (payments, invoices, balances), and a dated one with something paid on
    it its dates too; a row the plan no longer makes (a cycle after a cancellation) stays only when
@@ -432,57 +433,70 @@ function refreshSchedule(s, patch = {}){
 const withSignedOn = (s, on) => refreshSchedule(s, {signedOn:on});
 // A subscription until cancelled: billed up to today and the next cycle (on every load, app.jsx).
 const rollSubscription = (s) => s && planOngoing(s.plan) && !s.archived ? refreshSchedule(s) : s;
-/* A quote signed (quotes.jsx): the plans waiting for it — on its record and set to Quote Signed — get
-   their dates, and the quote's own Payment Plan is made (once; with payment terms and a total), on
-   its record, dated from the signing — its invoices due by then are issued at
-   once (invoices.jsx). A quote saved before plans has no invoice dates: each payment is invoiced on
-   its due date. */
-/* A quote linked to a plan (`linkedPlanId` — the quote started from the plan, or the plan was pulled
-   from the quote; 2026-11-24): signing updates that plan instead — the signed quote's terms and money
-   as its next revision (revisePlan: what's paid stays), dated from the signing, its changed invoices
-   archived and issued again. A linked plan that can't take it (cancelled, or paid on with another
-   payment type) leaves the quote to make its own plan, as before. Since 2026-12-14 the linked plan
-   takes the quote's terms when it's sent (plansOnQuoteSent, `sentQuoteId`): signing then only dates
-   it — no revision, no other plan. A quote sent before then is still taken in on signing. */
-/* A quote sent (2026-12-14, Mohsin — ERP-863: "when it's sent"): a plan linked to it (`linkedPlanId`
-   — the plan pulled into the quote's Payment Plan step, or pulled from the quote) takes the quote's
-   terms and money as the quote goes out, not before — editing the draft changes nothing on the
-   record. It's the plan's next revision (revisePlan: what's paid stays), linked to the quote ("From
-   Q-…"), its changed invoices archived and issued again; Quote Signed reads Day N until the quote is
-   signed, which dates it (plansOnQuoteSigned). `sentQuoteId` keeps the quote it took, so Send Again
-   changes nothing. A plan that can't take it (cancelled, or paid on with another payment type) stays
-   as it is, and signing leaves the quote to make its own. */
+/* ── A quote's Payment Plan ── (2026-12-29, Mohsin: a plan is part of its quote; there is no adding or
+   editing one on a record.)
+   Sent (plansOnQuoteSent): the quote's plan is on its record's Accounting, linked to it. It isn't owed until
+   the client signs (`unsigned`, planOwed): its dates read Day N, and it counts in no figure of money owed,
+   due or forecast. A quote cloned from another (quoteFamily) changes that one's plan: its next revision
+   (revisePlan — what's paid stays), owed as it was before.
+   Signed (plansOnQuoteSigned): dated from that day, and owed. An older quote of the same family signed
+   after a newer one was sent: the plan is what was signed. An unsigned plan whose quote expired or was
+   deleted isn't listed while nothing is paid on it (planListed). `sentQuoteId`: the quote it was taken from,
+   so Send Again changes nothing. */
+const planOwed = (s) => !s.unsigned;
+/* What a plan's payments bill (2026-12-29): the quote is what bills the client, so each payment counts as
+   invoiced on the invoice issue date the quote gives it, once signed; split, what was paid on it (its
+   balance is a payment of its own). Cash Invoiced, Invoice to Cash and the Unpaid Payments report read it. */
+const planBilled = (s, today = ymdOf(new Date())) => (s.installments || []).flatMap(inst => { const got = installmentState(s, inst), first = (inst.payments || []).map(p => dayOf(p.paidOn)).sort()[0] || '';
+  const on = dayOf(inst.invoiceDate) || dayOf(inst.invoicedAt) || first, amount = got.balance || s.frozen || s.unsigned ? got.received : inst.amount;
+  return on && on <= today && amount > 0 ? [{inst, on, amount}] : []; });
+const planListed = (s, quotes) => { if(!s.unsigned || hasPayments(s)) return true; const q = (quotes || []).find(x => x.id === s.quoteId); return !!q && !quoteExpired(q); };
+// The plan a quote changes: its own, or that of the quote it was cloned from; not a cancelled subscription.
+const planOfQuote = (hub, quote) => { const ids = quoteFamily(hub.quotes, quote), links = [quote, ...(hub.quotes || []).filter(q => ids.includes(q.id))].map(q => q.linkedPlanId).filter(Boolean);
+  return (hub.accounting || []).filter(s => !s.cancelledOn && ((s.quoteId && ids.includes(s.quoteId)) || links.includes(s.id))).pop() || null; };
+const quoteTag = (q) => ({source:'quote', quoteId:q.id, quoteNumber:q.number, quoteTitle:q.title, sentQuoteId:q.id});
+const quotePlanTerms = (q) => q.payment ? planFromQuote(q) : {...quotePlanOf(q), ...quotePlanMoney(q), currency:quoteCurrency(q)};
+function putQuotePlan(hub, quote, s0, {signedOn = '', unsigned, by}){
+  const revised = s0 ? revisePlan(s0, quotePlanTerms(quote), {signedOn, ...(by ? {by} : {})}) : null;
+  const holder = hubRecord(hub, quote.object, quote.recordId);
+  if(!revised && (!holder || !(quoteTotal(quote) > 0))) return;
+  const {unsigned:_was, ...plan} = revised ? {...revised, ...quoteTag(quote)}
+    : {...scheduleFromQuote({...quote, ...(signedOn ? {status:'signed', signedAt:signedOn} : {})}, quote.object, holder), ...quoteTag(quote), id:acId('ps'), number:nextPlanNumber(hub.accounting), revision:1, createdAt:new Date(), createdBy:CURRENT_USER.name};
+  // Made anew, its payments take the plan's own id.
+  const next = {...plan, ...(unsigned ? {unsigned:true} : {}), ...(revised ? {} : {installments: plan.plan ? planSchedule(plan.plan, {id:plan.id, signedOn}) : plan.installments.map(x => x.dueDate && !x.invoiceDate ? {...x, invoiceDate:x.dueDate} : x)})};
+  hub.setAccounting(list => revised ? list.map(s => s.id === next.id ? next : s) : [...list, next]);
+  if(revised && hub.setInvoices) hub.setInvoices(list => archiveChangedInvoices(list, next));
+  hub.add(next.object, next.recordId, {type:'payment', action: revised ? 'Payment plan edited' : 'Payment plan created', detail:`${planTitle(next)}${revised ? ` · revision ${next.revision}` : ''} · from ${quote.number}`, source:'you', by:by || null});
+}
 function plansOnQuoteSent(hub, quote){
-  const s0 = quote.linkedPlanId && quote.payment ? (hub.accounting || []).find(s => s.id === quote.linkedPlanId) : null;
-  if(!s0 || s0.sentQuoteId === quote.id) return;
-  const revised = revisePlan(s0, planFromQuote(quote));
-  if(!revised) return;
-  const next = {...revised, source:'quote', quoteId:quote.id, quoteNumber:quote.number, quoteTitle:quote.title, sentQuoteId:quote.id};
-  hub.setAccounting(list => list.map(s => s.id === next.id ? next : s));
-  hub.setInvoices && hub.setInvoices(list => archiveChangedInvoices(list, next));
-  hub.add(next.object, next.recordId, {type:'payment', action:'Payment plan edited', detail:`${planTitle(next)} · revision ${next.revision} · from ${quote.number}`, source:'you', by:null});
+  const s0 = planOfQuote(hub, quote);
+  if(s0 && (s0.sentQuoteId === quote.id || s0.quoteId === quote.id)) return;
+  putQuotePlan(hub, quote, s0, {signedOn:(s0 && s0.signedOn) || '', unsigned: s0 ? !!s0.unsigned : true});
 }
 function plansOnQuoteSigned(hub, quote, signedAt){
-  const on = dayOf(signedAt), holder = hubRecord(hub, quote.object, quote.recordId), signedQuote = {...quote, status:'signed', signedAt};
-  const linkedPlan = quote.linkedPlanId && quote.payment ? (hub.accounting || []).find(s => s.id === quote.linkedPlanId) : null;
-  const taken = !!linkedPlan && linkedPlan.sentQuoteId === quote.id, linked0 = taken ? null : linkedPlan;
-  const plan1 = linked0 ? planFromQuote(signedQuote) : null;
-  const revised = linked0 ? revisePlan(linked0, plan1, {signedOn: plan1.issue.type === 'signed' ? on : '', by:'System'}) : null;
-  const linked = revised ? {...revised, source:'quote', quoteId:quote.id, quoteNumber:quote.number, quoteTitle:quote.title} : null;
-  const make = !taken && !linked && holder && (quote.payment || (quote.installments || []).length) && quoteTotal(quote) > 0 && !(hub.accounting || []).some(s => s.quoteId === quote.id && s.id !== quote.linkedPlanId);
-  const made = make ? scheduleFromQuote(signedQuote, quote.object, holder) : null;
-  const plan = made ? {...made, number:nextPlanNumber(hub.accounting), revision:1, createdAt:new Date(), createdBy:'System',
-    ...(made.plan ? {} : {installments:made.installments.map(x => x.dueDate && !x.invoiceDate ? {...x, invoiceDate:x.dueDate} : x)})} : null;
-  // Plans waiting for "Quote Signed" on its record are dated from it — not one linked to another quote.
-  hub.setAccounting(list => [...list.map(s => linked && s.id === linked.id ? linked : !s.plan || (s.plan.issue || {}).type === 'date' || s.signedOn || (s.quoteId && s.quoteId !== quote.id)
-    || !(s.quoteId === quote.id || (s.object === quote.object && String(s.recordId) === String(quote.recordId))) ? s : withSignedOn(s, on)),
-    ...(plan && !list.some(s => s.quoteId === quote.id) ? [plan] : [])]);
-  if(linked){
-    hub.setInvoices && hub.setInvoices(list => archiveChangedInvoices(list, linked));
-    hub.add(linked.object, linked.recordId, {type:'payment', action:'Payment plan edited', detail:`${planTitle(linked)} · revision ${linked.revision} · from ${quote.number}`, source:'you', by:'System'});
-  }
-  if(plan) hub.add(plan.object, plan.recordId, {type:'payment', action:'Payment plan created', detail:`${planTitle(plan)} · from ${quote.number}`, source:'you', by:'System'});
+  const on = dayOf(signedAt), s0 = planOfQuote(hub, quote), own = !!s0 && s0.quoteId === quote.id;
+  if(!own) putQuotePlan(hub, quote, s0, {signedOn:on, by:'System'});
+  // Its own plan is dated and owed; so are plans from before still waiting for a signature on its record.
+  hub.setAccounting(list => list.map(s => { if(own && s.id === s0.id){ const {unsigned:_u, ...x} = s; return x.plan ? withSignedOn(x, on) : {...x, signedOn:on}; }
+    return s.plan && !s.quoteId && (s.plan.issue || {}).type !== 'date' && !s.signedOn && s.object === quote.object && sameId(s.recordId, quote.recordId) ? withSignedOn(s, on) : s; }));
 }
+/* What's paid on the plan a clone changes, for the builder: a paid One-Time payment (`paid`; as an
+   Installment plan it's the deposit), else the payments with something paid on them (`locked`). */
+function keptOfPlan(s){
+  const first = (s.installments || [])[0], one = paymentTypeOf(s) === 'one-time' && hasPayments(s) ? first : null;
+  return {id:s.id, received:scheduleTotals(s).received + refundedOf(s), any:hasPayments(s), locked: one ? null : lockedOf(s),
+    paid: one ? {id:one.id, amount:installmentState(s, one).received, invoiceDate:dayOf(one.invoiceDate || one.invoicedAt) || '', dueDate:dayOf(one.dueDate) || ''} : undefined};
+}
+// Those payments as they stay in `plan`, by the end of their id ('-d', '-i2'): kept on the quote (`paidRows`), so its page shows them as they are.
+const keptRows = (plan, kept) => !kept || !kept.any ? undefined : kept.paid ? {[plan.paymentType === 'installments' ? '-d' : '-p']:{amount:kept.paid.amount, invoiceDate:kept.paid.invoiceDate, dueDate:kept.paid.dueDate}}
+  : Object.fromEntries(Object.entries(kept.locked || {}).map(([id, x]) => [id.slice(kept.id.length), {amount:x.amount, invoiceDate:x.invoiceDate, dueDate:x.dueDate}]));
+const rowsWithId = (rows, id) => rows && Object.fromEntries(Object.entries(rows).map(([k, v]) => [id + k, v]));
+// A paid One-Time payment turned into a deposit: the deposit is what was paid.
+const planWithKept = (plan, total, kept) => kept && kept.paid && plan.paymentType === 'installments' ? {...plan, depositBy:'amount', depositPercent: total > 0 ? kept.paid.amount / total * 100 : ''} : plan;
+// What's left has to fit: every payment above zero, together the Total (an edited schedule bills what's set on it).
+const keptFits = (plan, total, kept) => { if(!kept || !kept.any || plan.paymentType === 'recurring') return true;
+  const rows = planSchedule(plan, {id:'k', total, locked:rowsWithId(keptRows(plan, kept), 'k')});
+  return rows.every(x => x.amount > 0) && (plan.schedule === 'custom' && plan.paymentType === 'installments' || Math.abs(rows.reduce((a, x) => a + x.amount, 0) - total) < .01); };
 /* A plan's next revision (2026-11-24, out of RecordAccounting's edit so a signed linked quote can
    make one too): its payments are made by the new plan (planSchedule), except those with something
    paid on them, which stay as they are (with their balances); a payment kept through the edit keeps
@@ -556,6 +570,14 @@ function PaymentPlanTable({rows, currency, rule, ongoing}){
    the schedule shows its dates. `signedOffered` (2026-12-14, ERP-863): false leaves the signed option
    out — kept only while it's the plan's own value, so opening a plan never changes it. */
 const PT_W = 280, PT_H = 36;
+/* An amount or a percentage: the quick switch beside a discount and a deposit, the amount first (Mohsin, 2026-12-29). */
+const AmountOrPercent = ({value, currency, label, onPick}) => (
+  <div role="radiogroup" aria-label={`${label} type`} style={{display:'inline-flex', justifySelf:'start', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', height:PT_H, boxSizing:'border-box'}}>
+    {[['amount', currency], ['percent', '%']].map(([k, l]) => (
+      <button key={k} type="button" role="radio" aria-checked={value === k} onClick={()=>value !== k && onPick(k)}
+        style={{border:'none', cursor:'pointer', padding:'0 12px', fontSize:12.5, fontWeight:500, fontFamily:'inherit', background: value === k ? T.black : 'transparent', color: value === k ? '#fff' : T.gray600}}>{l}</button>
+    ))}
+  </div>);
 /* A discount's field (a quote's Discount and Referral Discount, a plan's Discount): its value, then % or
    an amount in `currency`; a percentage says what it takes off (`off`). Red while it's out of range (`ok`). */
 function DiscountControl({label, value, onChange, currency, ok = true, off}){
@@ -568,12 +590,7 @@ function DiscountControl({label, value, onChange, currency, ok = true, off}){
           style={{flex:1, minWidth:0, border:'none', outline:'none', fontSize:13, fontFamily:'inherit', color:T.attioText, background:'transparent', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/>
         {d.type !== 'amount' && <span style={affix}>%{Number(d.value) > 0 && off > 0 ? ` · ${fmtMoney(off, currency)}` : ''}</span>}
       </div>
-      <div role="radiogroup" aria-label={`${label} type`} style={{display:'inline-flex', justifySelf:'start', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden', height:PT_H, boxSizing:'border-box'}}>
-        {[['percent', '%'], ['amount', currency]].map(([k, l]) => (
-          <button key={k} type="button" role="radio" aria-checked={d.type === k} onClick={()=>onChange({...d, type:k})}
-            style={{border:'none', cursor:'pointer', padding:'0 12px', fontSize:12.5, fontWeight:500, fontFamily:'inherit', background: d.type === k ? T.black : 'transparent', color: d.type === k ? '#fff' : T.gray600}}>{l}</button>
-        ))}
-      </div>
+      <AmountOrPercent value={d.type === 'amount' ? 'amount' : 'percent'} currency={currency} label={label} onPick={(type)=>onChange({...d, type})}/>
     </div></Field>);
 }
 /* What it all comes to. `per`: a subscription's — "a month". */
@@ -591,11 +608,12 @@ const PayAmount = ({text, paid, tip, note}) => <span style={{display:'flex', ali
    signing or the plan's fixed date) or a Date. The field opens a menu — Day and Date, each opening
    its own panel beside it (a number of days; a month calendar), and Clear once something's set.
    `value` {day, date}; `onChange({day, date})` — one of them set, or both ''. */
+const NOT_DECIDED = 'Not decided yet';   // a date with nothing chosen, and the option that takes one back to it (Mohsin, 2026-12-29)
 const fmtDayOrDate = (v) => v && v.date ? fmtQuoteDate(v.date) : v && v.day !== '' && v.day != null ? `Day ${v.day}` : '';
 /* `min` {day, date} (2026-12-14, ERP-864): a payment due date never before its invoice issue date — a
    Day under the issue Day can't be set, the days before the issue Date are greyed; a value already
    before it shows red. A Day and a Date aren't compared (a Day is dated only once Day 0 is known). */
-function DayOrDateField({value, onChange, ariaLabel, min}){
+function DayOrDateField({value, onChange, ariaLabel, min, dateOnly, decided}){
   const [pos, setPos] = React.useState(null);           // the menu: {top, left, up}
   const [sub, setSub] = React.useState(null);           // 'day' | 'date': the panel open beside the menu
   const [days, setDays] = React.useState('');
@@ -641,18 +659,18 @@ function DayOrDateField({value, onChange, ariaLabel, min}){
       <button ref={ref} type="button" aria-label={ariaLabel} aria-haspopup="menu" aria-expanded={!!pos} onClick={()=>pos ? close() : open()}
         style={{...fieldInput, height:PT_H, boxSizing:'border-box', width:'100%', display:'flex', alignItems:'center', gap:8, cursor:'pointer', textAlign:'left',
           borderColor: before ? T.red : pos ? T.blue : T.borderStrong, color: shown ? T.attioText : T.gray400}}>
-        <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{shown || 'Not set'}</span>
+        <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>{shown || NOT_DECIDED}</span>
         <Icon name="calendar" size={14} color={T.gray600}/>
       </button>
       {pos && ReactDOM.createPortal(
         <div ref={menuRef} data-hof-floating="" style={{position:'fixed', zIndex:z, ...(pos.flip ? {right:pos.right, flexDirection:'row-reverse'} : {left:pos.left}),
           ...(pos.up ? {bottom:window.innerHeight - pos.top} : {top:pos.top}), display:'flex', alignItems: pos.up ? 'flex-end' : 'flex-start', gap:4}}>
           <div role="menu" aria-label={ariaLabel} style={{...floating, width:MENU_W, padding:6}}>
-            {item('day', 'Day')}{item('date', 'Date')}
-            {shown && <>
+            {!dateOnly && item('day', 'Day')}{item('date', 'Date')}
+            {!decided && <>
               <div style={{height:1, background:T.border, margin:'4px 0'}}/>
               <div role="menuitem" onMouseEnter={()=>setSub(null)} onClick={()=>{ onChange({day:'', date:''}); close(); }}
-                style={{padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}>Clear</div>
+                style={{display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:6, fontSize:13, color:T.attioText, cursor:'pointer'}}><span style={{flex:1}}>{NOT_DECIDED}</span>{!shown && <Icon name="check" size={13} color={T.blue}/>}</div>
             </>}
           </div>
           {sub === 'day' && (
@@ -678,13 +696,31 @@ function DayOrDateField({value, onChange, ariaLabel, min}){
     </div>
   );
 }
+/* An installment's amount in the schedule: what it comes to, until one is typed (emptied: shared evenly again). */
+function ScheduleAmount({value, onChange, currency, label}){
+  const [text, setText] = React.useState(null);
+  return <div style={{display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:'0 10px', height:PT_H, boxSizing:'border-box', background:'#fff', minWidth:0}}>
+    <span style={{fontSize:12, color:T.attioMuted}}>{currency}</span>
+    <input value={text != null ? text : value > 0 ? String(value) : ''} onFocus={()=>setText(value > 0 ? String(value) : '')} onBlur={()=>setText(null)} inputMode="decimal" placeholder="0" aria-label={label}
+      onChange={e=>{ const v = e.target.value.replace(/[^0-9.]/g, ''); setText(v); onChange(v); }}
+      style={{flex:1, minWidth:0, border:'none', outline:'none', fontSize:13, fontFamily:'inherit', color:T.attioText, background:'transparent', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/></div>;
+}
+/* A plan's schedule open for editing, as a quote has it: the dates it had kept as Days or dates, its amounts its own only where they were set. */
+const openSchedule = (plan, total) => paymentTypeOf(plan) !== 'installments' || (plan.schedule === 'custom' && plan.rowDates === 'own') ? {...plan, fit:true, ...(planCount(plan) ? {} : {schedule:'custom', rowDates:'own', rows:[]})}
+  : {...plan, fit:true, schedule:'custom', rowDates:'own', rows:planSchedule(plan, {total}).slice(1).map((x, i) => { const o = plan.schedule === 'custom' && (plan.rows || [])[i] || {}, day = (t) => { const m = /^Day (-?\d+)$/.exec(t || ''); return m ? Number(m[1]) : ''; };
+      return {...(o.name ? {name:o.name} : {}), amount:o.amount ?? '', invoiceDate:x.invoiceDate || '', dueDate:x.dueDate || '', invoiceDay: x.invoiceDate ? '' : day(x.invoiceTentative), dueDay: x.dueDate ? '' : day(x.tentative)}; })};
 /* The order (2026-12-25, Mohsin: "more logical UX wise"): what kind of plan it is (`head` — what it starts
    from — then Payment Type; a subscription's frequency and duration), what it comes to (Amount, Discount,
-   VAT, Total — a quote's own as `amountFields`), when it's paid, then the schedule all that makes. */
-function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quote Signed', signedOffered = true, paid, signedOn, locked, scheduleId, head, amountFields}){
+   VAT, Total — a quote's own as `amountFields`), when it's paid, then the schedule all that makes.
+   `fromSigning` (a quote's, 2026-12-29): the first payment's invoice is always the day it's signed. Every date is
+   set in the Schedule, open for editing from the start: an installment's "Not decided yet" until a Day or a Date is given;
+   its amount is an even share until one is typed. An amount typed on a payment (the deposit too): the installments
+   nobody typed take the rest; with none left, or no room, the quote's full amount follows — `onTotal(total, plan)` —,
+   so the payments always come to it and nobody has to count. The quote's Total stands at the foot of the page. */
+function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quote Signed', signedOffered = true, paid, signedOn, locked, scheduleId, head, amountFields, fromSigning, onTotal}){
   const set = (p) => onChange({...plan, ...p}), type = paymentTypeOf(plan), inQuote = total != null;
   const money = planMoney(plan), amount = Number(inQuote ? total : money.total) || 0, cur = currency || plan.currency, unit = RECURRING_UNIT[plan.frequency] || 'Month';
-  const divider = <div style={{borderTop:`1px solid ${T.border}`, margin:'10px -20px 6px'}}/>;
+  const divider = <div style={{borderTop:`1px solid ${T.border}`, margin: fromSigning ? '12px 0 8px' : '10px -20px 6px'}}/>;
   const control = {...fieldControl, height:PT_H, boxSizing:'border-box'}, dateInput = {...fieldInput, height:PT_H, boxSizing:'border-box'};
   const box = {display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:'0 10px', height:PT_H, boxSizing:'border-box', background:'#fff', minWidth:0};
   const bare = {flex:1, minWidth:0, border:'none', outline:'none', fontSize:13, fontFamily:'inherit', color:T.attioText, background:'transparent', textAlign:'right', fontVariantNumeric:'tabular-nums'};
@@ -716,16 +752,20 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
   // The deposit: a fixed amount or a percentage of the total, the other worked out beside it.
   const pct = Number(plan.depositPercent) || 0, depositAmount = r2(amount * pct / 100), byAmount = plan.depositBy === 'amount';
   const [typed, setTyped] = React.useState(null);   // the amount as it's typed, kept exactly
+  // A fixed deposit stays the amount it is when the total changes (its share is worked out again).
+  const fixedDeposit = React.useRef(null); if(typed != null) fixedDeposit.current = typed; else if(fixedDeposit.current == null && byAmount && plan.depositPercent !== '' && amount > 0) fixedDeposit.current = String(depositAmount);
+  React.useEffect(() => { const d = fixedDeposit.current; if(!byAmount || d == null || paid || lockedAny || type !== 'installments') return;
+    const share = d === '' || !(amount > 0) ? '' : Number(d) / amount * 100; if(share !== plan.depositPercent) set({depositPercent:share}); }, [amount, byAmount, type]);
   const depositInput = byAmount
-    ? num(typed != null ? typed : plan.depositPercent === '' ? '' : String(depositAmount), (v)=>{ setTyped(v); set({depositPercent: v === '' || !(amount > 0) ? '' : Number(v) / amount * 100}); }, 'Deposit amount', cur, plan.depositPercent === '' ? '' : `${Math.round(pct * 100) / 100}%`, true)
-    : num(plan.depositPercent === '' ? '' : String(Math.round(pct * 10000) / 10000), (v)=>set({depositPercent:v}), 'Deposit percentage', null, `%${plan.depositPercent === '' ? '' : ` · ${fmtMoney(depositAmount, cur)}`}`, true);
+    ? num(typed != null ? typed : plan.depositPercent === '' ? '' : String(depositAmount), (v)=>{ setTyped(v); if(fromSigning && rows.length) return pay('d', v); set({depositPercent: v === '' || !(amount > 0) ? '' : Number(v) / amount * 100}); }, 'Deposit amount', cur, null, true)
+    : num(plan.depositPercent === '' ? '' : String(Math.round(pct * 10000) / 10000), (v)=>fromSigning && rows.length ? pay('p', v) : set({depositPercent:v}), 'Deposit percentage', null, `%${plan.depositPercent === '' ? '' : ` · ${fmtMoney(depositAmount, cur)}`}`, true);
   const ready = planOk({...plan, schedule: plan.schedule === 'custom' ? 'every30' : plan.schedule}, total);
-  const rows = type !== 'one-time' && ready ? planSchedule(plan, {id:scheduleId, total, signedOn, preview:3, locked}) : [];
+  const rows = (fromSigning && type !== 'recurring' ? type === 'one-time' ? amount > 0 : planCount(plan) > 0 : type !== 'one-time' && ready) ? planSchedule(plan, {id:scheduleId, total, signedOn, preview:3, locked}) : [];
   // An installment before a paid one stays (the paid one keeps its place).
   const lastLocked = rows.reduce((m, x, i) => x.locked ? i : m, 0), depositFixed = !!paid || !!(rows[0] && rows[0].locked);
-  const custom = type === 'installments' && plan.schedule === 'custom';
+  const custom = type === 'installments' && plan.schedule === 'custom', open = !!fromSigning && type !== 'recurring';
   // Edit: the schedule as it stands, each installment's amount set on its row (its dates the 30-day ones until changed).
-  const [editOn, setEditing] = React.useState(false), editing = editOn && custom;
+  const [editOn, setEditing] = React.useState(false), editing = open || (editOn && custom);
   /* Each installment's dates as the schedule has them now (2026-11-24): a date once the plan is
      dated, else its Day — each one can be changed or cleared. Edited before (no `rowDates`): the
      same, so nothing moves. */
@@ -736,6 +776,25 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
   const setRow = (k, p) => set({rows:own().map((o, i) => i === k ? {...o, ...p} : o)});
   const addRow = () => set({count:planCount(plan) + 1, rows:[...own(), {amount:'', invoiceDate:'', dueDate:'', invoiceDay:'', dueDay:''}]});
   const deleteRow = (k) => set({count:planCount(plan) - 1, rows:own().filter((_, i) => i !== k)});
+  // An amount typed on a payment: 'd' the deposit, 'p' its percentage, else the installment's number. Worked out from how
+  // things stood when the typing began (`began`), so every key lands on the same rule.
+  const began = React.useRef(null), stop = () => { began.current = null; };
+  const pay = (k, v) => {
+    const s = began.current && began.current.k === k ? began.current : (began.current = {k, total:amount, amounts:rows.map(x => x.amount), free:rows.map((x, i) => i > 0 && !x.locked && ['', undefined, null].includes(((plan.rows || [])[i - 1] || {}).amount))});
+    const val = Number(v) || 0, dep = s.amounts[0], sum = (f) => s.amounts.reduce((a, x, i) => i > 0 && f(i) ? a + x : a, 0), byPct = !byAmount && !depositFixed, onDep = k === 'd' || k === 'p';
+    const free = s.free.some((f, i) => f && i !== k), others = sum(i => i !== k), typedOthers = sum(i => i !== k && !s.free[i]);
+    let total = s.total;
+    if(v !== '' && onDep){ if(!(free && s.total - (k === 'd' ? val : s.total * val / 100) - typedOthers > 0) && others > 0) total = k === 'd' ? val + others : val < 100 ? others / (1 - val / 100) : s.total; }
+    else if(v !== '' && !(free && s.total - dep - typedOthers - val > 0)) total = byPct && pct < 100 ? (val + others) / (1 - pct / 100) : dep + val + others;
+    total = r2(total);
+    const next = {...plan, fit:true, rows:own().map((o, i) => i + 1 === k ? {...o, amount:v} : s.free[i + 1] || (rows[i + 1] || {}).locked ? o : {...o, amount:String(s.amounts[i + 1])}),
+      ...(k === 'p' ? {depositPercent:v} : k === 'd' ? {depositBy:'amount', depositPercent: v === '' || !(total > 0) ? '' : val / total * 100} : byAmount && !depositFixed && total > 0 ? {depositPercent:dep / total * 100} : {})};
+    if(onTotal && total !== r2(amount)) onTotal(total, next); else onChange(next);
+  };
+  const installmentsField = F('Installments', num(plan.count, (v)=>{ set({count:v, ...(open ? {schedule:'custom', rowDates:'own'} : {})}); custom && setEditing(true); }, 'Number of installments'));
+  // The first payment's due date, a Day or a Date (none: the day it's signed).
+  const firstDue = (x) => <DayOrDateField decided value={due.type === 'date' ? {day:'', date:due.date || ''} : {day:Number(due.days) || 0, date:''}} ariaLabel={`${x.description} payment due date`}
+    onChange={(d)=>set({due: d.date ? {type:'date', date:d.date} : {type:'days', days:d.day === '' ? 0 : d.day}})}/>;
   return (<>
     {stack(<>
       {head}
@@ -762,24 +821,25 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
       {F('VAT', num(plan.vatRate, (v)=>set({vatRate:v}), 'VAT percentage', null, `%${money.vat > 0 ? ` · ${fmtMoney(money.vat, cur)}` : ''}`, true), null, false)}
       <PlanTotalRow total={money.total} currency={cur} per={type === 'recurring' ? `a ${unit.toLowerCase()}` : null}/>
     </>)}
-    {type !== 'installments' && <>
+    {type !== 'installments' && !open && <>
       {divider}
       {stack(paidOneTime ? <>{F('Invoice Issue Date', fixed(fmtQuoteDate(paid.invoiceDate) || '—'), null, false)}{F('Due Date', fixed(fmtQuoteDate(paid.dueDate) || '—'), null, false)}</>
-        : <>{issueField('Invoice Issue Date')}{dueField('Due Date')}</>)}
+        : <>{!fromSigning && issueField('Invoice Issue Date')}{dueField('Due Date')}</>)}
     </>}
     {type === 'installments' && <>
       {divider}
       {stack(<>
         {/* Paid (a paid One-Time payment, or anything paid on it): the deposit as it is, its dates in the schedule. */}
         {depositFixed ? F('Deposit', fixed(fmtMoney(paid ? paid.amount : rows[0].amount, cur), paid ? 'paid' : locked[rows[0].id].status), null, false) : <>
-          {F('Deposit', depositInput, pick(byAmount ? 'amount' : 'percent', [{value:'amount', label:'Fixed Amount'}, {value:'percent', label:'Percentage of Total'}], (v)=>{ setTyped(null); set({depositBy:v}); }, 'Deposit type'))}
-          {issueField('Invoice Issue Date')}
-          {dueField('Due Date')}
+          {F('Deposit', <div onBlur={stop}>{depositInput}</div>, <AmountOrPercent value={byAmount ? 'amount' : 'percent'} currency={cur} label="Deposit" onPick={(v)=>{ setTyped(null); fixedDeposit.current = null; set({depositBy:v}); }}/>)}
+          {!fromSigning && issueField('Invoice Issue Date')}
+          {!open && dueField('Due Date')}
         </>}
+        {open && installmentsField}
       </>)}
-      {divider}
-      {stack(<>
-        {F('Installments', num(plan.count, (v)=>{ set({count:v}); custom && setEditing(true); }, 'Number of installments'))}
+      {!open && divider}
+      {!open && stack(<>
+        {installmentsField}
         {timingField}
       </>)}
     </>}
@@ -790,7 +850,7 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
         {type === 'installments' && !editing && <button type="button" onClick={edit} aria-label="Edit Schedule" data-tip="Edit Schedule" style={TOOL_ICON_BUTTON}><Icon name="edit" size={14} color={T.gray600}/></button>}
       </div>
       {editing ? (<>
-        <div style={PLAN_TABLE}>
+        <div style={PLAN_TABLE} onBlur={stop}>
           <div style={{...PLAN_GRID(true), height:36, background:T.headerBg}}><PlanHeads/><span/></div>
           {rows.map((x, i) => { const line = {...PLAN_GRID(true), minHeight:48, borderTop:`1px solid ${T.attioLine}`}; return x.locked ? (
             <div key={x.id} style={line}>
@@ -804,14 +864,15 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
                 : <input value={((plan.rows || [])[i - 1] || {}).name ?? ''} onChange={e=>setRow(i - 1, {name:e.target.value})} placeholder={`Installment ${i}`} aria-label={`Installment ${i} name`}
                     style={{...fieldInput, height:PT_H, boxSizing:'border-box', minWidth:0}}/>}
               {/* The deposit's dates are the plan's; an installment's: empty, a Day or a Date (DayOrDateField). */}
-              {i === 0 ? date(issue.type === 'date' ? issue.date : x.invoiceDate, (v)=>set({issue:{type:'date', date:v}}), `${x.description} invoice issue date`, x.invoiceTentative)
+              {i === 0 ? fromSigning ? <span style={PLAN_LINE}>{fmtQuoteDate(x.invoiceDate) || x.invoiceTentative}</span> : date(issue.type === 'date' ? issue.date : x.invoiceDate, (v)=>set({issue:{type:'date', date:v}}), `${x.description} invoice issue date`, x.invoiceTentative)
                 : (o => <DayOrDateField value={{day:o.invoiceDay ?? '', date:o.invoiceDate || ''}} onChange={(d)=>setRow(i - 1, {invoiceDay:d.day, invoiceDate:d.date})} ariaLabel={`${x.description} invoice issue date`}/>)((plan.rows || [])[i - 1] || {})}
-              {i === 0 ? date(due.type === 'date' ? due.date : x.dueDate, (v)=>set({due:{type:'date', date:v}}), `${x.description} payment due date`, x.tentative, issue.type === 'date' ? issue.date : x.invoiceDate)
+              {i === 0 ? open ? firstDue(x) : date(due.type === 'date' ? due.date : x.dueDate, (v)=>set({due:{type:'date', date:v}}), `${x.description} payment due date`, x.tentative, issue.type === 'date' ? issue.date : x.invoiceDate)
                 : (o => <DayOrDateField value={{day:o.dueDay ?? '', date:o.dueDate || ''}} onChange={(d)=>setRow(i - 1, {dueDay:d.day, dueDate:d.date})} ariaLabel={`${x.description} payment due date`}
                     min={{day:o.invoiceDay ?? '', date:o.invoiceDate || ''}}/>)((plan.rows || [])[i - 1] || {})}
               {i === 0
-                ? paid ? <PayAmount text={fmtMoney(x.amount, cur)} paid/>
-                  : num(typed != null && byAmount ? typed : String(x.amount), (v)=>{ setTyped(v); set({depositBy:'amount', depositPercent: v === '' || !(amount > 0) ? '' : Number(v) / amount * 100}); }, 'Deposit amount', cur, null, true)
+                ? type === 'one-time' ? <PayAmount text={fmtMoney(x.amount, cur)}/> : paid ? <PayAmount text={fmtMoney(x.amount, cur)} paid/>
+                  : num(typed != null && byAmount ? typed : String(x.amount), (v)=>{ setTyped(v); if(open) return pay('d', v); set({depositBy:'amount', depositPercent: v === '' || !(amount > 0) ? '' : Number(v) / amount * 100}); }, 'Deposit amount', cur, null, true)
+                : open ? <ScheduleAmount value={x.amount} currency={cur} label={`${x.description} amount`} onChange={(v)=>pay(i, v)}/>
                 : num(((plan.rows || [])[i - 1] || {}).amount ?? (x.amount ? String(x.amount) : ''), (v)=>setRow(i - 1, {amount:v}), `${x.description} amount`, cur, null, true)}
               {/* The deposit stays; an installment can go while one is left (not one before a paid one). */}
               {i > 0 && i > lastLocked && rows.length > 2 ? <button type="button" data-tip={`Delete ${x.description}`} aria-label={`Delete ${x.description}`} onClick={()=>deleteRow(i - 1)}
@@ -819,12 +880,12 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
             </div>
           ); })}
         </div>
-          {planCount(plan) < PLAN_MAX_COUNT && <button type="button" onClick={addRow}
+          {type === 'installments' && planCount(plan) < PLAN_MAX_COUNT && <button type="button" onClick={addRow}
             style={{alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:6, border:'none', background:'transparent', padding:'10px 0 0', fontSize:13, fontWeight:500, color:T.attioText, cursor:'pointer', fontFamily:'inherit'}}>
             <Icon name="plus" size={13} color={T.gray600}/> Add Installment</button>}
         </>
       ) : <PlanScheduleTable rows={rows} currency={cur} ongoing={planOngoing(plan)} locked={locked} paid={!!paid}/>}
-      {/* Payments that don't come to the Total (amounts changed, or what's paid keeping its own): what they come to, and by how much. */}
+      {/* Payments that can't come to the Total (what's paid keeping its own; a document's plan, its amounts changed): what they come to, and by how much. */}
       {(() => { const sum = r2(rows.reduce((a, x) => a + (Number(x.amount) || 0), 0)), gap = r2(sum - amount); return type === 'installments' && gap !== 0 && (
         <div style={{display:'flex', justifyContent:'flex-end', alignItems:'baseline', gap:10, padding:`10px ${editing ? 52 : 40}px 0 0`, fontSize:13, fontVariantNumeric:'tabular-nums'}}>
           <span style={{color:'#B54708'}}>{fmtMoney(Math.abs(gap), cur)} {gap > 0 ? 'over' : 'short'}</span>
@@ -859,21 +920,10 @@ function PlanScheduleTable({rows, currency, ongoing, locked, paid}){
    Save and Freeze. An existing plan: Freeze Plan / Unfreeze Plan at the top (`frozen`, `onFreeze`),
    at once. `locked` / `scheduleId` / `signedOn`: PaymentTermsFields'. `heading` / `zIndex` /
    `signedLabel`: Documents' Add Payment Plan, over its builder. */
-/* `quotes` (Add Payment Plan, 2026-11-24): the quotes it can be pulled from — picking one fills the
-   plan with the quote's terms and money (planFromQuote) and links the two (`onSave(plan, {freeze,
-   quoteId})`): signing that quote then updates this plan. */
-/* `signedNeedsQuote` (2026-12-14, ERP-863 — a record's Accounting): Quote Signed is offered only while
-   the plan is linked to a sent quote — `linkedSent` (its own link, on an edit) or a sent quote pulled
-   here; with no quote, or a draft one, the issue date is a Fixed Date (a draft's Quote Signed becomes
-   one, the date to set). Documents and the quote builder offer theirs always. */
-function PaymentStructurePanel({initial, onCancel, onSave, heading, zIndex, signedLabel, signedOn, locked, scheduleId, isNew, frozen, onFreeze, quotes, signedNeedsQuote, linkedSent}){
+// Documents' Add Payment Plan (a quote's plan is set in its own builder).
+function PaymentStructurePanel({initial, onCancel, onSave, heading, zIndex, signedLabel, signedOn, locked, scheduleId, isNew}){
   const paid = initial && initial.paid;
   const [plan, setPlan] = React.useState(() => newPaymentPlan(initial ? (({paid: _, ...p}) => p)(initial) : undefined));
-  const [quoteId, setQuoteId] = React.useState('');
-  const pulled = quoteId ? (quotes || []).find(x => x.id === quoteId) : null;
-  const signedOffered = !signedNeedsQuote || !!linkedSent || !!(pulled && pulled.status === 'sent');
-  const pullQuote = (id) => { const q = (quotes || []).find(x => x.id === id); if(!q) return; setQuoteId(id);
-    const p = planFromQuote(q); setPlan(signedNeedsQuote && q.status !== 'sent' && (p.issue || {}).type !== 'date' ? {...p, issue:{type:'date', date:''}} : p); };
   // A paid One-Time payment as the deposit: its amount, the total more than it.
   const net = planMoney(plan).total;
   const view = paid && plan.paymentType === 'installments' ? {...plan, depositBy:'amount', depositPercent: net > 0 ? paid.amount / net * 100 : ''} : plan;
@@ -884,20 +934,15 @@ function PaymentStructurePanel({initial, onCancel, onSave, heading, zIndex, sign
     && (!locked || !Object.keys(locked).length || view.paymentType !== 'installments' || view.schedule === 'custom' || fits());
   // Saved untouched, an existing plan stays exactly as it is (a quote's stay the quote's, invoices and all).
   const opened = React.useRef(JSON.stringify(plan)).current;
-  const save = (freeze) => ok && (!isNew && JSON.stringify(plan) === opened ? onCancel() : onSave(def(), {freeze, quoteId:quoteId || undefined}));
+  const save = (freeze) => ok && (!isNew && JSON.stringify(plan) === opened ? onCancel() : onSave(def(), {freeze}));
   return (
     <CreatePanelFrame title={heading || (isNew ? 'Add Payment Plan' : 'Edit Payment Plan')} onClose={onCancel} placement="fixed" width={panelWidth(760)} zIndex={zIndex}
-      headerActions={onFreeze && <button type="button" onClick={onFreeze} style={{...btnSecondarySm, display:'inline-flex', alignItems:'center', gap:6}}>
-        <Icon name={frozen ? 'unfreeze' : 'freeze'} size={13} color={T.gray600}/>{frozen ? 'Unfreeze Plan' : 'Freeze Plan'}</button>}
       actions={<>
         <StSecondary label="Cancel" onClick={onCancel}/>
         {isNew && <StSecondary label="Save and Freeze" disabled={!ok} onClick={()=>save(true)}/>}
         <StCta label="Save" disabled={!ok} onClick={()=>save(false)}/>
       </>}>
-      <PaymentTermsFields plan={view} onChange={setPlan} signedLabel={signedLabel} signedOffered={signedOffered} paid={paid} signedOn={signedOn} locked={locked} scheduleId={scheduleId}
-        head={isNew && (quotes || []).length > 0 && <Field label="Quote" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
-          <Dropdown value={quoteId} placeholder="Select quote" ariaLabel="Quote" controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}}
-            options={quotes.map(q => ({value:q.id, label:`${q.number} · ${q.title} · ${fmtMoney(quoteTotal(q), quoteCurrency(q))}`}))} onChange={pullQuote}/><span/></div></Field>}/>
+      <PaymentTermsFields plan={view} onChange={setPlan} signedLabel={signedLabel} paid={paid} signedOn={signedOn} locked={locked} scheduleId={scheduleId}/>
     </CreatePanelFrame>
   );
 }
@@ -910,6 +955,44 @@ function CancelSubscriptionModal({onCancel, onSave}){
     <StModal title="Cancel Subscription" primary="Cancel Subscription" canSubmit={ok} width={424} onCancel={onCancel} onSubmit={()=>ok && onSave(on)}>
       <div><label style={fieldLabel}>Cancellation Date<Req/></label><DateField required value={on} onChange={setOn} ariaLabel="Cancellation date"/></div>
     </StModal>, document.body);
+}
+
+/* ── Edit Payment Plan ── (2026-12-29, Mohsin: "you can edit your payment plan pulled from quote and change their
+   installment invoice issue date. Based on that, invoice will be issued.") A signed plan's installments: when each
+   one's invoice goes out and when it's due; its amounts are its quote's. A date in the past can't be picked; none:
+   nothing goes out. Fixed: the deposit, what's paid on, and the issue date of an invoice already sent. */
+const planDateRows = (s) => (s.installments || []).filter(x => !x.parentId);
+const canEditDates = (s, x) => isScheduledPayment(s, x) && !x.parentId && !(x.payments || []).length;
+const hasEditableDates = (s) => paymentTypeOf(s) === 'installments' && planDateRows(s).some(x => canEditDates(s, x));
+function EditPlanModal({schedule, invoices, onCancel, onSave}){
+  const cur = scheduleCurrency(schedule), today = ymdOf(new Date()), rows = planDateRows(schedule);
+  const from = React.useMemo(() => Object.fromEntries(rows.map(x => [x.id, {invoiceDate:dayOf(x.invoiceDate) || '', dueDate:dayOf(x.dueDate) || ''}])), []);
+  const [v, setV] = React.useState(from), set = (id, p) => setV(d => ({...d, [id]:{...d[id], ...p}}));
+  const sentOf = (x) => currentInvoiceOf(invoices, schedule.id, x.id), open = rows.filter(x => canEditDates(schedule, x));
+  const issueOk = (x) => { const d = v[x.id].invoiceDate; return !d || d === from[x.id].invoiceDate || d >= today; }, dueOk = (x) => { const {invoiceDate:i, dueDate:d} = v[x.id]; return !i || !d || d >= i; };
+  const changed = open.some(x => v[x.id].invoiceDate !== from[x.id].invoiceDate || v[x.id].dueDate !== from[x.id].dueDate), ok = changed && open.every(x => issueOk(x) && dueOk(x));
+  const grid = {display:'grid', gridTemplateColumns:'minmax(100px, 1fr) 160px 160px 116px', gap:12, alignItems:'center'}, text = (t) => <span style={{fontSize:13, color:T.attioMuted, padding:'0 10px'}}>{t}</span>;
+  return ReactDOM.createPortal(
+    <StModal title="Edit Payment Plan" primary="Save Changes" canSubmit={ok} width={640} onCancel={onCancel} onSubmit={()=>ok && onSave(v)}>
+      <div style={{display:'flex', flexDirection:'column', maxHeight:'min(60vh, 520px)', overflow:'auto'}}>
+        <div style={{...grid, paddingBottom:8}}><span style={PLAN_HEAD}>Payment</span><span style={PLAN_HEAD}>Invoice Issue Date</span><span style={PLAN_HEAD}>Due Date</span><span style={{...PLAN_HEAD, textAlign:'right', paddingRight:24}}>Amount</span></div>
+        {rows.map(x => { const edit = canEditDates(schedule, x), d = v[x.id], sent = edit && sentOf(x); return (
+          <div key={x.id} style={{...grid, minHeight:48, borderTop:`1px solid ${T.attioLine}`}}>
+            <span style={PLAN_LINE} title={x.description}>{x.description}</span>
+            {edit && !sent ? <DayOrDateField dateOnly value={{day:'', date:d.invoiceDate}} onChange={(t)=>set(x.id, {invoiceDate:t.date || ''})} min={{date:today}} ariaLabel={`${x.description} invoice issue date`}/>
+              : text(fmtQuoteDate((sent && sent.issueDate) || d.invoiceDate) || NOT_DECIDED)}
+            {edit ? <DayOrDateField dateOnly value={{day:'', date:d.dueDate}} onChange={(t)=>set(x.id, {dueDate:t.date || ''})} min={d.invoiceDate ? {date:d.invoiceDate} : undefined} ariaLabel={`${x.description} due date`}/> : text(fmtQuoteDate(d.dueDate) || NOT_DECIDED)}
+            <PayAmount text={fmtMoney(x.amount, cur)} paid={installmentState(schedule, x).status === 'paid'}/>
+          </div>); })}
+      </div>
+    </StModal>, document.body);
+}
+/* The plan with those dates: its next revision (revisePlan — what's paid stays), every amount as it was. */
+function planWithDates(s, dates){
+  const tops = planDateRows(s), plan = openSchedule(planOf(s), s.total);
+  const rows = tops.slice(1).map((x, i) => { const d = dates[x.id] || {invoiceDate:dayOf(x.invoiceDate) || '', dueDate:dayOf(x.dueDate) || ''};
+    return {...((plan.rows || [])[i] || {}), ...(x.description !== `Installment ${i + 1}` ? {name:x.description} : {}), amount:x.amount, invoiceDate:d.invoiceDate, dueDate:d.dueDate, invoiceDay:'', dueDay:''}; });
+  return revisePlan(s, {...plan, schedule:'custom', rowDates:'own', rows}, {signedOn:s.signedOn || ''});
 }
 
 /* ── Update an installment's status: Paid or Partially Paid, with the payment and its evidence
@@ -1097,16 +1180,18 @@ function PaymentVerificationModal({inst, refund, currency, onClose}){
 const PLAN_COLS = 'minmax(0, 1fr) 122px 100px 132px 112px';
 const PLAN_CSS = `.hof-plan{container-type:inline-size}.hof-plan .hof-plan-narrow{display:none}
   @container (max-width:640px){.hof-plan-row{grid-template-columns:minmax(0,1fr) 106px 88px 118px 28px!important;gap:8px!important}
-    .hof-plan .hof-plan-wide{display:none!important}.hof-plan .hof-plan-narrow{display:inline-flex}}`;
+    .hof-plan .hof-plan-wide{display:none!important}.hof-plan .hof-plan-narrow{display:inline-flex}}
+  @container (max-width:520px){.hof-plan-row{grid-template-columns:minmax(80px,1fr) 98px 82px 104px 22px!important;gap:6px!important;padding:0 12px!important}}
+  @container (max-width:430px){.hof-plan-row{min-width:430px;box-sizing:border-box}}`;
 // A payment's refunds, in the order they were recorded; Refund on its row while something's left to give back.
 const refundsOf = (schedule, inst) => (schedule.refunds || []).filter(x => x.instId === inst.id);
 // A payment's invoice and due dates as the table shows them: the date, else Day N, else —; saved before plans, the invoice it had.
 const invoiceCell = (inst) => fmtQuoteDate(inst.invoiceDate || inst.invoicedAt) || inst.invoiceTentative || '—';
 const dueCell = (inst) => fmtQuoteDate(inst.dueDate) || inst.tentative || '—';
-// A payment's invoice: its number, opening it; not issued yet: Scheduled, opening its preview (ERP-865); none due: —.
+// A payment's invoice: its number, opening it.
 const InvoiceLink = ({invoice, onOpen, tip}) => invoice
   ? <button type="button" onClick={()=>onOpen(invoice)} data-tip={tip || INVOICE_STATUS[invoiceStatusOf(invoice)].label}
-      className={LINK_CLASS} style={{...formTextAction, fontSize:'inherit', fontWeight:400, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', padding:0}}>{invoice.number || 'Scheduled'}</button>
+      className={LINK_CLASS} style={{...formTextAction, fontSize:'inherit', fontWeight:400, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', padding:0}}>{invoice.number}</button>
   : <span style={{color:T.attioMuted}}>—</span>;
 // What a plan came from, a button that opens it: its quote or document (greyed if it was deleted), or the
 // record it was added to. `self`: the record whose page this is — named, not a link.
@@ -1117,15 +1202,13 @@ function PlanSource({icon, label, tip, target, onOpen, self}){
     <Icon name={icon} size={14} color={T.gray600} style={{flexShrink:0}}/><span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{label}</span></button>;
 }
 // `canEdit`: edit the plan and record payments (Payment Plans → Edit); a frozen plan takes no payments. `canRefund`: Refund Payments.
-function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefund, invoices, owner, onOpenRecord, quote, doc, onPay, onView, onEdit, onOpenQuote, onOpenDocument, onCancelSubscription, onOpenInvoice}){
+function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefund, invoices, owner, onOpenRecord, quote, doc, onPay, onView, onEdit, onFreeze, onOpenQuote, onOpenDocument, onCancelSubscription, onOpenInvoice}){
   const t = scheduleTotals(schedule), type = paymentTypeOf(schedule), oneTime = type === 'one-time', frozen = !!schedule.frozen;
   const [showArchived, setShowArchived] = React.useState(false);
   const ownerIsOpen = useIsOpenRecord(owner && owner.object, owner && owner.record && owner.record.id);
-  const hub = useRecordHub();
   const mine = planInvoices(invoices, schedule.id), archived = mine.filter(v => v.status === 'archived');
-  // Its invoice, else — not issued yet — the scheduled one (ERP-865: "Scheduled", opened as a preview).
-  const invoiceOf = (inst) => mine.find(v => v.instId === inst.id && v.status !== 'archived')
-    || (inst.id && isScheduledPayment(schedule, inst, invoices) ? scheduledInvoiceOf(hub, schedule, inst) : null);
+  // Its invoice: sent on its date (an installment, a subscription's), else once the payment is confirmed.
+  const invoiceOf = (inst) => mine.find(v => v.instId === inst.id && v.status !== 'archived') || null;
   const cur = scheduleCurrency(schedule), left = t.outstanding > 0;
   const canPay = canEdit && !frozen;
   // The payment to look at now: the first one still unpaid — its Update Status is a button, the others' in their ⋯.
@@ -1142,11 +1225,11 @@ function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefu
         {schedule.source === 'quote' && <PlanSource icon="quote" label={schedule.quoteNumber || 'Quote'} tip="Quote" target={quote} onOpen={onOpenQuote}/>}
         {schedule.source === 'document' && <PlanSource icon="files" label={schedule.documentNumber || 'Document'} tip="Document" target={doc} onOpen={onOpenDocument}/>}
         {owner && owner.record && <PlanSource icon={owner.object} label={owner.record.name} tip={typeSingular(owner.object, 'Record')} target={owner.record} self={ownerIsOpen} onOpen={(r)=>onOpenRecord(owner.object, r)}/>}
-        {/* Edit: at any time, frozen too (what's paid stays as it is); not once cancelled. A
-            subscription until cancelled: Cancel Subscription, once. */}
+        {/* Its amounts are its quote's: here, once signed, its installments' dates change; it's frozen or, a subscription until cancelled, cancelled. */}
         {canEdit && (
           <RowActionsMenu title="Payment Plan Actions" items={[
-            {label:'Edit Payment Plan', disabled:!!schedule.cancelledOn, onClick:onEdit},
+            ...(hasEditableDates(schedule) ? [{label:'Edit Payment Plan', disabled:frozen || !planOwed(schedule), onClick:onEdit}] : []),
+            {label: frozen ? 'Unfreeze Plan' : 'Freeze Plan', onClick:onFreeze},
             ...(planOngoing(schedule.plan) && !schedule.cancelledOn ? [{label:'Cancel Subscription', danger:true, onClick:onCancelSubscription}] : [])]}/>
         )}
       </div>
@@ -1154,10 +1237,11 @@ function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefu
       <div data-tip={`Received ${fmtMoney(t.received, cur)}${t.refunded > 0 ? `, refunded ${fmtMoney(t.refunded, cur)}` : ''}`}
         style={{display:'inline-flex', alignItems:'baseline', gap:8, padding:'2px 16px 14px', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>
         <span style={{fontSize:20, fontWeight:600, color:T.attioText}}>{fmtMoney(left ? t.outstanding : t.total, cur)}</span>
-        {left ? <span style={{fontSize:13, color:T.attioMuted}}>outstanding{t.outstanding !== t.total ? ` of ${fmtMoney(t.total, cur)}` : ''}</span> : t.total > 0 && <span style={{alignSelf:'center', display:'inline-flex'}}><PaidTick/></span>}
+        {left && !planOwed(schedule) ? <span style={{fontSize:13, color:T.attioMuted}}>once signed</span>
+          : left ? <span style={{fontSize:13, color:T.attioMuted}}>outstanding{t.outstanding !== t.total ? ` of ${fmtMoney(t.total, cur)}` : ''}</span> : t.total > 0 && <span style={{alignSelf:'center', display:'inline-flex'}}><PaidTick/></span>}
       </div>
       <style>{PLAN_CSS}</style>
-      <div className="hof-plan">
+      <div className="hof-plan" style={{overflowX:'auto'}}>
         <div className="hof-plan-row" style={{display:'grid', gridTemplateColumns:PLAN_COLS, gap:12, alignItems:'center', height:36, padding:'0 16px', background:T.headerBg, borderTop:`1px solid ${T.attioLine}`}}>
           <span style={PLAN_HEAD}>Payment</span><span style={PLAN_HEAD}>Invoice</span><span style={PLAN_HEAD}>Due Date</span><span style={{...PLAN_HEAD, textAlign:'right', paddingRight:24}}>Amount</span><span/>
         </div>
@@ -1175,7 +1259,7 @@ function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefu
               <span style={{width:130}}><InvoiceLink invoice={v} onOpen={onOpenInvoice}/></span>
               <span style={{flex:1, minWidth:0, ...clip}}>{v.description}</span>
               <span style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtMoney(v.amount, v.currency)}</span>
-              <span style={{width:200, color:T.attioMuted, whiteSpace:'nowrap'}}>{v.archivedReason === 'partial' ? 'Part paid' : 'Superseded'} {fmtQuoteDate(v.archivedAt)}</span>
+              <span style={{width:200, color:T.attioMuted, whiteSpace:'nowrap'}}>{v.archivedReason === 'partial' ? 'Part paid' : v.archivedReason === 'reversed' ? 'Payment reversed' : 'Superseded'} {fmtQuoteDate(v.archivedAt)}</span>
             </div>))}
         </div>}
       </div>}
@@ -1190,9 +1274,8 @@ function PaymentScheduleCard({schedule, canEdit, canRefund, onRefund, onViewRefu
 function PlanPaymentRow({schedule, inst, next, canPay, canRefund, oneTime, invoice, onPay, onView, onRefund, onViewRefund, onOpenInvoice}){
   const st = installmentState(schedule, inst), cur = scheduleCurrency(schedule), unpaid = st.status === 'unpaid';
   const parent = !!inst.parentId && schedule.installments.some(x => x.id === inst.parentId), pays = inst.payments || [], refunds = refundsOf(schedule, inst);
-  // Its invoice's due date once issued (never before its issue date — invoices.jsx invoiceDueOn), else the payment's own.
-  const dueOn = invoice && invoice.number && invoice.dueDate ? invoice.dueDate : dayOf(inst.dueDate), dueText = dueOn ? fmtQuoteDate(dueOn) : dueCell(inst);
-  const late = unpaid && !schedule.frozen && !!dueOn && dueOn < ymdOf(new Date());
+  const dueOn = dayOf(inst.dueDate) || (invoice && invoice.dueDate) || '', dueText = dueOn ? fmtQuoteDate(dueOn) : dueCell(inst);
+  const late = unpaid && !schedule.frozen && planOwed(schedule) && !!dueOn && dueOn < ymdOf(new Date());
   const row = {display:'grid', gridTemplateColumns:PLAN_COLS, gap:12, alignItems:'center', height:T.attioRowH, padding:'0 16px', borderTop:`1px solid ${T.attioLine}`};
   const items = [...(pays.length ? [{label:'View Payment', onClick:()=>onView(inst)}] : []),
     ...(canPay && (unpaid || (oneTime && st.status === 'paid' && !refunds.length)) ? [{label:'Update Status', onClick:()=>onPay(inst)}] : []),
@@ -1206,7 +1289,9 @@ function PlanPaymentRow({schedule, inst, next, canPay, canRefund, oneTime, invoi
         {/* A workflow violation about this payment (e.g. it must be paid by now). */}
         <ViolationMark inst={inst.id}/>
       </span>
-      <span style={PLAN_LINE}>{invoice && <InvoiceLink invoice={invoice} onOpen={onOpenInvoice} tip={issued === '—' ? 'No issue date' : `${invoice.number ? 'Issued' : 'Issue date'} ${issued}`}/>}</span>
+      {/* Its invoice; until there is one, the day the quote gives it. */}
+      <span style={PLAN_LINE}>{invoice ? <InvoiceLink invoice={invoice} onOpen={onOpenInvoice} tip={`Issue date ${fmtQuoteDate(invoice.issueDate)}`}/>
+        : issued === '—' ? '' : <span data-tip="Invoice issue date" style={{color:T.attioMuted}}>{issued}</span>}</span>
       <span style={{...PLAN_LINE, ...(late ? {color:T.red} : {})}}>{dueText === '—' ? '' : dueText}</span>
       <PayAmount text={fmtMoney(inst.amount, cur)} paid={st.status === 'paid'} tip={pays.length ? `Paid ${fmtQuoteDate(pays[pays.length - 1].paidOn)}` : undefined}
         note={st.status === 'partial' ? `Partially Paid: ${fmtMoney(st.received, cur)}` : undefined}/>
@@ -1224,8 +1309,8 @@ function PlanPaymentRow({schedule, inst, next, canPay, canRefund, oneTime, invoi
 }
 
 /* ── The record's Accounting tab ── its Payment Plans in three status pills (Active, Paid, Frozen —
-   the look of Tools → Tasks' views; no heading), Add Payment Plan beside them, each plan's side
-   panel, payments and invoices; each plan a card (PaymentScheduleCard). */
+   the look of Tools → Tasks' views; no heading), each plan's
+   payments and invoices; each plan a card (PaymentScheduleCard). */
 // The plans are the record's own and those shared with it (planScopeOf); a new one is the record's own.
 function AccountingTab({object, record}){ return <RecordAccounting object={object} record={record}/>; }
 /* Terms saved before plans open as a plan (planOf): their payments, by place, are the plan's — the
@@ -1245,19 +1330,17 @@ function RecordAccounting({object, record}){
   const [paying, setPaying] = React.useState(null);   // {scheduleId, instId}
   const [viewing, setViewing] = React.useState(null); // {scheduleId, instId}: View payment
   const [refunding, setRefunding] = React.useState(null); // {scheduleId, instId}: Refund
-  const [editing, setEditing] = React.useState(null); // {id} | {isNew:true}: the plan's side panel
+  const [editing, setEditing] = React.useState(null); // the plan whose dates are being edited (its id)
   const [cancelling, setCancelling] = React.useState(null); // the subscription being cancelled (its id)
-  const [quoteOpen, setQuoteOpen] = React.useState(null); // the quotation a plan was made from
   const [docOpen, setDocOpen] = React.useState(null);     // the document a plan was made from
   const [invoiceOpen, setInvoiceOpen] = React.useState(null); // an invoice's id
   // Payment Plans permissions (Records → <Object> → Accounting), by the record's owner.
   const can = (action) => paymentTermsCan(action, object, record);
-  const canEdit = can('edit');
   /* A plan shown here from a record above or below this one is judged on its OWN record (2026-12-01,
      decision 5): listed with View Payment Plans there, editable with Edit there. */
   const planRecordOf = (s) => s.object === object && sameId(s.recordId, record.id) ? record : (((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId)) || null);
   const planCan = (s, action) => { const r = planRecordOf(s); return r ? paymentTermsCan(action, s.object, r) : can(action); };
-  const all = recordPlansOf(hub.accounting, object, record, hub.records).filter(s => planCan(s, 'view'));
+  const all = recordPlansOf(hub.accounting, object, record, hub.records).filter(s => planCan(s, 'view') && planListed(s, hub.quotes));
   // A plan shared with this record: the record it was added to (its tag).
   const ownerOf = (s) => s.object === object && sameId(s.recordId, record.id) ? null
     : {object:s.object, record:((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId)) || null};
@@ -1266,13 +1349,10 @@ function RecordAccounting({object, record}){
   const shown = all.filter(s => planState(s) === tab).sort((a, b) => time(b) - time(a));
   // Plan changes, payments and switches, in the activity (Payment) of the record the plan was added to.
   const logPayment = (plan, action, change) => hub.add(plan.object, plan.recordId, {type:'payment', action, ...change, source:'you', by:CURRENT_USER.name});
-  /* Recording a payment (not on a frozen plan): its invoice — issued now if it has none yet — is
-     Paid; a part payment archives it (keeping what was received) and the balance is a new payment,
-     invoiced today (InvoiceIssuer).
-     Paid before its invoice was issued (2026-12-14, Mohsin — ERP-866): the invoice is issued dated the
-     day it was paid, and that day becomes the payment's Invoice Issue Date on the plan; the client gets
-     the invoice, then the paid invoice — both with that issue date. Every payment that makes an invoice
-     Paid sends the paid invoice (logPaidInvoiceEmail); a part payment doesn't (its invoice is archived). */
+  /* Confirming a payment (not on a frozen plan) makes its sent invoice Paid; with none sent, it makes it (2026-12-29, Mohsin): numbered
+     then, with the issue and due dates its quote gave it, Paid, and sent to the client with the PAID stamp.
+     A part payment's invoice is for what was received; the balance is a new payment, invoiced once it's
+     confirmed too. An unpaid invoice issued before that day becomes this one (archived on a part payment). */
   const savePayment = (scheduleId, instId, v) => {
     const base = all.find(s => s.id === scheduleId), inst0 = base && base.installments.find(x => x.id === instId);
     if(!inst0 || base.frozen || !(Number(v.amount) > 0) || installmentState(base, inst0).status !== 'unpaid') return;   // a payment is more than 0; forward only
@@ -1280,27 +1360,21 @@ function RecordAccounting({object, record}){
     logPayment(base, 'Payment received', {detail:`${fmtMoney(v.amount, scheduleCurrency(base))} · ${inst0.description || 'Payment'}${v.status === 'partial' ? ' · part payment' : ''} · Paid on ${fmtQuoteDate(v.paidOn)}`});
     const today = ymdOf(new Date()), at = new Date();
     const payment = {id:acId('pay'), amount:v.amount, paidOn:v.paidOn, recordedAt:at, recordedBy:CURRENT_USER.name, evidence:(v.evidence.file || v.evidence.link) ? v.evidence : null};
-    const issuedBefore = currentInvoiceOf(invoices, base.id, instId), paidDay = dayOf(v.paidOn) || today;
-    const invoice = issuedBefore || issueInvoices(hub, [{s:base, inst:inst0, on:paidDay}])[0];
+    confirmInvoice(hub, base, inst0, {payment, partial:v.status === 'partial', balanceDue:v.expected});
     hub.setAccounting(list => {
       const s = list.find(x => x.id === scheduleId) || base;
       const inst = s.installments.find(x => x.id === instId);
       if(!inst || installmentState(s, inst).status !== 'unpaid') return list;
-      // Its invoice issued now: the day it was paid is the payment's Invoice Issue Date.
-      let installments = s.installments.map(x => x.id === instId ? {...x, payments:[...(x.payments || []), payment], ...(!issuedBefore && invoice ? {invoiceDate:paidDay, invoiceTentative:''} : {})} : x);
+      let installments = s.installments.map(x => x.id === instId ? {...x, payments:[...(x.payments || []), payment]} : x);
       if(v.status === 'partial'){
         const remaining = r2(inst.amount - v.amount);
         const total = scheduleTotals(s).total || 1;
-        const balance = {id:acId('pi'), parentId:inst.id, description:`Balance of ${inst.description}`, percent:r2(remaining / total * 100), amount:remaining, invoiceDate:today, dueDate:v.expected, tentative:'', payments:[]};
+        const balance = {id:acId('pi'), parentId:inst.id, description:`Balance of ${inst.description}`, percent:r2(remaining / total * 100), amount:remaining, invoiceDate:inst.invoiceDate || today, dueDate:v.expected, tentative:'', payments:[]};
         const i = installments.findIndex(x => x.id === instId);
         installments = [...installments.slice(0, i + 1), balance, ...installments.slice(i + 1)];
       }
       return list.map(x => x.id === scheduleId ? {...s, installments} : x);
     });
-    if(invoice) hub.setInvoices(list => list.map(x => x.id !== invoice.id ? x : v.status === 'partial'
-      ? {...x, status:'archived', archivedAt:at.toISOString(), archivedReason:'partial', received:r2(v.amount)}
-      : {...x, status:'paid', paidOn:v.paidOn, paymentId:payment.id, paidAt:at.toISOString()}));
-    if(invoice && v.status !== 'partial') logPaidInvoiceEmail(hub, invoice, v.paidOn);
     setPaying(null);
     // The payment that settles the plan — nothing left to pay — takes the person to Paid, where the plan now is (2026-11-23).
     if(v.status !== 'partial' && planState({...base, installments:base.installments.map(x => x.id === instId ? {...x, payments:[...(x.payments || []), payment]} : x)}) === 'paid') setTab('paid');
@@ -1318,8 +1392,8 @@ function RecordAccounting({object, record}){
     hub.toast('Refund recorded');
   };
   /* A paid One-Time payment back to Unpaid: its payment moves to the plan's `reversed` list (who and
-     when) — out of Cash Received, never deleted — its invoice back to unpaid (the reversal kept on
-     it), and the record's activity says so. */
+     when) — out of Cash Received, never deleted — its invoice archived (an invoice is for a confirmed
+     payment; confirmed again, it gets a new one), and the record's activity says so. */
   const reversePayment = (scheduleId, instId) => {
     const base = all.find(s => s.id === scheduleId), inst = base && base.installments.find(x => x.id === instId);
     if(!inst || paymentTypeOf(base) !== 'one-time' || !(inst.payments || []).length || refundsOf(base, inst).length) return;
@@ -1328,56 +1402,24 @@ function RecordAccounting({object, record}){
       reversed:[...(s.reversed || []), ...pays.map(p => ({...p, instId, reversedAt:at, reversedBy:CURRENT_USER.name}))],
       installments:s.installments.map(x => x.id === instId ? {...x, payments:[]} : x)}));
     hub.setInvoices(list => list.map(x => x.planId === scheduleId && x.instId === instId && x.status === 'paid'
-      ? (({paidOn, paymentId, paidAt, ...rest}) => ({...rest, status:'issued', reversals:[...(x.reversals || []), {amount, paidOn, reversedAt:at.toISOString(), reversedBy:CURRENT_USER.name}]}))(x) : x));
+      ? {...x, status:'archived', archivedAt:at.toISOString(), archivedReason:'reversed', received:amount, reversals:[...(x.reversals || []), {amount, paidOn:x.paidOn, reversedAt:at.toISOString(), reversedBy:CURRENT_USER.name}]} : x));
     logPayment(base, 'Marked Unpaid', {detail:`${fmtMoney(amount, scheduleCurrency(base))} paid on ${fmtQuoteDate(pays[pays.length - 1].paidOn)} reversed`});
     setPaying(null);
     hub.toast('Payment marked as unpaid');
   };
-  // The day a plan's Quote Signed / Document Signed counts from: its document's signing, else the record's quote.
-  const signedOnOf = (s) => s && s.source === 'document' ? s.signedOn || '' : quoteSignedOn(hub.quotes, s || {object, recordId:record.id});
-  /* The quotes a new plan can be pulled from (2026-11-24): on the records whose plans this one shows,
-     a draft or sent quote (not expired, not signed — signing makes its own) with a payment plan and a
-     total, not linked to a plan already. */
-  const scope = new Set(planScopeOf(object, record, hub.records));
-  const pullableQuotes = (hub.quotes || []).filter(q => scope.has(`${q.object}|${q.recordId}`) && (q.status === 'draft' || q.status === 'sent') && !quotePastValid(q)
-    && q.payment && quoteTotal(q) > 0 && !(q.linkedPlanId && (hub.accounting || []).some(s => s.id === q.linkedPlanId)));
-  // A plan linked to a sent quote — pulled from it, or the quote built on it (ERP-863: Quote Signed offered).
-  const sentQuoteLinked = (s) => (hub.quotes || []).some(q => q.status === 'sent' && !quotePastValid(q) && (q.id === s.quoteId || q.linkedPlanId === s.id));
-  // Add Payment Plan: a new plan on the record — numbered, frozen at once with Save and Freeze.
-  /* Pulled from a quote (`quoteId`, 2026-11-24): linked to it — "From <quote>", waiting for that
-     quote's signing (not another's), and the quote's `linkedPlanId` this plan, so signing it updates
-     this plan rather than making another. */
-  const createPlan = (plan, {freeze, quoteId} = {}) => {
-    const q = quoteId && (hub.quotes || []).find(x => x.id === quoteId);
-    const id = acId('ps'), signedOn = plan.issue.type === 'signed' ? (q ? '' : signedOnOf(null)) : '', at = new Date();
-    const installments = planSchedule(plan, {id, signedOn});
-    const s = {id, number:nextPlanNumber(hub.accounting), source: q ? 'quote' : 'manual', ...(q ? {quoteId:q.id, quoteNumber:q.number, quoteTitle:q.title} : {}),
-      object, recordId:record.id, createdAt:at, createdBy:CURRENT_USER.name,
-      paymentType:plan.paymentType, currency:plan.currency, total:r2(installments.reduce((a, x) => a + x.amount, 0)), plan, ...(signedOn ? {signedOn} : {}), installments, revision:1,
-      ...(freeze ? {frozen:{at, by:CURRENT_USER.name}, freezes:[{action:'frozen', at, by:CURRENT_USER.name}]} : {})};
-    hub.setAccounting(list => [...list, s]);
-    if(q) hub.setQuotes(qs => qs.map(x => x.id === q.id ? {...x, linkedPlanId:id} : x));
-    logPayment(s, 'Payment plan created', {detail:`${planTitle(s)} · ${fmtMoney(s.total, s.currency)}${q ? ` · from ${q.number}` : ''}${freeze ? ' · frozen' : ''}`});
-    setEditing(null); setTab(freeze ? 'frozen' : 'active');
-    hub.toast(freeze ? `${s.number} saved and frozen` : `${s.number} saved`);
-  };
-  /* Saving a plan's edit: a new revision (revisePlan). Issued, unpaid invoices whose payment changed
-     are archived (archiveChangedInvoices) and invoiced again. */
-  const editPlan = (plan) => {
-    const s0 = all.find(s => s.id === (editing && editing.id));
-    const was = s0 && paymentTypeOf(s0);
-    const next = revisePlan(s0, plan, {signedOn: plan.issue.type === 'signed' ? signedOnOf(s0) : ''});
+  // Its installments' dates changed: the plan's next revision; a sent invoice whose due date moved is replaced by a new one (InvoiceIssuer).
+  const saveDates = (id, dates) => {
+    const s0 = all.find(s => s.id === id), next = s0 && !s0.frozen && planOwed(s0) && planCan(s0, 'edit') ? planWithDates(s0, dates) : null; setEditing(null);
     if(!next) return;
-    const total = next.total;
-    hub.setAccounting(list => list.map(s => s.id === s0.id ? next : s));
-    hub.setInvoices(list => archiveChangedInvoices(list, next));
-    if(was !== plan.paymentType) logPayment(s0, 'Payment type changed', {from:PAYMENT_TYPE_LABEL[was], to:PAYMENT_TYPE_LABEL[plan.paymentType]});
-    logPayment(s0, 'Payment plan edited', {detail:`${planTitle(next)} · revision ${next.revision} · ${fmtMoney(total, plan.currency)}`});
-    setEditing(null);
-    hub.toast(`${s0.number || 'Payment plan'} saved`);
+    hub.setAccounting(list => list.map(s => s.id === id ? next : s));
+    if(hub.setInvoices) hub.setInvoices(list => archiveChangedInvoices(list, next));
+    const was = (x) => s0.installments.find(o => o.id === x.id) || {}, day = (v) => fmtQuoteDate(v) || NOT_DECIDED;
+    const moved = planDateRows(next).flatMap(x => { const o = was(x), a = dayOf(o.invoiceDate) !== dayOf(x.invoiceDate), b = dayOf(o.dueDate) !== dayOf(x.dueDate);
+      return a || b ? [`${x.description}${a ? ` invoice issue date ${day(o.invoiceDate)} → ${day(x.invoiceDate)}` : ''}${a && b ? ',' : ''}${b ? ` due date ${day(o.dueDate)} → ${day(x.dueDate)}` : ''}`] : []; });
+    logPayment(s0, 'Payment plan edited', {detail:`${planTitle(next)} · ${moved.join('; ')}`});
+    hub.toast('Payment plan saved');
   };
-  /* Freeze / Unfreeze (the plan's side panel): frozen, no invoices are issued and no payments
-     recorded; unfrozen, what fell due meanwhile is invoiced. Each in the plan's `freezes` and the
+  /* Freeze / Unfreeze (the plan's ⋯): frozen, no payments are recorded. Each in the plan's `freezes` and the
      record's activity. */
   const freezePlan = (id, on) => {
     const s0 = all.find(s => s.id === id); if(!s0 || !!s0.frozen === on) return;
@@ -1404,33 +1446,25 @@ function RecordAccounting({object, record}){
   const viewingInst = viewingSchedule && viewingSchedule.installments.find(x => x.id === viewing.instId);
   // What an open quote, document or invoice switches to here: the ones on this record and on the records its plans come from.
   const ofPlans = (x) => (x.object === object && sameId(x.recordId, record.id)) || all.some(s => s.object === x.object && sameId(s.recordId, x.recordId));
-  const openedQuote = quoteOpen && (hub.quotes || []).find(q => q.id === quoteOpen);
   const openedDoc = docOpen && (hub.documents || []).find(d => d.id === docOpen);
-  const openedInvoice = invoiceOpen && (invoices.find(v => v.id === invoiceOpen) || (String(invoiceOpen).startsWith('sched-') ? scheduledInvoicesOf(hub, all).find(v => v.id === invoiceOpen) : null));
-  const editingSchedule = editing && editing.id && all.find(s => s.id === editing.id);
-  const editingType = editingSchedule && paymentTypeOf(editingSchedule), editingPaid = editingType === 'one-time' && hasPayments(editingSchedule) ? editingSchedule.installments[0] : null;
-  // The plan to edit (saved before plans: as one — planOf); a paid One-Time payment's amount and dates.
-  const editingPlan = editingSchedule ? {...planOf(editingSchedule), currency:editingSchedule.currency || (scheduleTotals(editingSchedule).total > 0 ? LEGACY_CURRENCY : defaultCurrency()),
-    ...(editingPaid ? {paid:{id:editingPaid.id, amount:installmentState(editingSchedule, editingPaid).received, invoiceDate:editingPaid.invoiceDate || editingPaid.invoicedAt || '', dueDate:editingPaid.dueDate || ''}} : {})} : null;
+  const openedInvoice = invoiceOpen && invoices.find(v => v.id === invoiceOpen);
   const card = (s) => (
     <PaymentScheduleCard key={s.id} schedule={s} canEdit={planCan(s, 'edit')} canRefund={planCan(s, 'refund')} onRefund={(inst)=>setRefunding({scheduleId:s.id, instId:inst.id})}
       onViewRefund={(inst, x)=>setViewing({scheduleId:s.id, instId:inst.id, refundId:x.id})} invoices={invoices} owner={ownerOf(s)} onOpenRecord={(o, r)=>hub.openRecord(o, r.id)}
       quote={s.source === 'quote' ? (hub.quotes || []).find(q => q.id === s.quoteId) || null : null}
       doc={s.source === 'document' ? (hub.documents || []).find(d => d.id === s.documentId) || null : null}
       onPay={(inst)=>setPaying({scheduleId:s.id, instId:inst.id})} onView={(inst)=>setViewing({scheduleId:s.id, instId:inst.id})}
-      onEdit={()=>setEditing({id:s.id})} onOpenQuote={(q)=>setQuoteOpen(q.id)} onOpenDocument={(d)=>setDocOpen(d.id)}
-      onCancelSubscription={()=>setCancelling(s.id)}
+      onFreeze={()=>freezePlan(s.id, !s.frozen)} onOpenQuote={(q)=>hub.openQuote(q.id)} onOpenDocument={(d)=>setDocOpen(d.id)}
+      onCancelSubscription={()=>setCancelling(s.id)} onEdit={()=>setEditing(s.id)}
       // An invoice opens with Tools → Invoices → View on the plan's record (2026-12-01, the audit).
       onOpenInvoice={(v)=>{ const r = planRecordOf(s); if(r && !toolCan(s.object, r, 'invoices', 'view')) return hub.toast("You can't view this invoice"); setInvoiceOpen(v.id); }}/>
   );
   if(!can('view') && !all.length) return <div style={{flex:1, padding:'48px 24px', textAlign:'center', fontSize:13, color:T.gray400}}>You don't have access to this record's payment plans.</div>;
   return (
     <div style={{flex:1, minHeight:0, minWidth:0, display:'flex', flexDirection:'column', position:'relative'}}>
-      {/* Active / Paid / Frozen as status pills (as Tools → Tasks' views), Add Payment Plan on the right. */}
+      {/* Active / Paid / Frozen as status pills (as Tools → Tasks' views). */}
       <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <div ref={planTabs} style={{display:'flex', alignItems:'center', gap:8}}>{PLAN_STATES.map(st => <button key={st.id} data-tab-on={tab === st.id ? '1' : undefined} onClick={()=>setTab(st.id)} style={viewPillStyle(tab === st.id)}>{st.name}</button>)}</div>
-        <div style={{flex:1}}/>
-        {can('create') && <button onClick={()=>setEditing({isNew:true})} style={{...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6}}><Icon name="plus" size={13} color="#fff"/> Add Payment Plan</button>}
       </div>
       <div style={{flex:1, minHeight:0, overflowY:'auto', padding: shown.length ? '16px 20px 32px' : '0 0 32px', display:'flex', flexDirection:'column', gap:12}}>
         {shown.map(s => <div key={s.id} style={{flexShrink:0}}>{card(s)}</div>)}
@@ -1439,18 +1473,10 @@ function RecordAccounting({object, record}){
       {payingInst && <PaymentModal schedule={payingSchedule} inst={payingInst} oneTime={paymentTypeOf(payingSchedule) === 'one-time'} onCancel={()=>setPaying(null)}
         onSave={(v)=>savePayment(payingSchedule.id, payingInst.id, v)} onReverse={()=>reversePayment(payingSchedule.id, payingInst.id)}/>}
       {refundingInst && <RefundModal schedule={refundingSchedule} inst={refundingInst} onCancel={()=>setRefunding(null)} onSave={(v)=>saveRefund(refundingSchedule.id, refundingInst.id, v)}/>}
+      {editing && all.some(s => s.id === editing) && <EditPlanModal schedule={all.find(s => s.id === editing)} invoices={invoices} onCancel={()=>setEditing(null)} onSave={(v)=>saveDates(editing, v)}/>}
       {cancelling && <CancelSubscriptionModal onCancel={()=>setCancelling(null)} onSave={(on)=>cancelSubscription(cancelling, on)}/>}
       {viewingInst && <PaymentVerificationModal inst={viewingInst} refund={viewing.refundId ? (viewingSchedule.refunds || []).find(x => x.id === viewing.refundId) : null} currency={scheduleCurrency(viewingSchedule)} onClose={()=>setViewing(null)}/>}
-      {editing && editing.isNew && <PaymentStructurePanel key="new" isNew initial={newPaymentPlan({vatRate:QUOTE_VAT_RATE, issue:{type:'date', date:''}})} signedOn={signedOnOf(null)} quotes={pullableQuotes} signedNeedsQuote onCancel={()=>setEditing(null)} onSave={createPlan}/>}
-      {editing && editingPlan && <PaymentStructurePanel key={editing.id} initial={editingPlan} signedOn={signedOnOf(editingSchedule)} scheduleId={editingSchedule.id}
-        signedNeedsQuote={editingSchedule.source !== 'document'} linkedSent={sentQuoteLinked(editingSchedule)}
-        locked={editingPaid ? null : lockedOf(editingSchedule)} signedLabel={editingSchedule.source === 'document' ? 'Document Signed' : undefined}
-        frozen={!!editingSchedule.frozen} onFreeze={planCan(editingSchedule, 'edit') ? ()=>freezePlan(editingSchedule.id, !editingSchedule.frozen) : null}
-        heading={`Edit Payment Plan · ${editingSchedule.number || ''}`} onCancel={()=>setEditing(null)} onSave={editPlan}/>}
       {/* The quotation or document a plan was made from, as on Tools; an invoice. */}
-      {openedQuote && <PageSidePanel width={PANEL_DOC} title={openedQuote.number} switcher={quoteSwitcher(hub, (hub.quotes || []).filter(q => ofPlans(q) && quoteCan(hub, q, 'view')), openedQuote, setQuoteOpen)} onClose={()=>setQuoteOpen(null)}>
-        <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument key={openedQuote.id} quote={openedQuote}/></div>
-      </PageSidePanel>}
       {openedDoc && <PageSidePanel width={PANEL_DOC} title={openedDoc.number} switcher={documentSwitcher(hub, (hub.documents || []).filter(d => ofPlans(d) && documentCan(hub, d, 'view')), openedDoc, setDocOpen)} onClose={()=>setDocOpen(null)}>
         <div style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><DocumentView key={openedDoc.id} doc={openedDoc}/></div>
       </PageSidePanel>}
@@ -1459,6 +1485,6 @@ function RecordAccounting({object, record}){
   );
 }
 
-Object.assign(window, {unpaidPlansNote, RECURRING_FREQUENCY, rollSubscription, refreshSchedule, planOngoing, newPaymentPlan, planSchedule, planTotal, planOk, planOf, planOfShares, normalizePlan, invoicedOn, dayOf,
-  plansOnQuoteSigned, plansOnQuoteSent, PaymentTermsFields, PaymentPlanTable, PAYMENT_TYPE_LABEL, paymentTypeOf, scheduleCurrency, hasPayments, recordHasPayments, planScopeOf, recordPlansOf, livePayments,
+Object.assign(window, {planOwed, planBilled, planListed, planOfQuote, keptOfPlan, keptRows, rowsWithId, planWithKept, keptFits, unpaidPlansNote, RECURRING_FREQUENCY, rollSubscription, refreshSchedule, planOngoing, newPaymentPlan, planSchedule, planTotal, planOk, planOf, planOfShares, normalizePlan, invoicedOn, dayOf,
+  plansOnQuoteSigned, plansOnQuoteSent, PaymentTermsFields, openSchedule, PT_W, PT_H, PaymentPlanTable, PAYMENT_TYPE_LABEL, paymentTypeOf, scheduleCurrency, hasPayments, recordHasPayments, planScopeOf, recordPlansOf, livePayments,
   PLAN_STATES, planState, nextPlanNumber, planTitle, migratePlans, defaultTermsOf, unpackPaymentTerms, AccountingTab, ACCOUNTING_RECORD_TYPES, installmentState, scheduleTotals, refundedOf, refundableOf});

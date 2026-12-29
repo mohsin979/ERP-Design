@@ -326,7 +326,8 @@ function notifText(event, f, v){
     case 'fileAdded': return did(`added ${what || 'a file'} to ${R}`, `${what || 'A file'} was added to ${R}`);
     case 'quoteSent': return did(`sent the quote ${what} to ${R}`, `The quote ${what} was sent to ${R}`);
     case 'quoteViewed': return `${R} viewed the quote ${what}.`;
-    case 'quoteSigned': return `${R} signed the quote ${String(what).replace(/ signed$/, '')}.`;
+    // To the consultant, whose signature is next (quotes.jsx quoteAwaits).
+    case 'quoteSigned': return `${R} signed the quote ${String(what).replace(/ signed$/, '')}.${v.you && a.quoteId ? ' Your signature is needed.' : ''}`;
     case 'quoteExpired': return `The quote ${what} for ${R} expired.`;
     case 'documentSent': return did(`sent the document ${what} to ${R}`, `The document ${what} was sent to ${R}`);
     case 'documentViewed': return `The document ${what} for ${R} was viewed.`.replace(/ viewed by (.+?) for /, ' for ').replace(/\.$/, '.');

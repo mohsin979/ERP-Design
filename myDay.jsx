@@ -293,7 +293,7 @@ const myDayFirst = (name) => String(name || '').trim().split(/\s+/)[0] || 'there
 const myDayPara = (lines) => lines.filter(Boolean).map(l => `<p>${String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
 function myDayDraft(x, me){
   const first = myDayFirst(x.record.name), mine = myDayFirst(me.name), q = x.quote, sign = `Best regards,`;
-  const d = x.signal === 'quoteOpened' ? {subject:`Your quotation ${q.number}`, lines:[`Hi ${first},`, `I hope you had a chance to look through quotation ${q.number}. I am happy to walk you through it and answer any question about the services or the payment plan.`, `When is a good time for a short call?`]}
+  const d = x.signal === 'quoteOpened' ? {subject:`Your quotation ${q.number}`, lines:[`Hi ${first},`, `I hope you had a chance to look through quotation ${q.number}. I am happy to walk you through it and answer any question about the agreement or the payment plan.`, `When is a good time for a short call?`]}
     : x.signal === 'quoteQuiet' ? {subject:`Following up on quotation ${q.number}`, lines:[`Hi ${first},`, `I am following up on quotation ${q.number}, which I sent on ${myDayDate(q.sentAt)}. Is there anything I can clarify, or a part of it you would like changed?`, `I can call you whenever suits you.`]}
     : x.signal === 'replied' ? {subject:'', lines:[`Hi ${first},`, `Thank you for your reply. I would like to go through it with you on a short call.`, `When would be a good time today or tomorrow?`]}
     : x.signal === 'passed' ? {subject:`Your enquiry with us`, lines:[`Hi ${first},`, `I am ${mine}, and I am taking over your enquiry from ${x.from}. I have read through your file, so you will not need to repeat anything.`, `When is a good time for a short call to agree the next step?`]}
@@ -472,12 +472,12 @@ function MyDayMeetings({hub, me}){
       sub={e.act.title || e.act.platform || ''} right={fmtActTime(new Date(e.at))}/>}/>;
 }
 /* Payments due: the unpaid payments of the plans on the person's own records (accounting.jsx), due by
-   the end of this week or overdue — overdue first, then by date. A frozen plan asks for nothing.
+   the end of this week or overdue — overdue first, then by date. A frozen plan, or one whose quote isn't signed, asks for nothing.
    A payment opens its record on the Accounting tab, where its plan is. */
 function myDayPayments(hub, me){
   const end = new Date(); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() + (7 - end.getDay()) % 7);   // this week's Sunday
   const by = ymdOf(end), today = ymdOf(new Date());
-  return (hub.accounting || []).filter(s => !s.frozen).flatMap(s => { const record = ((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId));
+  return (hub.accounting || []).filter(s => !s.frozen && planOwed(s)).flatMap(s => { const record = ((hub.records || {})[s.object] || []).find(r => sameId(r.id, s.recordId));
     if(!record || record.owner !== me.id || recordStageType(s.object, record) === 'lost') return [];   // a lost record isn't chased for payment here
     if(!paymentTermsCan('view', s.object, record)) return [];   // only plans they may view (2026-12-01, the audit)
     return livePayments(s).filter(i => i.dueDate && i.dueDate <= by && installmentState(s, i).status !== 'paid')

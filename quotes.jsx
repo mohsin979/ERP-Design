@@ -1,91 +1,53 @@
-/* HOF Pulse ERP — Quotes: sales quotations for a Contact, Deal or Customer.
+/* HOF Pulse ERP — Quotes: the agreement a client is sent, reads and signs.
 
-   A quotation is a workspace record of its own (App: `quotes`), linked to the record it's for.
-   Building one is six steps (QuoteBuilder):
-     1. Basics — a saved quote template to start from (it fills in the steps), the record (when
-        not started from one), the recipient's name and email, the quote's title, a description
-        (rich text) and how long it's valid;
-     2. Services — services added one by one from the catalog — Choose
-        Service: the saved services as cards in a window, one picked and added —
-        (Settings → Templates → Services), or a new one made here (New service: the Services
-        panel, the service then ready to add): each with its name, description and milestones
-        (name, description, price — the price editable for this quote), or, without milestones,
-        its price; the services subtotal;
-     3. Payment Plan — the quote's currency (part of the payment plan since 2026-11-17: the
-        default one to start with; another restates every price at Settings' exchange rates),
-        then the payment plan for the quote's total (PaymentTermsFields, accounting.jsx:
-        One-Time, Installment or Recurring, Quote Signed or a fixed date), then the services
-        subtotal (changeable), the discount on it (a percentage or an amount) and 5% VAT on the discounted subtotal,
-        down to the total;
-     4. Terms & Conditions — rich text, and Show bank details (2026-11-19: on to start with once the
-        Digital Letterhead has bank details; with none saved it's off and can't be turned on; a
-        template never carries it — each quote decides);
-     5. E-Signature — Require e-signature adds a signature section for the customer;
-     6. Preview — the quotation as the customer sees it, in the workspace's brand (Settings →
-        Brand: its full logo and the saved Digital Letterhead, used on every quote without
-        choosing it); Save as Template, Save as Draft, Send Quote.
-   A quote template is made and edited in the same six steps (QuoteBuilder `template`): Basics
-   without the record, recipient and validity — the template's name and code, the quote's title
-   and description — and Preview with sample details.
-   A quote keeps its own copy of each service as quoted. Its number (Q-<year>-<nnnn>) comes from a
-   counter that only goes up, so a deleted quote's number isn't reused. Its payment plan is a plan
-   (`payment`) for its total: the payments it makes (planSchedule) are dated once it's signed (Day N
-   from signing until then), and signing makes it a Payment Plan on the record (plansOnQuoteSigned,
-   accounting.jsx) — its invoices issued from then on; a quote saved before plans keeps its installments (shares of the total)
-   and, edited, opens with them as a deposit and equal installments (planOfShares). Sending marks it Sent, keeps the brand it went out
-   with, and puts the quote and its email on the record's activity. Past its Valid Until date a
-   draft or sent quote is Expired: it can't be sent, signed or pulled, and can be deleted. A
-   signed quote can't be deleted; it's signed on a date from its sending to today. Nothing is really emailed or signed (the
-   prototype has no mailbox and no signing service).
+   Rebuilt on 2026-12-29 (Mohsin): there are no services. A quote is a web page made from its Quote
+   Template's HTML file (quotePages.jsx: its layers, its editor, what the CRM fills in), a payment plan,
+   and the client's own electronic signature on the page.
 
-   Quote templates (Settings → Templates → Quote Templates, each with a code) hold a configured
-   quote's services and milestones, payment terms, discount and VAT, and terms; picking one on
-   Basics fills those in. A template is made in the same builder (QuoteBuilder `template`).
+   WHO IT'S FOR. A record of its own (App: `quotes`), on a deal. Which record types quotes are made on is
+   a permission, not a rule in the code: Edit Permissions → Records → <record type> → Tools → Quotes →
+   Create — on for Deals only to start with (usersTeams.jsx withQuotesOnDeals); the builder offers the
+   ones ticked (quoteObjects).
 
-   The client's link (2026-11-18): #q~<CRM branch>~<quote> opens the quotation alone
-   (PublicQuotePage) — Copy Link on a sent quote, and in its email; the first view is "Quote viewed"
-   on the record's trail, and a quote past its date "Quote expired" (QuoteViewInbox, QuoteExpiryWatch).
+   THE BUILDER (QuoteBuilder), a quote and a template alike:
+   (a page over the content area, its steps along its top — activityCards.jsx CreatePageFrame)
+     Basics          the deal, then the client's name and email (filled in from it), Valid Until; a template:
+                     its name. No quote title or description: a quote goes by its number and its template's
+                     name (`title`, set by itself).
+     Payment Plan    quotes only: Amount, discount, VAT, the deposit (an amount; % by its switch), the
+                     installments and an open schedule, dates "Not decided yet" until chosen; the Total stays in sight at the
+                     foot (accounting.jsx PaymentTermsFields `fromSigning`). It's the quote's own: choosing a
+                     template never changes it.
+     Quote Template  the template (required) and, for whoever may make or edit quote templates (quotePageCan),
+                     the page editor; a template's step is Page: the file is uploaded here first.
+     Preview         the page as the client sees it; Save as Template, Save as Draft, Send Quote.
 
-   Shown on the record's Quotes tab (RecordQuotesTab) and on Tools → Quotes (QuotesPage), both
-   with the same quotation view (QuoteDocument). Documents (documents.jsx) share its letterhead
-   frame (BrandedDocument) and the brand a sent one keeps (keepQuoteBrand / quoteBrand).
+   SENDING puts the quote's payment plan on its record's Accounting (accounting.jsx plansOnQuoteSent) and
+   emails the client the link (#q~<CRM branch>~<quote>, PublicQuotePage). From then its amounts and dates
+   can't be changed: Edit & Clone Quote (sent or signed) makes a new quote from a copy, and sending that
+   one updates the same plan (`clonedFrom`, quoteFamily) — what's paid stays.
 
-   From the dev build (2026-11-19): a One-Time payment shows no Payment plan section (the view, the
-   PDF, the email) — only Installments and Recurring do; Bank details after the terms (only the
-   filled fields); Download PDF in a quote's ⋯ menu — the quotation exactly as the view shows it, on
-   A4 pages (quotePdfBlob: html2pdf.js from cdnjs, loaded when first needed); Send Quote attaches
-   that PDF to the quote's email.
+   SIGNING. The client signs on the page itself; nobody can mark a quote signed for them. The signature
+   comes back through the branch's quote inbox (QuoteViewInbox → signQuote): Signed, the plan's
+   payments dated and owed from that day. Then the quote's consultant (quoteConsultant), and only them,
+   signs the company's side — Sign as Consultant takes them to their card on the page, where they draw or type it as the client does (`consultantSigned`); the quote's status doesn't change.
 
-   Referral Discount (2026-11-23): a second, optional discount on the Payment Plan step, under the
-   Discount and entered with the same control (`referralDiscount` {type, value}) — offered only
-   while the quote's record has a referral link on either side (recordHub.jsx hasReferralLink: it,
-   or its person lead, was referred or has referred someone); without one it isn't shown, counts as
-   nothing in the builder and isn't saved. Worked out on the services subtotal as the Discount is,
-   both off before VAT (quoteTotals), so the Payment Plan is for the lowered total. The quotation —
-   Preview, the view, the client's page, the PDF — and the quote's email show it as its own line,
-   "Referral Discount", under Discount, only when it's above zero. A quote template never carries
-   one; a saved quote keeps the one it was saved with.
+   A QUOTE OPENS as a page (QuoteScreen; recordHub.jsx hub.openQuote) from everywhere: Tools → Quotes, a
+   record's Quotes tab, its plan in Accounting, its line on the trail.
 
-   Payment plans and sent quotes (2026-11-24): the Payment Plan step's Existing Plan starts the
-   quote from one of its record's running plans — its terms, discount and VAT — and links them
-   (`linkedPlanId`); Add Payment Plan can pull a quote in the other way (accounting.jsx). Sending a
-   linked quote updates that plan (plansOnQuoteSent; 2026-12-14, ERP-863 — it was on signing, and a
-   draft changes nothing on the record); signing then dates it. A signed quote can't be edited.
+   Numbers (Q-<year>-<nnnn>) come from a counter that only goes up. Past Valid Until a sent quote is
+   Expired: it can't be sent or signed. A signed quote can't be deleted. Download PDF is the page's own
+   print layout. The first view is "Quote viewed" on the trail, past its date "Quote expired".
 
-   Edit & Clone Quote (Mohsin 2026-11-27; it replaced editing a sent quote as its next version): a
-   sent quote is never changed. Edit & Clone Quote opens the builder on a copy of it; saving makes a
-   new quote — its own number, a Draft (or sent at once with Send Quote), on the same record, the
-   same linked plan, `clonedFrom` the original — and the original stays exactly as it was, Sent,
-   its link still working. A draft's Edit Quote still changes it in place. Quotes saved earlier with
-   a `version` keep it in their data; it's no longer shown.
+   BEFORE THIS (quotes with no `pageId`): they keep the letterhead they went out on (LetterheadQuote,
+   BrandedDocument — shared with Documents), their `items` and `installments`; their amount is what the
+   items came to. The sample ones let go of their services (quoteWithoutServices).
 
-   Tools → Quotes' head (Mohsin 2026-11-27): the record types as main tabs (All Quotes, Lead
-   Quotes …) with New service and New Quote at their right, then the statuses as filled tabs —
-   Sent (to start with), Signed, Draft, Expired; no All; an expired quote (quoteExpired: sent and
-   past its date) only under Expired — then search and Filters (ToolStatusHead, shared with Invoices and Documents). Each
-   status has its mark, on its tab and its Status tag (QUOTE_STATUS `mark`, shared.jsx StatusTag):
-   Signed a green check, Draft a grey dot (greyed), Expired a red dot, Sent none. The views that
-   only picked a status (Drafts, Sent, Signed) were dropped from saved views (withoutStatusViews). */
+   Referral Discount (2026-11-23): a second discount under the Discount, only while the quote's record has a
+   referral link (recordHub.jsx hasReferralLink); both come off before VAT.
+
+   Tools → Quotes' head: the record types as tabs, then Sent, Signed, Draft, Expired (ToolStatusHead, shared
+   with Invoices and Documents). */
 
 // `mark` (2026-11-27): the status's mark on its tag and its filled tab (shared.jsx StatusMark).
 const QUOTE_STATUS = {draft:{label:'Draft', tone:'neutral', mark:'grey'}, sent:{label:'Sent', tone:'info'}, signed:{label:'Signed', tone:'success', mark:'check'}, expired:{label:'Expired', tone:'danger', mark:'red'}};
@@ -143,14 +105,23 @@ const discountAmount = (d, subtotal) => { const dv = Math.max(0, Number((d || {}
    then follow it. Changing the services brings their own amount back (QuoteBuilder `set`). */
 const quoteServicesTotal = (q) => round2((q.items || []).reduce((s, it) => s + quoteItemTotal(it), 0));
 const subtotalTyped = (q) => q.subtotal != null && q.subtotal !== '' && Number.isFinite(Number(q.subtotal));
+/* The Amount that comes to a total (the payments typed in the schedule, 2026-12-29): VAT and the discounts taken back.
+   Where no amount in whole cents comes to it, the amount keeps two more decimals (`exact`), shown to the cent. */
+const exactAmount = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+const amountForTotal = (q, total) => {
+  const per = (d) => (d || {}).type === 'amount' ? 0 : Math.min(Math.max(0, Number((d || {}).value) || 0), 100) / 100, flat = (d) => (d || {}).type === 'amount' ? Math.max(0, Number(d.value) || 0) : 0;
+  const keep = 1 - per(q.discount) - per(q.referralDiscount), vat = quoteTotals(q).vatRate; if(!(keep > 0)) return q.subtotal;
+  const a = round2((total / (1 + vat / 100) + flat(q.discount) + flat(q.referralDiscount)) / keep), off = (x) => Math.abs(quoteTotals({...q, subtotal:x}).total - total);
+  return [a, round2(a - .01), round2(a + .01), exactAmount((total / (1 + vat / 100) + flat(q.discount) + flat(q.referralDiscount)) / keep)].sort((x, y) => off(x) - off(y))[0];
+};
 function quoteTotals(q){
-  const subtotal = subtotalTyped(q) ? round2(q.subtotal) : quoteServicesTotal(q);
+  const exact = subtotalTyped(q) ? exactAmount(q.subtotal) : quoteServicesTotal(q), subtotal = round2(exact);
   const discount = discountAmount(q.discount, subtotal);
   const referralDiscount = Math.min(discountAmount(q.referralDiscount, subtotal), round2(subtotal - discount));
   const discounted = round2(subtotal - discount - referralDiscount);
   const vatRate = q.vatRate == null ? 0 : Number(q.vatRate) || 0;
-  const vat = round2(discounted * vatRate / 100);
-  return {subtotal, discount, referralDiscount, discounted, vatRate, vat, total:round2(discounted + vat)};
+  const total = exact === subtotal ? round2(discounted + round2(discounted * vatRate / 100)) : round2((exact - discount - referralDiscount) * (1 + vatRate / 100));
+  return {subtotal, exact, discount, referralDiscount, discounted, vatRate, vat:round2(total - discounted), total};
 }
 const quoteTotal = (q) => quoteTotals(q).total;
 /* Installment amounts from their percentages: each rounded to the cent, the last one taking what's
@@ -167,7 +138,7 @@ const installmentAmount = (q, inst) => {
 };
 // A quote's payment terms as a plan (saved before plans: its installments as one), and the payments it makes.
 const quotePlanOf = (q) => q.payment ? newPaymentPlan(q.payment) : planOfShares(q.installments);
-const quoteSchedule = (q) => planSchedule(quotePlanOf(q), {id:q.id || 'q', total:quoteTotal(q), signedOn: q.status === 'signed' ? q.signedAt : '', preview:3});
+const quoteSchedule = (q) => planSchedule(quotePlanOf(q), {id:q.id || 'q', total:quoteTotal(q), locked:rowsWithId(q.paidRows, q.id || 'q'), signedOn: q.status === 'signed' ? q.signedAt : '', preview:3});
 /* Saved before plans — an installment's tentative payment: days after the quote is sent (`{type:'days', days}`, "Day 0"),
    a calendar date (`{type:'date', date:'YYYY-MM-DD'}`), or a delivery milestone — due when that
    share of the work is delivered (`{type:'delivery', at:20}`, "At 20% delivery"). */
@@ -192,45 +163,43 @@ const quoteNumber = (quotes, preview) => {
 // A "YYYY-MM-DD" day stays that day; a moment shows in the app's time zone.
 const fmtQuoteDate = (v) => { if(!v) return ''; const day = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v), d = day ? new Date(`${v}T00:00:00`) : new Date(v);
   return d.toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric', ...(day ? {timeZone:LOCAL_TZ} : {})}); };
-// A service as quoted: its name, description and milestones with their prices — or, without milestones, its price.
-const quoteItemOf = (s) => { const svc = withMilestonePrices(s);
-  return {id:qid('qi'), serviceId:s.id, name:s.name, description:s.description || '', price:Number(s.price) || 0, milestones:(svc.milestones || []).map(m => ({...m, id:qid('qm'), price:Number(m.price) || 0}))}; };
-// A quote saved before milestone prices: its service price on the first milestone.
+// Quotes made before 2026-12-29 hold items with milestones; one from before milestone prices has its price on the first.
 const withItemMilestonePrices = (it) => (it.milestones || []).some(m => m.price != null) || !(it.milestones || []).length ? it
   : {...it, milestones:it.milestones.map((m, i) => ({...m, price: i === 0 ? Number(it.price) || 0 : 0}))};
-const copyItems = (items) => (items || []).map(it => ({...withItemMilestonePrices(it), id:qid('qi'), milestones:(withItemMilestonePrices(it).milestones || []).map(m => ({...m, id:qid('qm')}))}));
 
 /* ── Quote templates (Settings → Templates → Quote Templates) ── */
 const SAMPLE_QUOTE_TERMS = '<ol><li>Fees are payable as set out in the payment terms; work on each stage starts once its installment is received.</li><li>Government, translation and courier fees are not included and are charged at cost.</li><li>Fees for work already performed are non-refundable.</li></ol>';
-const SAMPLE_QUOTE_TEMPLATES = () => {
-  const svc = SAMPLE_SERVICES();
-  const item = (id) => quoteItemOf(svc.find(s => s.id === id));
-  return [{id:'qt-1', code:'QT-001', name:'US NIW Standard', items:[item('svc-1')],
-    installments:[{id:'qi-a', description:'On signing the agreement', percent:40, due:{type:'days', days:0}}, {id:'qi-b', description:'On petition filing', percent:40, due:{type:'days', days:60}}, {id:'qi-c', description:'On the USCIS decision', percent:20, due:{type:'days', days:180}}],
-    discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, terms:SAMPLE_QUOTE_TERMS, createdBy:'Waleed bin Zaman', createdAt:new Date(2026, 8, 1, 10, 0)}];
-};
+const SAMPLE_QUOTE_TEMPLATES = () => [{id:'qt-1', code:'QT-001', name:'USA EB-2 NIW', pageId:'file:usa-eb2-niw', fileName:'USA Agreement.html', pageEdits:{}, createdBy:'Waleed bin Zaman', createdAt:new Date(2026, 8, 1, 10, 0)},
+  {id:'qt-au', code:'QT-002', name:'Australia Permanent Residency', pageId:'file:australia-pr', fileName:'Australia Agreement.html', pageEdits:{}, createdBy:'Waleed bin Zaman', createdAt:new Date(2026, 11, 29, 10, 0)},
+  {id:'qt-ca', code:'QT-003', name:'Canada Permanent Residency', pageId:'file:canada-pr', fileName:'Canada Agreement.html', pageEdits:{}, createdBy:'Waleed bin Zaman', createdAt:new Date(2026, 11, 29, 10, 0)}];
+/* The Australia and Canada templates join a CRM that already keeps its own list, once (app.jsx). */
+const withCountryTemplates = (have) => SAMPLE_QUOTE_TEMPLATES().filter(t => /^qt-(au|ca)$/.test(t.id) && !have.some(x => x.id === t.id)).reduce((list, t) => [...list, {...t, code:nextTemplateCode(list)}], have);
 const quoteTemplatesOf = (data) => data.quoteTemplates || (SEED ? SAMPLE_QUOTE_TEMPLATES() : []);
 const nextTemplateCode = (list, prefix = 'QT') => `${prefix}-${String((list || []).reduce((mx, t) => { const m = /(\d+)$/.exec(t.code || ''); return m ? Math.max(mx, Number(m[1])) : mx; }, 0) + 1).padStart(3, '0')}`;
 
-/* Sample quotations for the sample records: drafts and sent quotes on a contact, deals and a customer. */
-const SAMPLE_QUOTES = (services) => {
-  const svc = (id) => quoteItemOf(services.find(s => s.id === id));
-  const contactId = (name) => (SAMPLE_CONTACTS.find(c => c.name === name) || {}).id;
+/* Sample quotes on sample deals: one sent, one a draft. */
+const SAMPLE_QUOTES = () => {
   const person = (name) => { const c = SAMPLE_CONTACTS.find(x => x.name === name) || {}; return {name, email:c.email || ''}; };
   const thirds = [{id:'in-1', description:'On signing the agreement', percent:40, due:{type:'days', days:0}}, {id:'in-2', description:'On filing', percent:40, due:{type:'days', days:60}}, {id:'in-3', description:'On the decision', percent:20, due:{type:'days', days:180}}];
-  const base = {discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, terms:SAMPLE_QUOTE_TERMS};
+  const base = {pageId:'file:usa-eb2-niw', templateId:'qt-1', title:'USA EB-2 NIW', object:'deals', items:[], installments:thirds, discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, description:''};
   return [
-    {...base, id:'q-1', number:'Q-2026-001', title:'US NIW Petition', object:'deals', recordId:'deal-3', recipient:person('Ahmed Raza'), items:[svc('svc-1')], installments:thirds, eSignature:true,
-      validUntil:'2026-11-06', description:'', status:'sent', createdAt:new Date(2026, 8, 7, 11, 20), sentAt:new Date(2026, 8, 7, 11, 40), createdBy:'Asim Ali'},
-    {...base, id:'q-2', number:'Q-2026-002', title:'Canada Express Entry with spouse', object:'customers', recordId:'cust-4', recipient:person('Ali Raza Shah'), items:[svc('svc-2'), svc('svc-4')],
-      installments:[{id:'in-4', description:'On signing the agreement', percent:50, due:{type:'days', days:0}}, {id:'in-5', description:'On the ITA', percent:50, due:{type:'date', date:'2026-12-15'}}], discount:{type:'amount', value:2500}, eSignature:true,
-      validUntil:'2026-10-26', description:'', status:'sent', createdAt:new Date(2026, 8, 26, 15, 5), sentAt:new Date(2026, 8, 26, 15, 30), createdBy:'Asim Ali'},
-    {...base, id:'q-3', number:'Q-2026-003', title:'US NIW Petition and RFE cover', object:'deals', recordId:'deal-6', recipient:person('Zainab Hussain'), items:[svc('svc-1'), svc('svc-5')], installments:thirds,
-      validUntil:'2026-11-12', description:'<p>The <b>RFE Response</b> applies only if USCIS issues a Request for Evidence.</p>', status:'draft', createdAt:new Date(2026, 9, 12, 10, 0), createdBy:'Hamza Siddiqui'},
-    {...base, id:'q-4', number:'Q-2026-004', title:'Australia Skilled Migration', object:'contacts', recordId:contactId('Sara Malik'), recipient:person('Sara Malik'), items:[svc('svc-3'), svc('svc-6')],
-      installments:[], discount:{type:'percent', value:10}, validUntil:'2026-11-14', description:'', status:'draft', createdAt:new Date(2026, 9, 14, 16, 45), createdBy:'Ali Noor'},
-  ].filter(q => q.recordId != null);
+    {...base, id:'q-1', number:'Q-2026-001', recordId:'deal-3', recipient:person('Ahmed Raza'), subtotal:45000, validUntil:'2026-11-06', status:'sent', createdAt:new Date(2026, 8, 7, 11, 20), sentAt:new Date(2026, 8, 7, 11, 40), createdBy:'Asim Ali'},
+    {...base, id:'q-3', number:'Q-2026-003', recordId:'deal-6', recipient:person('Zainab Hussain'), subtotal:54000, validUntil:'2026-11-12', status:'draft', createdAt:new Date(2026, 9, 12, 10, 0), createdBy:'Hamza Siddiqui'},
+  ];
 };
+/* The sample quotes made while there were services (app.jsx, as the quotes are read): their amount is what
+   the services came to; the US NIW ones take the sample template's page. Anyone's own quotes aren't touched. */
+const isSampleQuote = (q) => /^q-([a-z]{1,3})?\d+$/.test(q.id || '');
+const quoteWithoutServices = (q) => q.pageId || !(q.items || []).length ? q
+  : {...q, items:[], subtotal:quoteTotals(q).subtotal, ...(/\bNIW\b/.test(q.title || '') ? {pageId:'file:usa-eb2-niw', templateId:'qt-1'} : {})};
+
+/* What a person may do to a quote's page: whoever may make or edit quote templates — Compliance, a Super
+   Admin, managers — edits it; anyone else who makes quotes sets the payment plan only. */
+const quotePageCan = () => templateCan('quoteTemplates', 'create') || templateCan('quoteTemplates', 'edit');
+// The record types a quote can be made on (Tools → Quotes → Create), Deals first.
+const quoteObjects = () => { const l = hubObjects().filter(o => canAddType(o, 'quote')); return l.includes('deals') ? ['deals', ...l.filter(o => o !== 'deals')] : l; };
+// A quote and the ones it was cloned from, newest first: they share one payment plan.
+const quoteFamily = (quotes, q) => { const out = [], seen = new Set(); for(let x = q; x && !seen.has(x.id); x = (quotes || []).find(y => y.id === x.clonedFrom)){ seen.add(x.id); out.push(x.id); } return out; };
 
 function QuoteStatusPill({status}){ return <StatusTag status={status} map={QUOTE_STATUS}/>; }
 
@@ -243,7 +212,8 @@ function QuoteStatusPill({status}){ return <StatusTag status={status} map={QUOTE
    signature section. A quote template's preview (templates.jsx) is the same page with sample
    details: `quote.sampleRecord` stands in for its record. */
 // `flat`: no card border (the PDF's page).
-function QuoteDocument({quote, flat, brand:given}){
+function QuoteDocument(p){ return p.quote.pageId ? <QuotePageView {...p}/> : <LetterheadQuote {...p}/>; }
+function LetterheadQuote({quote, flat, brand:given}){
   const hub = useRecordHub();
   const brand = given || quoteBrand(quote);
   const record = quote.sampleRecord || hubRecord(hub, quote.object, quote.recordId);
@@ -273,9 +243,8 @@ function QuoteDocument({quote, flat, brand:given}){
           {quote.notes && <div style={{marginTop:6, fontSize:12.5, color:T.attioMuted, lineHeight:1.55, whiteSpace:'pre-line'}}>{quote.notes}</div>}
         </div>
 
-        {/* Services — name, description, then each milestone: name, description, price. */}
-        <div>
-          <div style={section}>Services</div>
+        {/* What it listed, made before 2026-12-29: each item, then its milestones. */}
+        {(quote.items || []).length > 0 && <div>
           {(quote.items || []).map(raw => { const it = withItemMilestonePrices(raw); return (
             <div key={it.id} className="pdf-keep" style={{borderTop:`1px solid ${T.attioLine}`, padding:'14px 0', display:'flex', flexDirection:'column', gap:10}}>
               <div style={{display:'flex', gap:12, alignItems:'baseline'}}>
@@ -296,12 +265,11 @@ function QuoteDocument({quote, flat, brand:given}){
               ))}
             </div>
           ); })}
-          {!(quote.items || []).length && <div style={{fontSize:13, color:T.attioMuted, padding:'12px 0'}}>No services yet</div>}
-        </div>
+        </div>}
 
         {/* The money: subtotal, discount, discounted subtotal, VAT, total. */}
         <div className="pdf-keep" style={{marginLeft:'auto', width:'100%', maxWidth:340}}>
-          {sumRow('Services subtotal', fmtMoney(t.subtotal, cur))}
+          {sumRow('Subtotal', fmtMoney(t.subtotal, cur))}
           {t.discount > 0 && sumRow(`Discount${quote.discount && quote.discount.type === 'percent' ? ` (${Number(quote.discount.value)}%)` : ''}`, `− ${fmtMoney(t.discount, cur)}`)}
           {/* Referral Discount: its own line under Discount, only when there is one. */}
           {t.referralDiscount > 0 && sumRow(`Referral Discount${quote.referralDiscount.type === 'percent' ? ` (${Number(quote.referralDiscount.value)}%)` : ''}`, `− ${fmtMoney(t.referralDiscount, cur)}`)}
@@ -434,6 +402,7 @@ async function quotePdfBlob(hub, q){
 const blobDataUrl = (blob) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
 // Download PDF: the quotation's PDF, saved as "<number>.pdf".
 async function downloadQuotePdf(hub, q){
+  if(q.pageId) return printQuotePage(hub, q).catch(() => hub.toast('The PDF could not be made'));   // the page's own print layout
   try {
     const blob = await quotePdfBlob(hub, q), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = `${q.number}.pdf`;
@@ -442,38 +411,34 @@ async function downloadQuotePdf(hub, q){
   } catch(e){ hub.toast('The PDF could not be made'); }
 }
 
-/* Sending a quote: Sent, and the quote and its email on the record's activity — the email with the
-   quotation's PDF attached (made first; without it if it can't be). → a promise, done once sent. */
+/* Sending a quote: Sent, its payment plan on the record, and the quote and its email on the record's
+   activity — the email with the link the client reads and signs at. A quote from before pages goes with
+   its PDF. → a promise, done once sent. */
 async function sendQuoteVia(hub, q){
   let pdf = null;
-  try { const blob = await quotePdfBlob(hub, q); pdf = {id:`att-${Date.now().toString(36)}`, name:`${q.number}.pdf`, size:blob.size, mime:'application/pdf', dataUrl:await blobDataUrl(blob)}; } catch(e){}
-  const sentAt = new Date();
-  const t = quoteTotals(q), cur = quoteCurrency(q);
-  const brandId = keepQuoteBrand();
+  if(!q.pageId) try { const blob = await quotePdfBlob(hub, q); pdf = {id:`att-${Date.now().toString(36)}`, name:`${q.number}.pdf`, size:blob.size, mime:'application/pdf', dataUrl:await blobDataUrl(blob)}; } catch(e){}
+  const sentAt = new Date(), t = quoteTotals(q), cur = quoteCurrency(q), brandId = keepQuoteBrand();
   hub.setQuotes(qs => qs.map(x => x.id === q.id ? {...x, status:'sent', sentAt, brandId} : x));
-  // Its linked payment plan takes the quote's terms now (accounting.jsx plansOnQuoteSent, ERP-863).
   plansOnQuoteSent(hub, {...q, status:'sent', sentAt});
   hub.add(q.object, q.recordId, {type:'quote', status:'sent', title:`${q.number} · ${q.title}`, quoteId:q.id, total:t.total, source:'you', by:null});
   hub.add(q.object, q.recordId, {type:'email', direction:'sent', status:'sent', to:[q.recipient.email].filter(Boolean), source:'you', by:null, quoteId:q.id, ...(pdf ? {attachments:[pdf]} : {}),
-    title:`Quotation ${q.number}: ${q.title}`,
-    body:`Hi ${emailFirstName(q.recipient.name) || 'there'},\n\nPlease find your quotation ${q.number} for ${q.title} below.\n\n`
-      + (q.items || []).map(it => `${it.name} — ${fmtMoney(quoteItemTotal(it), cur)}`).join('\n')
-      + `\n\nSubtotal: ${fmtMoney(t.subtotal, cur)}` + (t.discount ? `\nDiscount: − ${fmtMoney(t.discount, cur)}` : '') + (t.referralDiscount ? `\nReferral Discount: − ${fmtMoney(t.referralDiscount, cur)}` : '') + (q.vatRate != null ? `\nVAT (${t.vatRate}%): ${fmtMoney(t.vat, cur)}` : '')
-      + `\nTotal: ${fmtMoney(t.total, cur)}` + (q.validUntil ? `\nValid until ${fmtQuoteDate(q.validUntil)}.` : '')
-      + (!quoteShowsPlan(q) ? '' : q.payment ? `\n\nPayment plan (${PAYMENT_TYPE_LABEL[quotePlanOf(q).paymentType]}):\n` + quoteSchedule(q).map((x, i) => `${i + 1}. ${x.description} — ${fmtMoney(x.amount, cur)} — due ${fmtQuoteDate(x.dueDate) || x.tentative}`).join('\n') + (planOngoing(quotePlanOf(q)) ? '\nUntil cancelled' : '')
-        : (q.installments || []).length ? `\n\nPayment plan:\n` + q.installments.map((x, i) => `${i + 1}. ${x.description} — ${round2(x.percent)}% — ${fmtMoney(installmentAmount(q, x), cur)}${fmtTentative(x.due) ? ` — ${fmtTentative(x.due)}` : ''}`).join('\n') : '')
-      + (q.eSignature ? `\n\nPlease review and sign the quotation.` : '') + `\n\nView your quotation here:\n${quoteLink(q)}` + `\n\nKind regards,\n${CURRENT_USER.name}`});
+    title:`Your agreement ${q.number}: ${q.title}`,
+    body:`Hi ${emailFirstName(q.recipient.name) || 'there'},\n\nYour ${q.title} agreement is ready. Please read it and sign it here:\n${quoteLink(q)}\n\nTotal: ${fmtMoney(t.total, cur)}`
+      + (quoteShowsPlan(q) ? `\n\nPayments:\n` + quotePageRows(q).map((x, i) => `${i + 1}. ${x.name}: ${fmtMoney(x.amount, cur)}${x.when ? `, ${x.when.charAt(0).toLowerCase()}${x.when.slice(1)}` : ''}`).join('\n') + (q.payment && planOngoing(quotePlanOf(q)) ? '\nUntil cancelled' : '') : '')
+      + (q.validUntil ? `\n\nIt can be signed until ${fmtQuoteDate(q.validUntil)}.` : '') + `\n\nKind regards,\n${CURRENT_USER.name}`});
   hub.toast(`Quote ${q.number} sent`);
 }
+/* Signed by the client on the page: Signed, its plan dated and owed, "Quote signed" on the trail. */
+function signQuote(hub, q, {name, png, width, hash, at}){
+  const when = new Date(at || Date.now()), signedAt = ymdOf(when), signature = {name:String(name || q.recipient.name).slice(0, 120), png, width, hash, when:when.toISOString()};
+  hub.setQuotes(qs => qs.map(x => x.id === q.id ? {...x, status:'signed', signedAt, signature} : x));
+  plansOnQuoteSigned(hub, q, signedAt);
+  hub.add(q.object, q.recordId, {type:'quote', status:'signed', title:`${q.number} · ${q.title} signed`, quoteId:q.id, total:quoteTotal(q), source:'client', by:signature.name, at:when});
+}
 
-/* ── The builder (new, or editing a draft) ── the creation side panel (CreatePanelFrame), the
-   builder width (PANEL_BUILDER, 1160) for its six steps, which run down their own column on the left; the step's content on the
-   right — on Basics, under Record Type and the record when it isn't known (Tools → Quotes). */
-const QUOTE_STEPS = ['Basics', 'Services', 'Payment Plan', 'Terms & Conditions', 'E-Signature', 'Preview'];
+/* ── The builder ── a page over the content area, its steps along its top (activityCards.jsx CreatePageFrame). */
 const priceOk = (v) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) >= 0;
-const itemPricesOk = (it) => (it.milestones || []).length ? it.milestones.every(m => priceOk(m.price)) : priceOk(it.price);
-/* What the Services and Payment Terms steps check (the builder and a quote template): a service
-   or more, every price given; the discount within the subtotal (or 100%); the payment terms
+/* What the Payment Plan step checks: an amount, the discount within it (or 100%), the payment terms
    complete for the total (planOk). */
 /* The Referral Discount is checked as the Discount is, and the two together stay within the subtotal. */
 function quoteConfigChecks(q){
@@ -481,358 +446,192 @@ function quoteConfigChecks(q){
   const within = (x) => x.value === '' || x.value == null || (Number(x.value) >= 0 && (x.type === 'amount' ? Number(x.value) <= totals.subtotal : Number(x.value) <= 100));
   const discountOk = within(d);
   const referralOk = within(rd) && round2(totals.discount + discountAmount(rd, totals.subtotal)) <= totals.subtotal;
+  const vatOk = q.vatRate == null || q.vatRate === '' || (Number(q.vatRate) >= 0 && Number(q.vatRate) <= 100);
   const paymentOk = !(totals.total > 0) || planOk(quotePlanOf(q), totals.total);
-  return {totals, itemsOk:(q.items || []).length > 0 && q.items.every(itemPricesOk), discountOk, referralOk, paymentOk};
+  return {totals, amountOk:totals.subtotal > 0, discountOk, referralOk, vatOk, paymentOk};
 }
-// The services, payment terms and discount as saved: prices as numbers; the plan without an amount or currency (the quote's).
-const normalizeQuoteConfig = (q) => ({
-  items:(q.items || []).map(it => ({...it, price:Number(it.price) || 0, milestones:(it.milestones || []).map(m => ({...m, price:Number(m.price)}))})),
-  payment:(({amount, currency, discount, vatRate, ...p}) => p)(normalizePlan(quotePlanOf(q))), installments:undefined,
-  discount:{type:(q.discount || {}).type || 'percent', value:Number((q.discount || {}).value) || 0},
-  subtotal: subtotalTyped(q) && round2(q.subtotal) !== quoteServicesTotal(q) ? round2(q.subtotal) : undefined,
-});
+// The amount, payment terms and discount as saved; the plan without an amount or currency of its own (the quote's).
+const normalizeQuoteConfig = (q) => ({items:[], subtotal:exactAmount(q.subtotal), installments:undefined,
+  payment:(({amount, currency, discount, vatRate, ...p}) => p)(normalizePlan(quotePlanOf(q))),
+  discount:{type:(q.discount || {}).type || 'percent', value:Number((q.discount || {}).value) || 0}});
 const QUOTE_SECTION = {fontSize:11, fontWeight:600, color:T.attioFaint, textTransform:'uppercase', letterSpacing:.4};
 const QUOTE_MONEY = {fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'};
 const quoteSumRow = (l, v, strong) => <div style={{display:'flex', justifyContent:'space-between', gap:12, padding:'6px 0', fontSize: strong ? 15 : 13, fontWeight: strong ? 700 : 400, color:T.attioText}}><span>{l}</span><span style={QUOTE_MONEY}>{v}</span></div>;
 
-/* Services (`template`: a quote template's) — a
-   saved service (Choose Service: the cards' window, above), or a new one (New Service, the filled
-   button: the Services panel; the new service goes straight onto the quote); each service added
-   with its milestone prices (or its price) editable here; the services subtotal. */
-/* Choose Service (2026-11-17): the saved services not on the quote yet, as cards — its name, its
-   price, what it covers and its milestones; pick one, then Add Service puts it on the quote. */
-function ServicePickerModal({services, onCancel, onAdd}){
-  const [picked, setPicked] = React.useState('');
-  const [q, setQ] = React.useState('');
-  const f = q.trim().toLowerCase(), shown = services.filter(s => !f || String(s.name || '').toLowerCase().includes(f));
-  return ReactDOM.createPortal(
-    <StModal title="Choose Service" primary="Add Service" width={760} canSubmit={!!picked} onCancel={onCancel} onSubmit={()=>picked && onAdd(picked)}>
-      <div style={{position:'relative'}}>
-        <div style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none', display:'flex'}}><Icon name="search" size={13} color={T.gray400}/></div>
-        <input autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder="Search services" aria-label="Search services" style={{...fieldInput, paddingLeft:30}}/>
-      </div>
-      <div role="radiogroup" aria-label="Services" style={{display:'grid', gridTemplateColumns:'repeat(2, minmax(0, 1fr))', gap:12, maxHeight:'min(460px, calc(100vh - 300px))', overflowY:'auto', padding:2}}>
-        {shown.map(s => { const svc = withMilestonePrices(s), on = s.id === picked, text = richTextPlain(s.description || ''); return (
-          <div key={s.id} role="radio" aria-checked={on} tabIndex={0} onClick={()=>setPicked(s.id)} onDoubleClick={()=>onAdd(s.id)}
-            onKeyDown={e=>{ if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); setPicked(s.id); } }}
-            style={{border:`1px solid ${on ? T.black : T.attioLine}`, boxShadow: on ? `0 0 0 1px ${T.black}` : 'none', borderRadius:12, padding:14, cursor:'pointer', display:'flex', flexDirection:'column', gap:8, minWidth:0, background:'#fff'}}>
-            <div style={{display:'flex', alignItems:'baseline', gap:10}}>
-              <span style={{flex:1, minWidth:0, fontSize:14, fontWeight:600, color:T.attioText}}>{s.name}</span>
-              <span style={{fontSize:13, color:T.attioText, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtMoney(servicePrice(svc), s.currency)}</span>
-            </div>
-            {text && <div style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.5, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical', overflow:'hidden'}}>{text}</div>}
-            {(svc.milestones || []).length > 0 && <div style={{fontSize:12, color:T.gray600}}>{bulkPlural(svc.milestones.length, 'milestone')}</div>}
-          </div>); })}
-        {!shown.length && <div style={{gridColumn:'1 / -1', fontSize:13, color:T.attioMuted, padding:'16px 4px'}}>{services.length ? 'No services match' : 'No services to add'}</div>}
-      </div>
-    </StModal>, document.body);
-}
-function QuoteServicesFields({q, set, checks, template}){
-  const hub = useRecordHub(), cur = quoteCurrency(q);
-  const [choosing, setChoosing] = React.useState(false);
-  const [creating, setCreating] = React.useState(false);
-  // Only the services the person may use (Templates → Services → Use, 2026-11-26); a new one is published first.
-  const catalog = hub.services.filter(s => !q.items.some(it => it.serviceId === s.id) && templateCan('services', 'use', s));
-  const [publishSvc, publishSvcModal] = usePublishTemplate('services', 'Service');
-  const label = {fontSize:12.5, color:T.gray600, marginBottom:6, display:'block'};
-  const setMilestone = (iid, mid, p) => set({items:q.items.map(it => it.id !== iid ? it : {...it, milestones:it.milestones.map(m => m.id === mid ? {...m, ...p} : m)})});
-  const setItem = (iid, p) => set({items:q.items.map(it => it.id !== iid ? it : {...it, ...p})});
-  // A service in another currency comes in at Settings' exchange rate.
-  const addRecord = (s) => set({items:[...q.items, ...itemsIn([quoteItemOf(s)], s.currency, cur)], ...(q.title === '' ? {title:s.name} : {})});
-  const addService = (id) => { const s = hub.services.find(x => x.id === id); if(s) addRecord(s); };
-  const priceInput = (value, onChange, ariaLabel) => (
-    <div style={{width:150, flexShrink:0, position:'relative'}}>
-      <span style={{position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', fontSize:12, color:T.attioMuted, pointerEvents:'none'}}>{cur}</span>
-      <input value={value} onChange={e=>onChange(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" aria-label={ariaLabel}
-        style={{...fieldText, paddingLeft:44, textAlign:'right', fontVariantNumeric:'tabular-nums', borderColor: priceOk(value) ? T.borderStrong : T.red}}/>
-    </div>
-  );
-  return (<>
-    {/* Choose Service: the saved services as cards (ServicePickerModal); New Service: the Services panel. */}
-    <div style={{display:'flex', alignItems:'center', gap:8}}>
-      <StSecondary label="Choose Service" onClick={()=>setChoosing(true)}/>
-      {templateCan('services', 'create') && <StCta label="New Service" onClick={()=>setCreating(true)}/>}
-    </div>
-    {q.items.map(it => (
-      <div key={it.id} style={{border:`1px solid ${T.attioLine}`, borderRadius:12, padding:16, display:'flex', flexDirection:'column', gap:12}}>
-        <div style={{display:'flex', alignItems:'flex-start', gap:10}}>
-          <div style={{flex:1, minWidth:0}}>
-            <div style={{fontSize:14.5, fontWeight:600, color:T.attioText}}>{it.name}</div>
-            <RichTextView html={it.description} style={{fontSize:12.5, color:T.attioMuted, marginTop:4}}/>
-          </div>
-          {!it.milestones.length && priceInput(it.price ?? '', (v)=>setItem(it.id, {price:v}), `${it.name} price`)}
-          <button type="button" title="Remove service" onClick={()=>set({items:q.items.filter(x => x.id !== it.id)})} style={{border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:4}}>
-            <Icon name="trash" size={14} color={T.gray600}/></button>
-        </div>
-        {it.milestones.map((m, i) => (
-          <div key={m.id} style={{display:'flex', alignItems:'center', gap:12, padding:'10px 12px', borderRadius:8, background:T.headerBg}}>
-            <span style={{width:20, height:20, borderRadius:9999, background:'#fff', border:`1px solid ${T.attioLine}`, fontSize:11, fontWeight:600, color:T.attioText,
-              display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, fontVariantNumeric:'tabular-nums'}}>{i + 1}</span>
-            <div style={{flex:1, minWidth:0}}>
-              <div style={{fontSize:13, fontWeight:500, color:T.attioText}}>{m.name}</div>
-              {m.description && <div style={{fontSize:12.5, color:T.attioMuted, lineHeight:1.45}}>{m.description}</div>}
-            </div>
-            {priceInput(m.price, (v)=>setMilestone(it.id, m.id, {price:v}), `${m.name} price`)}
-          </div>
-        ))}
-        {it.milestones.length > 0 && <div style={{display:'flex', justifyContent:'flex-end', gap:12, fontSize:12.5, color:T.attioMuted}}>
-          <span>Service total</span><span style={{...QUOTE_MONEY, color:T.attioText, fontWeight:500}}>{fmtMoney(quoteItemTotal(it), cur)}</span>
-        </div>}
-      </div>
-    ))}
-    {!q.items.length && <div style={{fontSize:13, color:T.attioMuted}}>{template ? 'Add the services this template is for.' : 'Add the services this quote is for.'}</div>}
-    {q.items.length > 0 && <div style={{borderTop:`1px solid ${T.border}`, paddingTop:8}}>{quoteSumRow('Services subtotal', fmtMoney(quoteServicesTotal(q), cur), true)}</div>}
-    {choosing && <ServicePickerModal services={catalog} onCancel={()=>setChoosing(false)} onAdd={(id)=>{ addService(id); setChoosing(false); }}/>}
-    {creating && <ServiceFormPanel zIndex={90} onCancel={()=>setCreating(false)}
-      onSave={(vals)=>publishSvc(null, (where) => { const rec = {...newServiceRecord(vals), ...where}; hub.setServices(ss => [...ss, rec]); addRecord(rec); setCreating(false); hub.toast('Service published'); })}/>}
-    {publishSvcModal && ReactDOM.createPortal(publishSvcModal, document.body)}
-  </>);
-}
-/* Payment Plan — the quote's currency, then the payment terms for the quote's total
-   (PaymentTermsFields), then the discount on the services subtotal (a percentage or an amount)
-   and VAT on the discounted subtotal, down to the total. `referral`: the quote's record has a
-   referral link — the Referral Discount is offered under the Discount, with the same control. */
-/* `plans` (2026-11-24): the record's payment plans the quote can start from — Existing Payment Plan,
-   first: picking one puts its terms, discount and VAT on the quote and links them (`linkedPlanId`;
-   sending the quote then updates that plan — plansOnQuoteSent); None unlinks, keeping what's set. */
-function QuotePaymentFields({q, set, checks, referral, plans}){
-  const {totals, discountOk, referralOk} = checks, cur = quoteCurrency(q);
-  // Another currency restates every price (and an amount discount) in it.
-  const setCurrency = (c) => c && c !== cur && set({currency:c, items:itemsIn(q.items, cur, c), subtotal: subtotalTyped(q) ? String(convertAmount(q.subtotal, cur, c)) : undefined, discount:discountIn(q.discount, cur, c),
+/* Payment Plan — Amount and its currency, discount (`referral`: a Referral Discount too), VAT; then the
+   payment terms (PaymentTermsFields). `kept`: the plan a clone changes ({id, signedOn, locked, paid}) — what's
+   paid on it stays as it is. */
+function QuotePaymentFields({q, set, checks, referral, kept}){
+  const {totals, discountOk, referralOk} = checks, cur = quoteCurrency(q), k = kept || {}, plan = planWithKept(quotePlanOf(q), totals.total, kept);
+  // Another currency restates the amount (and an amount discount) in it.
+  const setCurrency = (c) => c && c !== cur && set({currency:c, subtotal: subtotalTyped(q) ? String(convertAmount(q.subtotal, cur, c)) : q.subtotal, discount:discountIn(q.discount, cur, c),
     ...(q.referralDiscount ? {referralDiscount:discountIn(q.referralDiscount, cur, c)} : {})});
-  // A discount's field — Discount and Referral Discount alike (accounting.jsx DiscountControl).
   const discountField = (label, key, ok, off) => <DiscountControl label={label} value={q[key]} currency={cur} ok={ok} off={off} onChange={(d)=>set({[key]:d})}/>;
-  // A plan's terms on the quote: its payment terms; its discount (an amount restated in the quote's currency) and VAT.
-  const usePlan = (id) => {
-    if(!id){ set({linkedPlanId:undefined}); return; }
-    const s = (plans || []).find(x => x.id === id); if(!s) return;
-    const p = planOf(s), pc = s.currency || p.currency, {amount, currency, discount, vatRate, ...terms} = p;
-    set({linkedPlanId:id, payment:newPaymentPlan(terms), discount:discountIn({type:(discount || {}).type || 'percent', value:(discount || {}).value || ''}, pc, cur),
-      ...(vatRate != null && vatRate !== '' ? {vatRate:Number(vatRate) || 0} : {})});
-  };
-  return (<>
-    {/* The plan it starts from, then the plan's own fields (accounting.jsx PaymentTermsFields); what the
-        quote comes to in their Amount section (2026-12-25: it was under the schedule). */}
-    <PaymentTermsFields plan={quotePlanOf(q)} onChange={(p)=>set({payment:p})} total={totals.total} currency={cur} head={(plans || []).length > 0 &&
-      <Field label="Existing Plan" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
-        <Dropdown value={q.linkedPlanId || ''} placeholder="Select payment plan" controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Existing payment plan"
-          options={[{value:'', label:'None'}, ...plans.map(s => ({value:s.id, label:`${s.number} · ${PAYMENT_TYPE_LABEL[paymentTypeOf(s)]} · ${fmtMoney(s.total, scheduleCurrency(s))}`}))]} onChange={usePlan}/><span/></div></Field>}
+  return (
+    <PaymentTermsFields fromSigning plan={plan} onChange={(p)=>set({payment:p})} onTotal={(t, p)=>set({payment:p, subtotal:String(amountForTotal(q, t))})} total={totals.total} currency={cur} locked={k.locked} scheduleId={k.id} paid={k.paid}
       amountFields={<>
-        <Field label="Services Subtotal" wide><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
-          {/* The services' amount, changeable; left empty, it's theirs again. */}
-          <input value={q.subtotal ?? String(quoteServicesTotal(q))} onChange={e=>set({subtotal:e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')})} onBlur={()=>q.subtotal != null && !subtotalTyped(q) && set({subtotal:undefined})}
-            inputMode="decimal" placeholder={String(quoteServicesTotal(q))} aria-label="Services subtotal" style={{...fieldInput, height:PT_H, boxSizing:'border-box', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/>
-          <Dropdown required value={cur} options={quoteCurrencyOptions(cur)} controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Currency" onChange={setCurrency}/></div></Field>
+        <Field label="Amount" wide required><div style={{display:'grid', gridTemplateColumns:`${PT_W}px ${PT_W}px`, gap:12}}>
+          <input value={/\.\d{3,}$/.test(q.subtotal ?? '') ? round2(q.subtotal) : q.subtotal ?? ''} onChange={e=>set({subtotal:e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')})}
+            inputMode="decimal" placeholder="0" aria-label="Amount" style={{...fieldInput, height:PT_H, boxSizing:'border-box', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/>
+          {k.any ? <div style={{display:'flex', alignItems:'center', fontSize:13, color:T.attioText}}>{cur}</div>
+            : <Dropdown required value={cur} options={quoteCurrencyOptions(cur)} controlStyle={{...fieldControl, height:PT_H, boxSizing:'border-box'}} ariaLabel="Currency" onChange={setCurrency}/>}</div></Field>
         {discountField('Discount', 'discount', discountOk, totals.discount)}
         {referral && discountField('Referral Discount', 'referralDiscount', referralOk, totals.referralDiscount)}
-        <Field label="VAT" wide><div style={{display:'flex', alignItems:'center', height:PT_H, fontSize:13, color:T.attioText, fontVariantNumeric:'tabular-nums'}}>{totals.vatRate}% · {fmtMoney(totals.vat, cur)}</div></Field>
-        <PlanTotalRow total={totals.total} currency={cur} per={paymentTypeOf(quotePlanOf(q)) === 'recurring' ? `a ${quotePlanOf(q).frequency === 'yearly' ? 'year' : 'month'}` : null}/>
+        <Field label="VAT" wide><div style={{width:PT_W, display:'flex', alignItems:'center', gap:6, border:`1px solid ${checks.vatOk ? T.borderStrong : T.red}`, borderRadius:8, padding:'0 10px', height:PT_H, boxSizing:'border-box', background:'#fff'}}>
+          <input value={q.vatRate ?? ''} onChange={e=>set({vatRate:e.target.value.replace(/[^0-9.]/g, '')})} inputMode="decimal" placeholder="0" aria-label="VAT percentage"
+            style={{flex:1, minWidth:0, border:'none', outline:'none', fontSize:13, fontFamily:'inherit', color:T.attioText, background:'transparent', textAlign:'right', fontVariantNumeric:'tabular-nums'}}/>
+          <span style={{fontSize:12, color:T.attioMuted, whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums'}}>%{totals.vat > 0 ? ` · ${fmtMoney(totals.vat, cur)}` : ''}</span></div></Field>
       </>}/>
-  </>);
+  );
 }
-const QUOTE_STEPPER_W = 200, QUOTE_PANEL_W = PANEL_BUILDER;   // 1160 (2026-12-10, as before 2026-11-27); the steps column and the step share it
-/* A quote template as the quotation a customer would get (QuoteDocument), with sample details
-   where a quote has its own: who it's for, its record, number and dates. */
-const sampleQuoteOf = (t) => ({...t, number:`Q-${new Date().getFullYear()}-0000`, title:t.title || t.name, object:'deals', recordId:null,
-  sampleRecord:{name:'Sample Deal'}, recipient:{name:'Sample Client', email:'sample.client@email.com'}, createdAt:new Date(),
+/* A quote template as the page a client would get, with sample details where a quote has its own. */
+const sampleTotalOf = (t) => (QUOTE_PAGE_FILES[t.pageId] || {}).sample || 0;
+const sampleQuoteOf = (t) => ({...t, isTemplate:true, ...(sampleTotalOf(t) ? {subtotal:sampleTotalOf(t), vatRate:0, currency:'AED'} : {subtotal:10000, vatRate:QUOTE_VAT_RATE, currency:defaultCurrency()}), discount:undefined,
+  payment:newPaymentPlan({paymentType:'installments', depositBy:'percent', depositPercent:50, count:2}), number:`Q-${new Date().getFullYear()}-0000`, title:t.title || t.name, object:'deals', recordId:null,
+  sampleRecord:{name:'Sample Deal', phone:'+971 50 000 0000'}, recipient:{name:'Sample Client', email:'sample.client@email.com'}, createdAt:new Date(),
   validUntil:ymdOf(new Date(Date.now() + 30 * 86400000)), eSignature:!!t.eSignature, status:'draft'});
-/* `mode` 'new' (`object` / `id`: the record it's for, when started from one) or 'edit' (`id`: the
-   quote). Always full height at the CRM's right edge (placement 'fixed'), wherever it's opened.
-   `onClose(saved)`: the saved quote, or nothing (cancelled).
-   `template` {initial?, templates, onSave(values)} (2026-11-17): the same six steps make or edit a
-   quote template (Settings → Templates → Quote Templates) — Basics without a record, recipient or
-   validity: the template's name and code, the quote's title and description; Preview with sample
-   details. */
-function QuoteBuilder({mode, id, object, onClose, placement = 'fixed', template}){
+// A clone starts from the installments as they are on the plan now: their dates may have been edited there (accounting.jsx Edit Payment Plan).
+const datesOnPlan = (hub, q) => { const s = planOfQuote(hub, q), p = s && s.quoteId === q.id && (s.revision || 1) > 1 ? s.plan : null; return p && p.paymentType === 'installments' && p.rowDates === 'own' ? {schedule:'custom', rowDates:'own', rows:p.rows} : {}; };
+/* `mode` 'new' (`object` / `id`: the record it's for, when started from one) or 'edit' (`id`: the quote — a
+   draft in place, a sent or signed one as a clone). `onClose(saved)`: the saved quote, or nothing.
+   `template` {initial?, templates, onSave(values)}: the same steps make or edit a quote template. */
+function QuoteBuilder({mode, id, object, onClose, onLeave, template}){
   const hub = useRecordHub();
   const isTpl = !!template, tpl0 = isTpl ? template.initial || null : null;
-  const existing = mode === 'edit' ? hub.quotes.find(q => q.id === id) : null;
+  const existing = mode === 'edit' ? hub.quotes.find(q => q.id === id) : null, cloning = !!existing && existing.status !== 'draft';
   const recordId0 = mode === 'new' && object && id != null ? id : null;
-  const [step, setStep] = React.useState(0);
-  const [target, setTarget] = React.useState(() => existing ? {object:existing.object, id:existing.recordId} : {object:object || hubObjects()[0], id:recordId0});
+  const [at, setAt] = React.useState('Basics'), [discarding, setDiscarding] = React.useState(null);
+  const [target, setTarget] = React.useState(() => existing ? {object:existing.object, id:existing.recordId} : {object:object || quoteObjects()[0] || 'deals', id:recordId0});
   const fixedRecord = !!existing || (mode === 'new' && object && recordId0 != null);
   const person0 = target.id != null ? hubRecordPerson(hub, target.object, target.id) : null;
-  const [q, setQ] = React.useState(() => existing ? {...JSON.parse(JSON.stringify(existing)), description:existing.description || richHtmlOf(existing.notes || ''), notes:undefined,
-      items:(existing.items || []).map(withItemMilestonePrices), payment:quotePlanOf(existing), installments:undefined, discount:existing.discount || {type:'percent', value:''},
-      vatRate:existing.vatRate ?? QUOTE_VAT_RATE, terms:existing.terms || '', eSignature:!!existing.eSignature, currency:quoteCurrency(existing), showBankDetails:!!existing.showBankDetails}
-    : tpl0 ? {name:tpl0.name || '', title:tpl0.title || '', recipient:{name:'', email:''}, description:tpl0.description || '', items:copyItems(tpl0.items), subtotal:tpl0.subtotal, payment:quotePlanOf(tpl0),
-      discount:tpl0.discount || {type:'percent', value:''}, vatRate:tpl0.vatRate ?? QUOTE_VAT_RATE, terms:tpl0.terms || '', eSignature:!!tpl0.eSignature, templateId:null, currency:quoteCurrency(tpl0), validUntil:''}
-    : {name:'',
-    title:'', recipient:{name:(person0 && person0.name) || '', email:(person0 && person0.email) || ''}, description:'', items:[], payment:newPaymentPlan(),
-    discount:{type:'percent', value:''}, vatRate:QUOTE_VAT_RATE, terms:'', eSignature:false, templateId:null, currency:defaultCurrency(),
-    validUntil:ymdOf(new Date(Date.now() + 30 * 86400000)), showBankDetails:hasBankDetails(orgBrand())});
-  const bankSaved = hasBankDetails(orgBrand());
-  const [sending, setSending] = React.useState(false);
-  // Other services, or other prices: their own amount again, not one typed over it.
-  const set = (p) => setQ(x => ({...x, ...('items' in p && !('subtotal' in p) ? {subtotal:undefined} : {}), ...p}));
+  const from = existing || tpl0;
+  const [q, setQ] = React.useState(() => ({name:(tpl0 && tpl0.name) || '', recipient:existing ? {...existing.recipient} : {name:(person0 && person0.name) || '', email:(person0 && person0.email) || '', phone:(person0 && person0.phone) || ''}, consultantPhone:null,
+    pageId:(from && from.pageId) || null, pageEdits:(from && from.pageEdits) || {}, fileName:(from && from.fileName) || '', templateId:(existing && existing.pageId && existing.templateId) || null, title:(existing && existing.pageId && existing.title) || '',
+    subtotal:from ? String(quoteTotals(from).exact || '') : '', payment:openSchedule(from ? {...quotePlanOf(from), ...(cloning ? datesOnPlan(hub, existing) : {}), ...(cloning ? {} : {issue:{type:'signed'}})} : newPaymentPlan({depositBy:'amount'}), from ? quoteTotals(from).total : 0), discount:(from && from.discount) || {type:'amount', value:''}, referralDiscount:existing ? existing.referralDiscount : undefined,
+    vatRate:(from && from.vatRate) ?? QUOTE_VAT_RATE, currency:from ? quoteCurrency(from) : defaultCurrency(),
+    validUntil: existing && existing.validUntil && (!cloning || existing.validUntil >= ymdOf(new Date())) ? existing.validUntil : isTpl ? '' : ymdOf(new Date(Date.now() + 30 * 86400000))}));
+  const set = (p) => setQ(x => ({...x, ...p}));
+  // What's typed isn't lost on the way out: Close, Cancel, Escape and another page ask first once something has changed.
+  const now = JSON.stringify([q, target]), openedAs = React.useRef(now), touched = React.useRef(false), dirty = touched.current && now !== openedAs.current;
+  useLeaveGuard(dirty, (go) => setDiscarding({go}));
+  const close = () => dirty ? setDiscarding({}) : onClose();
+  const [sending, setSending] = React.useState(false), [replacing, setReplacing] = React.useState(false), [templating, setTemplating] = React.useState(null);
   // A record picked here fills in its person.
-  React.useEffect(() => { if(fixedRecord || isTpl) return; const p = target.id != null ? hubRecordPerson(hub, target.object, target.id) : null; set({recipient:{name:(p && p.name) || '', email:(p && p.email) || ''}}); }, [target.object, target.id]);
-  const [pick, setPick] = React.useState('');
-  const [expanded, setExpanded] = React.useState(false);   // Preview: the quotation in a larger modal
-  const [templating, setTemplating] = React.useState(null); // Save as template: its name
+  React.useEffect(() => { if(fixedRecord || isTpl) return; const p = target.id != null ? hubRecordPerson(hub, target.object, target.id) : null; set({recipient:{name:(p && p.name) || '', email:(p && p.email) || '', phone:(p && p.phone) || ''}}); }, [target.object, target.id]);
   const templates = quoteTemplatesOf(hub.data);
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((q.recipient.email || '').trim());
   /* Referral Discount (2026-11-23): offered while the quote's record has a referral link on either
-     side (recordHub.jsx hasReferralLink) — never on a template. Without one the field isn't shown,
-     what it holds counts as nothing and isn't saved with the quote. */
+     side (recordHub.jsx hasReferralLink) — never on a template. */
   const referralOn = React.useMemo(() => { const record = !isTpl && target.id != null ? hubRecord(hub, target.object, target.id) : null;
     return !!record && hasReferralLink(hub, target.object, record); }, [hub.records.contacts, hub.records.deals, hub.records.customers, target.object, target.id, isTpl]);
   const referralValue = referralOn && q.referralDiscount ? Number(q.referralDiscount.value) || 0 : 0;
   const checks = quoteConfigChecks(referralOn ? q : {...q, referralDiscount:undefined}), totals = checks.totals;
-  const stepOk = [isTpl ? !!q.name.trim() : target.id != null && !!q.recipient.name.trim() && validEmail, checks.itemsOk, checks.discountOk && checks.referralOk && checks.paymentOk, true, true, true];
-  // The payment plans the quote can start from (2026-11-24): the ones its record shows, still running.
-  const linkablePlans = React.useMemo(() => { const record = !isTpl && target.id != null ? hubRecord(hub, target.object, target.id) : null;
-    // Only plans they may view, each on its own record (decision 5).
-    return record ? recordPlansOf(hub.accounting, target.object, record, hub.records).filter(s => planState(s) !== 'paid' && !s.cancelledOn
-      && (() => { const r = (hub.records[s.object] || []).find(x => String(x.id) === String(s.recordId)); return !r || paymentTermsCan('view', s.object, r); })()) : []; },
-    [hub.accounting, hub.records, target.object, target.id, isTpl]);
-  const draft = () => ({...q, title:q.title.trim() || (q.items[0] && q.items[0].name) || 'Quotation', recipient:{name:q.recipient.name.trim(), email:q.recipient.email.trim()},
-    ...normalizeQuoteConfig(q), referralDiscount: referralValue > 0 ? {type:q.referralDiscount.type || 'percent', value:referralValue} : undefined, object:target.object, recordId:target.id,
-    linkedPlanId: q.linkedPlanId && linkablePlans.some(s => s.id === q.linkedPlanId) ? q.linkedPlanId : undefined});
-  // Edit & Clone Quote (2026-11-27): a sent quote is never changed — saving makes a new quote from the copy (see the header).
-  const cloning = !!existing && existing.status === 'sent';
+  // A clone changes the plan its original made: what's paid on it stays (accounting.jsx keptOfPlan).
+  const plan = existing ? planOfQuote(hub, existing) : null, kept = plan ? keptOfPlan(plan) : null;
+  const consultant = isTpl ? {} : quotePageFill(hub, {...(existing || {createdBy:CURRENT_USER.name}), object:target.object, recordId:target.id, recipient:q.recipient, brandId:null}).owner, consultantPhone = q.consultantPhone ?? consultant.phone ?? '';
+  const terms = planWithKept(quotePlanOf(q), totals.total, kept), fits = keptFits(terms, totals.total, kept);
+  /* A quote: who it's for, its payment plan, then its template (its page to change there, for whoever may), and
+     the whole of it (Mohsin, 2026-12-29). A template: its name and page; the payment plan is each quote's own. */
+  const canPage = isTpl || quotePageCan(), TPL = 'Quote Template';
+  const steps = isTpl ? ['Basics', 'Page', 'Preview'] : ['Basics', 'Payment Plan', TPL, 'Preview'], step = Math.max(0, steps.indexOf(at)), last = steps.length - 1;
+  const ok = {Basics: isTpl ? !!q.name.trim() : target.id != null && !!q.recipient.name.trim() && validEmail, Page:!!q.pageId, [TPL]:!!q.pageId,
+    'Payment Plan': checks.amountOk && checks.discountOk && checks.referralOk && checks.vatOk && checks.paymentOk && fits, Preview:true};
+  const allOk = steps.every(s => ok[s]), filled = !!from;
+  const draft = () => ({title:q.title || 'Quote', recipient:{name:q.recipient.name.trim(), email:q.recipient.email.trim(), phone:String(q.recipient.phone || '').trim()}, consultant:isTpl ? undefined : {name:consultant.name, phone:consultantPhone.trim()}, templateId:q.templateId, pageId:q.pageId, pageEdits:q.pageEdits,
+    vatRate:Number(q.vatRate) || 0, currency:q.currency, validUntil:q.validUntil, eSignature:true, ...normalizeQuoteConfig({...q, payment:terms}), paidRows:isTpl ? undefined : keptRows(terms, kept),
+    referralDiscount: referralValue > 0 ? {type:q.referralDiscount.type || 'percent', value:referralValue} : undefined, object:target.object, recordId:target.id});
   const save = (andSend) => {
-    let saved;
+    let saved; const d = draft();
     // On a record whose Tools → Quotes covers it: Create for a new quote (or a clone), Edit for a draft's changes.
-    { const d0 = draft(), need = existing && !cloning ? 'edit' : 'create', rec = (hub.records[d0.object] || []).find(r => String(r.id) === String(d0.recordId)) || null;
-      if(rec && !toolCan(d0.object, rec, 'quotes', need)) return hub.toast(`You can't ${need === 'edit' ? 'edit a quote' : 'add a quote'} on this ${(HUB_NOUN[d0.object] || 'record').toLowerCase()}`); }
-    if(cloning){
-      saved = {...draft(), id:`q-${Date.now().toString(36)}`, number:quoteNumber(hub.quotes), status:'draft', createdAt:new Date(), createdBy:CURRENT_USER.name, clonedFrom:existing.id};
-      hub.setQuotes(qs => [...qs, saved]);
-      hub.add(saved.object, saved.recordId, {type:'quote', status:'draft', title:`${saved.number} · ${saved.title} · cloned from ${existing.number}`, quoteId:saved.id, total:quoteTotal(saved), source:'you', by:null});
-    }
-    else if(existing){ saved = {...existing, ...draft()}; hub.setQuotes(qs => qs.map(x => x.id === existing.id ? saved : x)); }
+    { const need = existing && !cloning ? 'edit' : 'create', rec = (hub.records[d.object] || []).find(r => String(r.id) === String(d.recordId)) || null;
+      if(rec && !toolCan(d.object, rec, 'quotes', need)) return hub.toast(`You can't ${need === 'edit' ? 'edit a quote' : 'add a quote'} on this ${(HUB_NOUN[d.object] || 'record').toLowerCase()}`); }
+    if(existing && !cloning){ saved = {...existing, ...d}; hub.setQuotes(qs => qs.map(x => x.id === existing.id ? saved : x)); }
     else {
-      saved = {...draft(), id:`q-${Date.now().toString(36)}`, number:quoteNumber(hub.quotes), status:'draft', createdAt:new Date(), createdBy:CURRENT_USER.name};
+      saved = {...d, id:`q-${Date.now().toString(36)}`, number:quoteNumber(hub.quotes), status:'draft', createdAt:new Date(), createdBy:CURRENT_USER.name, ...(cloning ? {clonedFrom:existing.id} : {})};
       hub.setQuotes(qs => [...qs, saved]);
-      hub.add(saved.object, saved.recordId, {type:'quote', status:'draft', title:`${saved.number} · ${saved.title}`, quoteId:saved.id, total:quoteTotal(saved), source:'you', by:null});
+      hub.add(saved.object, saved.recordId, {type:'quote', status:'draft', title:`${saved.number} · ${saved.title}${cloning ? ` · cloned from ${existing.number}` : ''}`, quoteId:saved.id, total:quoteTotal(saved), source:'you', by:null});
     }
     if(andSend){ setSending(true); return sendQuoteVia(hub, saved).then(() => onClose(saved)); }
     hub.toast(existing && !cloning ? 'Quote saved' : `Quote ${saved.number} saved as draft`);
     onClose(saved);
   };
-  // A template, saved from the steps: its name, the quote's title and description, and what the steps set.
-  const saveAsTemplate = () => template.onSave({name:q.name.trim(), title:q.title.trim(), description:q.description, ...normalizeQuoteConfig(q), vatRate:q.vatRate, terms:q.terms,
-    eSignature:!!q.eSignature, currency:q.currency});
-  // A saved template (chosen on Basics) fills in the title and description still empty, the services and milestones, payment terms, discount and VAT, terms and e-signature.
-  const useTemplate = (tid) => {
-    const t = templates.find(x => x.id === tid); if(!t) return;
-    // Its prices in the quote's currency (Settings' exchange rates).
-    const from = quoteCurrency(t), to = quoteCurrency(q);
-    set({templateId:t.id, items:itemsIn(copyItems(t.items), from, to), subtotal: subtotalTyped(t) ? String(convertAmount(t.subtotal, from, to)) : undefined, payment:quotePlanOf(t),
-      discount:discountIn({type:(t.discount || {}).type || 'percent', value:(t.discount || {}).value || ''}, from, to),
-      vatRate:t.vatRate ?? QUOTE_VAT_RATE, terms:t.terms || '', title:q.title || t.title || t.name,
-      description: richIsEmpty(richHtmlOf(q.description)) ? t.description || '' : q.description, ...(t.eSignature != null ? {eSignature:!!t.eSignature} : {})});
-  };
-  // Save as Template: named, then published (Publish For — templates.jsx PublishTemplateModal).
+  // What a template holds: its page.
+  const templateValues = (name) => ({name, pageId:q.pageId, pageEdits:q.pageEdits, fileName:q.fileName, title:undefined, description:undefined, terms:undefined});
+  // The template chosen: its page. The payment plan is the quote's own.
+  const useTemplate = (tid) => { const t = templates.find(x => x.id === tid); if(t) set({templateId:t.id, title:t.name, pageId:t.pageId, pageEdits:t.pageEdits || {}, fileName:t.fileName || ''}); };
   const [publishQt, publishQtModal] = usePublishTemplate('quoteTemplates', 'Template');
   const saveTemplate = (name) => publishQt(null, (where) => {
-    const d = draft();
-    const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(templates), name, title:d.title, description:d.description, eSignature:!!d.eSignature,
-      items:d.items, subtotal:d.subtotal, payment:d.payment, discount:d.discount, vatRate:d.vatRate, terms:d.terms, currency:quoteCurrency(d),
-      createdBy:CURRENT_USER.name, createdAt:new Date(), ...where};
+    const t = {id:`qt-${Date.now().toString(36)}`, code:nextTemplateCode(templates), ...templateValues(name), createdBy:CURRENT_USER.name, createdAt:new Date(), ...where};
     hub.setData(x => ({...x, quoteTemplates:[...quoteTemplatesOf(x), t]}));
     setTemplating(null); hub.toast(`Template ${t.code} published`);
   });
-  const section = QUOTE_SECTION;
-  const preview = isTpl ? sampleQuoteOf({...q, name:q.name.trim() || 'Quote Template'})
-    : {...draft(), number: existing && !cloning ? existing.number : quoteNumber(hub.quotes, true), createdAt: existing && !cloning ? existing.createdAt : new Date(), status:'draft'};
-  // A template or a quote already made (a draft or a sent one — 2026-11-24): every step reads as done and any can be opened.
-  const last = QUOTE_STEPS.length - 1, filled = (isTpl && !!tpl0) || !!existing;
+  const preview = isTpl ? sampleQuoteOf({pageId:q.pageId, pageEdits:q.pageEdits, name:q.name})
+    : {...draft(), number: existing && !cloning ? existing.number : quoteNumber(hub.quotes, true), createdAt:new Date(), createdBy:CURRENT_USER.name, status:'draft'};
+  // Only templates with a page that the person may use (Templates → Quote Templates → Use).
+  const usable = templates.filter(t => t.pageId && (templateCan('quoteTemplates', 'use', t) || t.id === q.templateId)), objects = quoteObjects();
+  const pageStep = at === 'Page' || (at === TPL && canPage && !!q.pageId);
+  const picker = <FormSelect value={usable.some(t => t.id === q.templateId) ? q.templateId : ''} placeholder={usable.length ? 'Select quote template' : 'No quote templates yet'}
+    options={usable.map(t => ({value:t.id, label:t.name}))} onChange={useTemplate}/>;
+  const openedOn = object && id != null && !existing ? hubRecord(hub, object, id) : null;
   return (
-    <CreatePanelFrame title={isTpl ? (tpl0 ? 'Edit Quote Template' : 'Add Quote Template') : cloning ? 'Edit & Clone Quote' : existing ? 'Edit Quote' : 'Add Quote'} onClose={()=>onClose()} placement={placement} width={QUOTE_PANEL_W} flush
+    <CreatePageFrame title={isTpl ? (tpl0 ? 'Edit Quote Template' : 'Add Quote Template') : cloning ? 'Edit & Clone Quote' : existing ? 'Edit Quote' : 'Add Quote'}
+      back={isTpl ? 'Quote Templates' : openedOn ? recordOption(openedOn).label : 'Quotes'} onClose={close} onLeave={onLeave || (()=>onClose())}
+      steps={steps.map((st, i) => ({id:st, label:st, done:(i < step || filled) && ok[st], reachable:i <= step || steps.slice(0, i).every(s => ok[s])}))} at={at} onStep={setAt}
       actions={<>
-        {step > 0 && <StSecondary label="Back" onClick={()=>setStep(s => s - 1)}/>}
-        <StSecondary label="Cancel" onClick={()=>onClose()}/>
-        {step < last ? <StCta label="Next" disabled={!stepOk[step]} onClick={()=>setStep(s => s + 1)}/>
-          : isTpl ? <StCta label="Publish Template" disabled={!stepOk.every(Boolean)} onClick={saveAsTemplate}/>
-          : <>{templateCan('quoteTemplates', 'create') && <StSecondary label="Save as Template" onClick={()=>setTemplating(q.title.trim() || (q.items[0] && q.items[0].name) || '')}/>}
-              <StSecondary label={existing && !cloning ? 'Save Changes' : 'Save as Draft'} onClick={()=>save(false)}/><StCta label="Send Quote" busy={sending} disabled={!!q.validUntil && q.validUntil < ymdOf(new Date())} onClick={()=>save(true)}/></>}
+        {step > 0 && <StSecondary label="Back" onClick={()=>setAt(steps[step - 1])}/>}
+        <StSecondary label="Cancel" onClick={close}/>
+        {step < last ? <StCta label="Next" disabled={!ok[at]} onClick={()=>setAt(steps[step + 1])}/>
+          : isTpl ? <StCta label="Publish Template" disabled={!allOk} onClick={()=>template.onSave(templateValues(q.name.trim()))}/>
+          : <>{templateCan('quoteTemplates', 'create') && <StSecondary label="Save as Template" onClick={()=>setTemplating(q.title || '')}/>}
+              <StSecondary label={existing && !cloning ? 'Save Changes' : 'Save as Draft'} disabled={!allOk} onClick={()=>save(false)}/><StCta label="Send Quote" busy={sending} disabled={!allOk || (!!q.validUntil && q.validUntil < ymdOf(new Date()))} onClick={()=>save(true)}/></>}
       </>}>
-      {/* The steps, in their own column on the left. A template or quote already made (`filled`): every step reads as done — no progress to show — and the open one is the light grey row. */}
-      <div style={{width:QUOTE_STEPPER_W, flexShrink:0, borderRight:`1px solid ${T.border}`, padding:'16px 12px', display:'flex', flexDirection:'column', gap:2}}>
-        {QUOTE_STEPS.map((st, i) => {
-          const reachable = i <= step || stepOk.slice(0, i).every(Boolean);
-          return (
-            <button key={st} type="button" onClick={()=>{ if(reachable) setStep(i); }}
-              style={{display:'flex', alignItems:'center', gap:10, border:'none', borderRadius:8, padding:'8px 10px', textAlign:'left', fontFamily:'inherit',
-                background: i === step ? T.headerBg : 'transparent', cursor: reachable ? 'pointer' : 'default',
-                fontSize:13, fontWeight: i === step ? 600 : 400, color: i === step ? T.attioText : T.attioMuted}}>
-              <span style={{width:20, height:20, borderRadius:9999, fontSize:11, fontWeight:600, display:'inline-flex', alignItems:'center', justifyContent:'center', flexShrink:0,
-                background: i <= step || filled ? T.black : '#fff', color: i <= step || filled ? '#fff' : T.attioMuted, border: i <= step || filled ? 'none' : `1px solid ${T.borderStrong}`}}>{i + 1}</span>
-              {st}
-            </button>
-          );
-        })}
+      <div onPointerDownCapture={()=>{ touched.current = true; }} onKeyDownCapture={()=>{ touched.current = true; }} style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
+      {pageStep ? <>
+        {at === TPL && <div style={{display:'flex', alignItems:'center', gap:12, padding:'8px 16px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
+          <span style={{fontSize:13, color:T.attioText, whiteSpace:'nowrap'}}>Quote Template</span><div style={{width:260}}>{picker}</div></div>}
+        <div style={{flex:1, minHeight:0, display:'flex'}}>
+          {q.pageId ? <QuotePageEditor key={q.pageId + (q.templateId || '')} pageId={q.pageId} edits={q.pageEdits} onChange={(pageEdits)=>set({pageEdits})} quote={isTpl ? null : preview} onReplace={isTpl ? ()=>setReplacing(true) : null}/>
+            : <QuotePageUpload onPage={(p)=>set({...p, pageEdits:{}, name:q.name})}/>}</div></>
+        : at === 'Preview' ? <div style={{flex:1, minHeight:0}}><QuotePageView bare quote={preview} brand={orgBrand()} height="100%"/></div>
+        : <div style={{flex:1, minHeight:0, overflowY:'auto'}}><div style={{maxWidth:760, margin:'0 auto', padding:'28px 20px', boxSizing:'border-box'}}>
+          {at === 'Basics' && (isTpl
+            ? stack(<Field label="Template Name" required><input autoFocus value={q.name} onChange={e=>set({name:e.target.value})} placeholder="e.g. USA EB-2 NIW" style={fieldText}/></Field>)
+            : stack(<>
+              {!fixedRecord && <Field label={objects.length === 1 ? HUB_NOUN[objects[0]] : 'Record'} wide={objects.length > 1} required><RecordPicker value={target} onChange={setTarget} objects={objects} can={(o, r) => toolCan(o, r, 'quotes', 'create')}/></Field>}
+              <Field label="Client Name" required><input value={q.recipient.name} onChange={e=>set({recipient:{...q.recipient, name:e.target.value}})} style={fieldText}/></Field>
+              <Field label="Client Email" required><input value={q.recipient.email} onChange={e=>set({recipient:{...q.recipient, email:e.target.value}})}
+                style={{...fieldText, borderColor: q.recipient.email && !validEmail ? T.red : T.borderStrong}}/></Field>
+              <Field label="Client Phone"><input value={q.recipient.phone || ''} onChange={e=>set({recipient:{...q.recipient, phone:e.target.value}})} style={fieldText}/></Field>
+              {/* Who prepares it: the record's owner, as the client sees them. */}
+              {target.id != null && consultant.name && <Field label="Consultant"><div style={{fontSize:13, color:T.attioText, lineHeight:1.5, overflowWrap:'anywhere'}}>{consultant.name}<div style={{fontSize:12, color:T.attioMuted}}>{[consultant.designation, consultant.email].filter(Boolean).join(' · ')}</div></div></Field>}
+              {target.id != null && consultant.name && <Field label="Consultant Phone"><input value={consultantPhone} onChange={e=>set({consultantPhone:e.target.value})} style={fieldText}/></Field>}
+              <Field label="Valid Until"><DateField value={q.validUntil} onChange={(v)=>set({validUntil:v})} min={ymdOf(new Date())}/></Field>
+            </>))}
+          {at === TPL && stack(<Field label="Quote Template" required>{picker}</Field>)}
+          {at === 'Payment Plan' && <>
+            <QuotePaymentFields q={q} set={set} checks={checks} referral={referralOn} kept={kept}/>
+            {!fits && <div style={{fontSize:13, color:'#B54708', paddingTop:12}}>{fmtMoney(kept.received, quoteCurrency(q))} is already paid. The payments left must come to the rest of the total.</div>}
+          </>}
+        </div></div>}
+      {/* The Total, always in sight under the plan (Mohsin: "fixed in the end, and then you can scroll"). */}
+      {at === 'Payment Plan' && <div style={{flexShrink:0, borderTop:`1px solid ${T.border}`}}><div style={{maxWidth:760, margin:'0 auto', padding:'14px 20px', boxSizing:'border-box', display:'flex', alignItems:'baseline', gap:8, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>
+        <span style={{flex:1, fontSize:14, color:T.attioMuted}}>Total</span><span style={{fontSize:26, fontWeight:600, letterSpacing:-.4, color:T.attioText}}>{fmtMoney(totals.total, quoteCurrency(q))}</span>
+        {paymentTypeOf(quotePlanOf(q)) === 'recurring' && <span style={{fontSize:14, color:T.attioMuted}}>a {quotePlanOf(q).frequency === 'yearly' ? 'year' : 'month'}</span>}</div></div>}
       </div>
-      <div style={{flex:1, minWidth:0, display:'flex', flexDirection:'column'}}>
-        {!isTpl && !fixedRecord && step === 0 && <div style={{padding:'16px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}><CreateRecordField value={target} onChange={setTarget}/></div>}
-        <div style={{flex:1, minHeight:0, overflowY:'auto', padding:20, display:'flex', flexDirection:'column', gap:16}}>
-
-          {/* 1 · Basics — a quote: a saved template to start from, who it's for, its title, description and validity; a template: its name and code, the title and description. */}
-          {step === 0 && (isTpl ? stack(<>
-            <Field label="Template Name" required><input autoFocus value={q.name} onChange={e=>set({name:e.target.value})} placeholder="e.g. US NIW Standard" style={fieldText}/></Field>
-            <Field label="Code"><ReadValue>{tpl0 ? tpl0.code : nextTemplateCode(template.templates)}</ReadValue></Field>
-            <Field label="Quote Title"><input value={q.title} onChange={e=>set({title:e.target.value})} placeholder="e.g. US NIW Petition" style={fieldText}/></Field>
-            <Field label="Description"><RichTextEditor value={q.description} onChange={(v)=>set({description:v})} ariaLabel="Quote description"/></Field>
-          </>) : stack(<>
-            {/* Only the templates the person may use (Templates → Quote Templates → Use, 2026-11-26). */}
-            {(() => { const usable = templates.filter(t => templateCan('quoteTemplates', 'use', t) || t.id === q.templateId);
-              return <Field label="Quote Template"><FormSelect value={q.templateId || ''} placeholder={usable.length ? 'Select quote template' : 'No quote templates yet'}
-                options={usable.map(t => ({value:t.id, label:`${t.code} · ${t.name}`}))} onChange={useTemplate}/></Field>; })()}
-            <Field label="Recipient Name" required><input value={q.recipient.name} onChange={e=>set({recipient:{...q.recipient, name:e.target.value}})} style={fieldText}/></Field>
-            <Field label="Recipient Email" required><input value={q.recipient.email} onChange={e=>set({recipient:{...q.recipient, email:e.target.value}})}
-              style={{...fieldText, borderColor: q.recipient.email && !validEmail ? T.red : T.borderStrong}}/></Field>
-            <Field label="Quote Title"><input value={q.title} onChange={e=>set({title:e.target.value})} placeholder="e.g. US NIW Petition" style={fieldText}/></Field>
-            <Field label="Description"><RichTextEditor value={q.description} onChange={(v)=>set({description:v})} ariaLabel="Quote description"/></Field>
-            <Field label="Valid Until"><DateField value={q.validUntil} onChange={(v)=>set({validUntil:v})}/></Field>
-          </>))}
-
-          {/* 2 · Services */}
-          {step === 1 && <QuoteServicesFields q={q} set={set} checks={checks} template={isTpl}/>}
-
-          {/* 3 · Payment Terms — the payment terms, then the discount and VAT. */}
-          {step === 2 && <QuotePaymentFields q={q} set={set} checks={checks} referral={referralOn} plans={linkablePlans}/>}
-
-          {/* 4 · Terms & Conditions */}
-          {step === 3 && <>
-            <span style={section}>Terms & conditions</span>
-            <RichTextEditor value={q.terms} onChange={(v)=>set({terms:v})} minHeight={260} ariaLabel="Terms and conditions"/>
-            {/* A quote (never a template) decides whether the letterhead's bank details follow the terms. */}
-            {!isTpl && <div style={{display:'flex', flexDirection:'column', gap:6}}>
-              <label style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, color: bankSaved ? T.attioText : T.gray400, cursor: bankSaved ? 'pointer' : 'default', alignSelf:'flex-start'}}>
-                <UtToggle on={bankSaved && !!q.showBankDetails} disabled={!bankSaved} onChange={(v)=>set({showBankDetails:v})}/> Show bank details
-              </label>
-              {!bankSaved && <span style={{fontSize:12, color:T.attioMuted}}>No bank details saved. Add them in Settings → Brand → Digital Letterhead.</span>}
-            </div>}
-          </>}
-
-          {/* 5 · E-Signature */}
-          {step === 4 && <>
-            <label style={{display:'flex', alignItems:'center', gap:10, fontSize:13.5, color:T.attioText, cursor:'pointer', alignSelf:'flex-start'}}>
-              <UtToggle on={q.eSignature} onChange={(v)=>set({eSignature:v})}/> Require e-signature
-            </label>
-            {q.eSignature && <div style={{opacity:.95}}><QuoteSignaturePreview name={isTpl ? 'Sample Client' : q.recipient.name}/></div>}
-          </>}
-
-          {/* 6 · Preview — the quotation as the customer will see it (a template: with sample details). */}
-          {step === 5 && <>
-            <button type="button" onClick={()=>setExpanded(true)} style={{...btnSecondarySm, alignSelf:'flex-end'}}><Icon name="expand" size={13} color={T.gray600}/> Expand</button>
-            <QuoteDocument quote={preview}/>
-          </>}
-        </div>
-      </div>
-      {expanded && ReactDOM.createPortal(
-        <StModal title={isTpl ? 'Quote Template' : `Quote ${preview.number}`} width={880} onCancel={()=>setExpanded(false)}>
-          <div style={{maxHeight:'70vh', overflowY:'auto'}}><QuoteDocument quote={preview}/></div>
+      {discarding && ReactDOM.createPortal(
+        <StModal title="Discard Changes" primary="Discard" danger onCancel={()=>setDiscarding(null)} onSubmit={()=>{ const go = discarding.go; setDiscarding(null); go && onLeave ? onLeave() : onClose(); if(go) go(); }}>
+          <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Changes to this quote{isTpl ? ' template' : ''} haven’t been saved.</div>
+        </StModal>, document.body)}
+      {replacing && ReactDOM.createPortal(
+        <StModal title="Replace File" primary="Replace File" onCancel={()=>setReplacing(false)} onSubmit={()=>{ setReplacing(false); set({pageId:null, pageEdits:{}, fileName:''}); }}>
+          <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>The page starts again from the new file. Changes made to this one don’t carry over.</div>
         </StModal>, document.body)}
       {publishQtModal && ReactDOM.createPortal(publishQtModal, document.body)}
       {templating != null && ReactDOM.createPortal(
         <StModal title="Save as Template" primary="Save as Template" canSubmit={!!templating.trim()} onCancel={()=>setTemplating(null)} onSubmit={()=>saveTemplate(templating.trim())}>
           <div><label style={fieldLabel}>Template Name<Req/></label><input autoFocus value={templating} onChange={e=>setTemplating(e.target.value)} style={fieldInput}/></div>
-          <div style={{fontSize:12.5, color:T.attioMuted}}>Code {nextTemplateCode(templates)}</div>
         </StModal>, document.body)}
-    </CreatePanelFrame>
+    </CreatePageFrame>
   );
 }
 /* The amount-and-percentage field: a deposit's (PaymentTermsFields, accounting.jsx). */
@@ -891,75 +690,59 @@ function QuoteSignaturePreview({name, brand = orgBrand()}){
   );
 }
 
-/* A quote's actions, wherever it's shown: Edit Quote (drafts), Edit & Clone Quote (sent — 2026-11-27), Send (drafts not
-   expired), Send Again (sent, not expired), Mark as signed
-   (sent, not expired), Download PDF (any — 2026-11-19), Delete (anything not signed — a signed quote is kept). */
+/* The consultant's signature (Mohsin, 2026-12-29): once the client has signed, the quote's consultant — "Prepared
+   by": the record's owner, else who made the quote — signs the company's side, and only them, signed in as
+   themself. Until then the quote reads Signed by Client; to them, Your Signature Needed. */
+const QUOTE_AWAITS = {mine:{label:'Your Signature Needed', tone:'warning', mark:'orange'}, client:{label:'Signed by Client', tone:'warning', mark:'orange'}};
+const quoteConsultant = (hub, q) => quotePageFill(hub, q).owner.name;
+const quoteAwaits = (q) => !!q && !!q.pageId && q.status === 'signed' && !q.consultantSigned;
+const quoteAwaitsMe = (hub, q) => quoteAwaits(q) && quoteConsultant(hub, q) === CURRENT_USER.name;
+function QuoteStatusTag({quote}){
+  const hub = useRecordHub(); if(!quoteAwaits(quote)) return <QuoteStatusPill status={quoteStatusOf(quote)}/>;
+  return <StatusTag status={quoteAwaitsMe(hub, quote) ? 'mine' : 'client'} map={QUOTE_AWAITS}/>;
+}
+/* A quote's actions, wherever it's shown: Sign as Consultant (once the client has signed), Edit Quote (a
+   draft) or Edit & Clone Quote (sent or signed), Send, Send Again, Download PDF, Copy Link, Delete (not
+   a signed one). */
 /* What a person may do with a quote (2026-12-01, the permissions audit — Tools → Quotes checked nothing,
    the record's tab only Edit and Delete): by Tools → Quotes on the record the quote is on, and only on
    a record they may see. View lists and opens it (View Quote, Download PDF, Copy Link); Edit — Edit,
-   Edit & Clone, Send, Send Again, Mark as Signed (they change the quote); Delete — Delete; Create — a
+   Edit & Clone, Send, Send Again; Delete — Delete; Create — a
    new one (checked when it's saved). One place: every menu of a quote's actions goes through it. */
 const quoteRecordOf = (hub, q) => q && hub ? ((hub.records[q.object] || []).find(r => String(r.id) === String(q.recordId)) || null) : null;
 const quoteCan = (hub, q, action) => { if(!q) return false; const r = quoteRecordOf(hub, q);
   return r ? recordSeen(q.object, r.id) && toolCan(q.object, r, 'quotes', action) : toolCan(q.object, null, 'quotes', action); };
 function quoteActions(hub, q, handlers){
-  return quoteActionsAll(hub, q, handlers).filter(it => /^Delete/.test(it.label) ? quoteCan(hub, q, 'delete') : /^(Edit|Send|Mark)/.test(it.label) ? quoteCan(hub, q, 'edit') : true);
+  return quoteActionsAll(hub, q, handlers).filter(it => /^Delete/.test(it.label) ? quoteCan(hub, q, 'delete') : /^(Edit|Send)/.test(it.label) ? quoteCan(hub, q, 'edit') : true);
 }
 function quoteActionsAll(hub, q, {onDelete, onEdit, onSign} = {}){
   const expired = quotePastValid(q);
   return [
-    ...(q.status === 'sent' && !expired && onSign ? [{label:'Mark as Signed', onClick:()=>onSign(q)}] : []),
-    // A draft is edited in place; a sent one through a clone (2026-11-27); a signed one can't be.
-    ...(q.status === 'draft' || q.status === 'sent' ? [{label:q.status === 'sent' ? 'Edit & Clone Quote' : 'Edit Quote', onClick:()=>onEdit ? onEdit(q.id) : hub.editQuote(q.id)}] : []),
+    ...(quoteAwaitsMe(hub, q) && onSign ? [{label:'Sign as Consultant', onClick:()=>onSign(q)}] : []),
+    {label:q.status === 'draft' ? 'Edit Quote' : 'Edit & Clone Quote', onClick:()=>onEdit ? onEdit(q.id) : hub.editQuote(q.id)},
     ...(q.status === 'draft' && !expired ? [{label:'Send Quote', onClick:()=>sendQuoteVia(hub, q)}] : []),
     ...(q.status === 'sent' && !expired ? [{label:'Send Again', onClick:()=>sendQuoteVia(hub, q)}] : []),
-    {label:'Download PDF', onClick:()=>{ hub.toast('Preparing the PDF'); downloadQuotePdf(hub, q); }},
+    {label:'Download PDF', onClick:()=>{ if(!q.pageId) hub.toast('Preparing the PDF'); downloadQuotePdf(hub, q); }},
     // The client's link to view it (the quote's sent email carries it too).
     ...(q.status !== 'draft' ? [{label:'Copy Link', onClick:()=>copyText(quoteLink(q)).then(ok => hub.toast(ok ? 'Quote link copied' : 'Copy failed'))}] : []),
     ...(q.status !== 'signed' ? [{label:'Delete Quote', danger:true, onClick:()=>onDelete && onDelete(q)}] : []),
   ];
 }
-/* A sent quote's signed copy came back: when it was signed, and the copy (optional, ≤2 MB). The
-   quote becomes Signed, and its payment plan a Payment Plan on the record (plansOnQuoteSigned). */
+// An uploaded file, read (a payment's screenshot; ≤2 MB).
 const readUpload = (file, maxBytes = 2 * 1024 * 1024) => new Promise((resolve, reject) => {
   if(!file) return resolve(null);
   if(file.size > maxBytes) return reject(new Error('The file is larger than 2 MB.'));
   const r = new FileReader(); r.onload = () => resolve({name:file.name, size:file.size, type:file.type, dataUrl:r.result}); r.onerror = () => reject(new Error('The file could not be read.')); r.readAsDataURL(file);
 });
-function SignQuoteModal({quote, onCancel, onSigned}){
-  const hub = useRecordHub();
-  return <MarkSignedModal sentAt={quote.sentAt} onCancel={onCancel} onSave={({signedAt, signedCopy}) => {
-    hub.setQuotes(qs => qs.map(x => x.id === quote.id ? {...x, status:'signed', signedAt, signedCopy} : x));
-    // Payment terms set to Quote Signed (pulled from it, or on its record) are dated from its signing.
-    plansOnQuoteSigned(hub, quote, signedAt);
-    hub.add(quote.object, quote.recordId, {type:'quote', status:'signed', title:`${quote.number} · ${quote.title} signed`, quoteId:quote.id, total:quoteTotal(quote), source:'you', by:null});
-    hub.toast(`Quote ${quote.number} marked as signed`);
-    onSigned && onSigned();
-  }}/>;
+/* The consultant signs their side of the page as themself, in the page (QuotePageView): drawn or typed, as the client
+   signs theirs. The client's side is the client's alone. */
+function signAsConsultant(hub, quote, {png, width, hash}){
+  if(!quoteAwaitsMe(hub, quote)) return; const name = CURRENT_USER.name;
+  hub.setQuotes(qs => qs.map(x => x.id === quote.id ? {...x, consultantSigned:{id:CURRENT_USER.id, name, png, width, hash, at:new Date().toISOString()}} : x));
+  hub.add(quote.object, quote.recordId, {type:'quote', status:'countersigned', title:`${quote.number} · ${quote.title} signed by ${name}`, quoteId:quote.id, source:'you', by:null});
+  hub.toast(`You signed ${quote.number}`);
 }
-/* Mark as Signed (a sent quote): the date it was signed — from its sending to today —
-   and the signed copy (optional, ≤2 MB), entered by the team; `onSave({signedAt, signedCopy})`. */
-function MarkSignedModal({sentAt, onCancel, onSave}){
-  const [date, setDate] = React.useState(() => ymdOf(new Date()));
-  const [copy, setCopy] = React.useState(null);
-  const [error, setError] = React.useState('');
-  const pickFile = (f) => readUpload(f).then(v => { setCopy(v); setError(''); }).catch(e => setError(e.message));
-  // Signed on: from the day it was sent to today.
-  const today = ymdOf(new Date()), sentOn = sentAt ? ymdOf(new Date(sentAt)) : null;
-  const dateOk = !!date && date <= today && (!sentOn || date >= sentOn);
-  const save = () => onSave({signedAt:date, signedCopy:copy});
-  return ReactDOM.createPortal(
-    <StModal title="Mark as Signed" primary="Mark as Signed" canSubmit={dateOk} onCancel={onCancel} onSubmit={()=>dateOk && save()}>
-      <div><label style={fieldLabel}>Signed on<Req/></label><DateField required value={date} onChange={setDate}/>
-        {date && !dateOk && <div style={{fontSize:12, color:T.red, marginTop:4}}>Choose a date from {fmtQuoteDate(sentOn || today)} to today.</div>}</div>
-      <div>
-        <label style={fieldLabel}>Signed Copy</label>
-        <EvidenceFile value={copy} onChange={pickFile} onClear={()=>setCopy(null)} accept=".pdf,image/*"/>
-        {error && <div style={{fontSize:12, color:T.red, marginTop:4}}>{error}</div>}
-      </div>
-    </StModal>, document.body);
-}
-// An uploaded file (signed copy, payment screenshot): its name and size, or Upload.
+// An uploaded file (a payment's or refund's evidence): its name and size, or Upload.
 /* `tall`: the empty state is a taller box with Upload file in its centre (Update Status). */
 function EvidenceFile({value, onChange, onClear, accept, tall}){
   const ref = React.useRef(null);
@@ -987,71 +770,62 @@ function DeleteQuoteModal({quote, onCancel, onDeleted}){
   );
 }
 
-/* ── A record's Quotes tab ── its quotes on the left, the selected one on the right. */
-function QuoteNavItem({q, selected, onSelect}){
-  const [h, setH] = React.useState(false);
-  return (
-    <div onClick={onSelect} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
-      style={{padding:'10px 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent', display:'flex', flexDirection:'column', gap:4}}>
-      <div style={{display:'flex', alignItems:'center', gap:8}}>
-        <span style={{fontSize:12, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{q.number}</span>
-        <QuoteStatusPill status={quoteStatusOf(q)}/>
-        <span style={{flex:1}}/>
-        <span style={{fontSize:12, color:T.attioMuted}}>{fmtQuoteDate(q.sentAt || q.createdAt)}</span>
-      </div>
-      <div style={{display:'flex', alignItems:'baseline', gap:8}}>
-        <span style={{flex:1, minWidth:0, fontSize:13, fontWeight:500, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{q.title}</span>
-        <span style={{fontSize:12.5, color:T.attioText, fontVariantNumeric:'tabular-nums'}}>{fmtMoney(quoteTotal(q), quoteCurrency(q))}</span>
-      </div>
-    </div>
-  );
-}
+/* ── A record's Quotes tab ── its quotes, a line each, the tab's whole width; one clicked opens as a page. */
+const QUOTE_LINE = {display:'grid', gap:16, alignItems:'center', padding:'0 20px'};
+// In a narrow window a line keeps its number, status and total; then the template, then the date come back.
+const QUOTE_LINES_CSS = `.hof-quote-lines{container-type:inline-size} .hof-quote-line{grid-template-columns:110px minmax(0,1fr) 110px} .hof-quote-line>[data-at]{display:none}
+@container (min-width:600px){.hof-quote-line{grid-template-columns:110px minmax(0,1fr) 180px 110px} .hof-quote-line>[data-at="600"]{display:block}}
+@container (min-width:720px){.hof-quote-line{grid-template-columns:120px minmax(0,1fr) 190px 110px 130px} .hof-quote-line>[data-at="720"]{display:block}}`;
 function RecordQuotesTab({contact}){
   const hub = useRecordHub(), ra = useRecordAccess();
   const object = ra ? ra.object : 'contacts', record = ra ? ra.record : contact;
   const can = (action) => !ra || toolCan(object, record, 'quotes', action);
   // Listed only with Tools → Quotes → View on this record (2026-12-01).
   const list = !can('view') ? [] : hub.quotes.filter(q => q.object === object && String(q.recordId) === String(record.id)).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  const [selectedId, setSelectedId] = React.useState(null);
-  const [deleting, setDeleting] = React.useState(null);
-  const [builder, setBuilder] = React.useState(null);   // {mode:'new'} | {mode:'edit', id}: the creation panel over this tab
-  const [signing, setSigning] = React.useState(null);   // the sent quote being marked as signed
-  const [sendingId, setSendingId] = React.useState(null);   // the quote being sent (its PDF made first)
-  const send = (q) => { setSendingId(q.id); sendQuoteVia(hub, q).finally(() => setSendingId(null)); };
-  const selected = list.find(q => q.id === selectedId) || list[0] || null;
-  const actions = selected ? quoteActions(hub, selected, {onDelete:setDeleting, onEdit:(qid)=>setBuilder({mode:'edit', id:qid}), onSign:setSigning}).filter(it => /^Delete/.test(it.label) ? can('delete') : /^Edit/.test(it.label) ? can('edit') : true) : [];
+  const cell = {fontSize:13, color:T.attioText, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', minWidth:0, fontVariantNumeric:'tabular-nums'}, head = {fontSize:12, color:T.attioMuted, whiteSpace:'nowrap'};
   return (
     <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
       <div style={{display:'flex', alignItems:'center', gap:10, padding:'12px 20px', borderBottom:`1px solid ${T.border}`, flexShrink:0}}>
         <span style={{fontSize:13, color:T.attioMuted}}>{plural(list.length, 'quote')}</span>
         <div style={{flex:1}}/>
-        {can('create') && <button onClick={()=>setBuilder({mode:'new'})} style={{...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6}}><Icon name="plus" size={13} color="#fff"/> Add Quote</button>}
+        {can('create') && <button onClick={()=>hub.newQuote({object, id:record.id})} style={{...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6}}><Icon name="plus" size={13} color="#fff"/> Add Quote</button>}
       </div>
-      <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden', position:'relative'}}>
-        <div style={{width:380, flexShrink:0, overflowY:'auto', borderRight:`1px solid ${T.border}`, padding:'8px 0'}}>
-          {list.map(q => <QuoteNavItem key={q.id} q={q} selected={selected && selected.id === q.id} onSelect={()=>setSelectedId(q.id)}/>)}
-          {!list.length && <EmptyState compact title="No quotes yet"/>}
-        </div>
-        <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column'}}>
-          {selected && (
-            <DetailFrame head={<span style={{fontSize:13, color:T.attioMuted}}>{selected.number} · created by {selected.createdBy}{selected.status === 'signed' ? ` · signed ${fmtQuoteDate(selected.signedAt)}` : ''}</span>}
-              actions={<>{(selected.status === 'draft' || selected.status === 'sent') && can('edit') && headerBtn(selected.status === 'sent' ? 'Edit & Clone' : 'Edit', ()=>setBuilder({mode:'edit', id:selected.id}))}
-                {selected.status === 'draft' && !quotePastValid(selected) && can('edit') && <button onClick={()=>send(selected)} disabled={sendingId === selected.id}
-                  style={{...btnPrimarySm(), display:'inline-flex', alignItems:'center', gap:6, cursor: sendingId === selected.id ? 'default' : 'pointer'}}>{sendingId === selected.id && <Spinner size={13} color="#fff"/>}Send</button>}
-                {selected.status === 'sent' && !quoteExpired(selected) && can('edit') && <button onClick={()=>setSigning(selected)} style={btnPrimarySm()}>Mark as signed</button>}
-                {selected.signedCopy && <a href={selected.signedCopy.dataUrl} download={selected.signedCopy.name} style={{...btnSecondarySm, textDecoration:'none'}}><Icon name="paperclip" size={13} color={T.gray600}/> Signed copy</a>}
-                {actions.some(it => !/^(Edit Quote|Edit & Clone|Send Quote|Mark)/.test(it.label)) && <DetailMoreMenu items={actions.filter(it => !/^(Edit Quote|Edit & Clone|Send Quote|Mark)/.test(it.label))}/>}</>}>
-              <QuoteDocument quote={selected}/>
-            </DetailFrame>
-          )}
-        </div>
-        {/* New / edit: the creation panel over this tab — the record is this one. */}
-        {builder && <QuoteBuilder key={builder.id || 'new'} {...(builder.mode === 'new' ? {mode:'new', object, id:record.id} : builder)}
-          onClose={(saved)=>{ setBuilder(null); if(saved) setSelectedId(saved.id); }}/>}
+      <div className="hof-quote-lines" style={{flex:1, minHeight:0, overflowY:'auto'}}><style>{QUOTE_LINES_CSS}</style>
+        {list.length > 0 && <div className="hof-quote-line" style={{...QUOTE_LINE, height:36, background:T.headerBg, borderBottom:`1px solid ${T.attioLine}`}}><span style={head}>Quote</span><span data-at="600" style={head}>Template</span><span style={head}>Status</span><span data-at="720" style={head}>Created</span><span style={{...head, textAlign:'right'}}>Total</span></div>}
+        {list.map(q => <div key={q.id} className="hof-quote-line" role="button" tabIndex={0} onClick={()=>hub.openQuote(q.id)} onKeyDown={e=>{ if(e.key === 'Enter') hub.openQuote(q.id); }} style={{...QUOTE_LINE, height:48, borderBottom:`1px solid ${T.attioLine}`, cursor:'pointer'}}>
+          <span style={{...cell, fontWeight:500}}>{q.number}</span><span data-at="600" style={cell}>{q.title}</span><span style={{display:'flex'}}><QuoteStatusTag quote={q}/></span>
+          <span data-at="720" style={{...cell, color:T.attioMuted}}>{fmtQuoteDate(q.createdAt)}</span><span style={{...cell, textAlign:'right'}}>{fmtMoney(quoteTotal(q), quoteCurrency(q))}</span></div>)}
+        {!list.length && <EmptyState compact title="No quotes yet"/>}
       </div>
-      {deleting && <DeleteQuoteModal quote={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ setDeleting(null); setSelectedId(null); }}/>}
-      {signing && <SignQuoteModal quote={signing} onCancel={()=>setSigning(null)} onSigned={()=>setSigning(null)}/>}
     </div>
+  );
+}
+/* ── A quote, open ── a page over the content area (2026-12-29, Mohsin: not "in a side panel anymore … a big panel
+   on top where you can see and take action"): the page its client gets, its actions at the bottom right — the
+   one that moves it on filled, the other beside it, the rest under ⋯. Its number switches to another. */
+function QuoteScreen({id, sign, onPick, onClose}){
+  const hub = useRecordHub(), q = hub.quotes.find(x => x.id === id);
+  const [deleting, setDeleting] = React.useState(false), [toSign, setToSign] = React.useState(sign ? 1 : 0), [sending, setSending] = React.useState(false);
+  React.useEffect(() => { if(!q) onClose(); }, [!q]);
+  if(!q) return null;
+  const r = hubRecord(hub, q.object, q.recordId), all = quoteActions(hub, q, {onDelete:()=>setDeleting(true), onSign:()=>setToSign(n => n + 1)}), of = (re) => all.find(it => re.test(it.label));
+  const main = of(/^Sign as/) || of(/^Send/) || of(/^Download/), second = of(/^Edit/), rest = all.filter(it => it !== main && it !== second), waits = quoteAwaits(q) && !quoteAwaitsMe(hub, q);
+  const run = (it) => { const p = it.onClick(); if(/^Send/.test(it.label) && p && p.finally){ setSending(true); p.finally(() => setSending(false)); } };
+  return (
+    <CreatePageFrame title={<QuickSwitch strong current={{name:q.number}} {...quoteSwitcher(hub, hub.quotes.filter(x => quoteCan(hub, x, 'view')), q, onPick)}/>} back={r ? r.name : 'Quotes'} onClose={onClose}
+      mark={<QuoteStatusTag quote={q}/>}
+      actions={<>
+        {waits && <span style={{flex:1, fontSize:13, color:T.attioMuted, paddingLeft:4}}>Waiting for {quoteConsultant(hub, q)} to sign</span>}
+        {rest.length > 0 && <RowActionsMenu title="Quote Actions" width={MENU_W} items={rest}/>}
+        {q.signedCopy && <a href={q.signedCopy.dataUrl} download={q.signedCopy.name} style={{...btnSecondarySm, textDecoration:'none'}}><Icon name="paperclip" size={13} color={T.gray600}/> Signed copy</a>}
+        {second && <StSecondary label={second.label} onClick={()=>run(second)}/>}
+        {main && <StCta label={main.label} busy={sending} onClick={()=>run(main)}/>}
+      </>}>
+      {q.pageId ? <div style={{flex:1, minHeight:0}}><QuotePageView bare quote={q} height="100%" side={quoteConsultant(hub, q) === CURRENT_USER.name ? 'consultant' : 'team'} live={quoteAwaitsMe(hub, q)} toSign={toSign}
+          onSigned={(m)=>{ setToSign(n => n + 1); signAsConsultant(hub, q, m); }}/></div>
+        : <div style={{flex:1, minHeight:0, overflowY:'auto', background:T.headerBg}}><div style={{maxWidth:DOC_PAGE_W, margin:'24px auto', background:'#fff'}}><QuoteDocument quote={q}/></div></div>}
+      {deleting && ReactDOM.createPortal(<DeleteQuoteModal quote={q} onCancel={()=>setDeleting(false)} onDeleted={onClose}/>, document.body)}
+    </CreatePageFrame>
   );
 }
 
@@ -1073,12 +847,22 @@ function PublicQuotePage({route}){
     const q = saved && (saved.quotes || []).find(x => x.id === route.quoteId && x.status !== 'draft');
     if(!q) return null;
     const b = (q.brandId && (saved.quoteBrands || {})[q.brandId]) || crmBrandOf(route.crmId);
-    // The record it's for, by name (the page has no hub to look it up in).
+    // The record it's for and the people it's from, by name (the page has no hub to look them up in).
     const rec = (saved[q.object] || []).find(r => String(r.id) === String(q.recordId));
-    return {q:rec ? {...q, sampleRecord:rec} : q, brand:{...b, colors:{...DEFAULT_BRAND(), ...(b.colors || {})}}};
+    // Signed a moment ago, not taken in by the CRM yet: it still opens signed.
+    const s = q.status === 'sent' && readQuoteViews(route.crmId).find(v => v.quoteId === q.id && v.signed);
+    return {pages:saved.quotePages || {}, q:{...q, ...(rec ? {sampleRecord:rec} : {}), sampleUsers:((saved.settings || {}).users || []).map(u => ({id:u.id, name:u.name, email:u.email, profile:u.profile, signature:u.signature})),
+      ...(s ? {status:'signed', signedAt:dayOf(s.at), signature:{...s.signed, when:s.at}} : {})}, brand:{...b, colors:{...DEFAULT_BRAND(), ...(b.colors || {})}}};
   }, []);
   React.useEffect(() => { if(found) writeQuoteViews(route.crmId, [...readQuoteViews(route.crmId), {id:`qv-${Date.now().toString(36)}`, quoteId:route.quoteId, at:new Date().toISOString()}]); }, []);
   const bar = {background:'#fff', border:`1px solid ${T.border}`, borderRadius:12, padding:'14px 16px', fontSize:13, color:T.attioText};
+  // The page itself, whole window: the client reads and signs it there.
+  if(found && found.q.pageId) return (
+    <div style={{height:'100%', display:'flex', flexDirection:'column', background:'#fff'}}>
+      {quoteExpired(found.q) && <div style={{padding:'10px 16px', borderBottom:`1px solid ${T.border}`, fontSize:13, color:T.attioText, textAlign:'center', flexShrink:0}}>This agreement expired on {fmtQuoteDate(found.q.validUntil)}. Please ask for a new one.</div>}
+      <div style={{flex:1, minHeight:0}}><QuotePageView bare quote={found.q} brand={found.brand} stored={found.pages} height="100%" live={found.q.status === 'sent' && !quoteExpired(found.q)}
+        onSigned={(m)=>writeQuoteViews(route.crmId, [...readQuoteViews(route.crmId), {id:`qs-${Date.now().toString(36)}`, quoteId:route.quoteId, at:new Date().toISOString(), signed:{name:m.name, png:m.png, width:m.width, hash:m.hash}}])}/></div>
+    </div>);
   return (
     <div style={{minHeight:'100%', background:T.headerBg, padding:'32px 16px', boxSizing:'border-box', overflowY:'auto'}}>
       <div style={{maxWidth:DOC_PAGE_W, margin:'0 auto', display:'flex', flexDirection:'column', gap:12}}>
@@ -1104,13 +888,15 @@ function QuoteViewInbox(){
       if(!pending.length) return;
       const hub = live.current, quotes = hub.quotes || [];
       writeQuoteViews(crmId, pending.filter(r => !quotes.some(q => q.id === r.quoteId)));
+      const signed = pending.filter(r => r.signed).filter((r, i, l) => l.findIndex(x => x.quoteId === r.quoteId) === i);
       const seen = {};
-      pending.forEach(r => { const q = quotes.find(x => x.id === r.quoteId);
+      pending.filter(r => !r.signed).forEach(r => { const q = quotes.find(x => x.id === r.quoteId);
         if(!q || q.viewedAt || seen[q.id]) return;
         seen[q.id] = r.at;
         hub.add(q.object, q.recordId, {type:'quote', status:'viewed', title:`${q.number} · ${q.title}`, quoteId:q.id, source:'client', by:'', at:new Date(r.at)});
       });
       if(Object.keys(seen).length) hub.setQuotes(qs => qs.map(q => seen[q.id] ? {...q, viewedAt:seen[q.id]} : q));
+      signed.forEach(r => { const q = quotes.find(x => x.id === r.quoteId); if(q && q.status === 'sent') signQuote(hub, q, {...r.signed, at:r.at}); });
     };
     take();
     const onStorage = (e) => { if(e.key === QUOTE_VIEW_INBOX_KEY(crmId)) take(); };
@@ -1177,33 +963,24 @@ const quoteSwitcher = (hub, list, open, onPick) => { const same = (q) => q.objec
 
 /* ── Tools → Quotes ── every quotation in the workspace. */
 const QUOTE_COLUMNS = [
-  {key:'number', label:'Quote', width:130}, {key:'title', label:'Title', width:240}, {key:'recordName', label:'Record', width:200}, {key:'objectLabel', label:'Record Type', width:130},
-  {key:'recipientName', label:'Recipient', width:180}, {key:'totalText', label:'Total', width:140, money:true}, {key:'statusLabel', label:'Status', width:130},
+  {key:'number', label:'Quote', width:130}, {key:'title', label:'Template', width:240}, {key:'recordName', label:'Record', width:200}, {key:'objectLabel', label:'Record Type', width:130},
+  {key:'recipientName', label:'Recipient', width:180}, {key:'totalText', label:'Total', width:140, money:true}, {key:'statusLabel', label:'Status', width:200},
   {key:'createdText', label:'Created', width:140}, {key:'createdBy', label:'Created By', width:160},
 ];
 function QuotesPage(){
   const hub = useRecordHub();
-  const [openId, setOpenId] = React.useState(null);
-  const [builder, setBuilder] = React.useState(null);   // {mode:'new'} | {mode:'edit', id}: the creation panel
-  const [signing, setSigning] = React.useState(null);
   const [deleting, setDeleting] = React.useState(null);
-  const [newService, setNewService] = React.useState(false);   // New service: the Services panel
-  const [publishSvc, publishSvcModal] = usePublishTemplate('services', 'Service');
   const [scope, setScope] = React.useState(() => mainRecordType('quotes'));   // the record type (main tabs): the one the person has the most access to, else All
   const [status, setStatus] = React.useState('sent');   // the status (filled tabs): Sent, Signed, Draft, Expired
-  // A quote saved from the builder: its status's tab, so it's in the list beside its panel.
-  const [follow, setFollow] = React.useState(null);
-  const showSaved = (q) => setFollow(q.id);
-  React.useEffect(() => { const q = follow && hub.quotes.find(x => x.id === follow); if(q){ setStatus(quoteStatusOf(q)); setFollow(null); } }, [follow, hub.quotes]);
+  // A quote saved from the builder: its status's tab, so it's in the list under its page.
+  React.useEffect(() => { const q = hub.quoteSaved && hub.quotes.find(x => x.id === hub.quoteSaved); if(q) setStatus(quoteStatusOf(q)); }, [hub.quoteSaved]);
   // Only the quotes they may view: Tools → Quotes → View on the quote's record, a record they may see (2026-12-01).
   const mine = React.useMemo(() => hub.quotes.filter(q => quoteCan(hub, q, 'view')), [hub.quotes, hub.records, hub.visible]);
   const rows = mine.filter(q => (scope === 'all' || q.object === scope) && quoteStatusOf(q) === status).map(q => { const r = hubRecord(hub, q.object, q.recordId); return {...q, recordName:r ? r.name : '—', objectLabel:HUB_NOUN[q.object],
     recipientName:q.recipient.name, total:toDefaultCurrency(quoteTotal(q), quoteCurrency(q)), totalText:fmtMoney(quoteTotal(q), quoteCurrency(q)), statusLabel:QUOTE_STATUS[quoteStatusOf(q)].label, createdText:fmtQuoteDate(q.createdAt)}; });
-  const open = mine.find(q => q.id === openId) || null;
-  const edit = (qid) => { setOpenId(null); setBuilder({mode:'edit', id:qid}); };
   // Bulk Actions: Delete (as a quote's Delete).
   const quoteBulk = useTableBulkDelete({rows:mine, kept:'quotes', noun:'quote', canDelete:(q) => q.status !== 'signed' && quoteCan(hub, q, 'delete'), skipNote:'already signed or not yours to delete',
-    remove:(ids) => { hub.setQuotes(qs => qs.filter(q => !ids.includes(q.id))); if(ids.includes(openId)) setOpenId(null); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'quote')} deleted`)});
+    remove:(ids) => { hub.setQuotes(qs => qs.filter(q => !ids.includes(q.id))); }, onDone:(n) => hub.toast(`${bulkPlural(n, 'quote')} deleted`)});
   const schema = {
     // An empty status tab while other tabs have quotes: "No sent quotes" (as Accounting's "No paid payment plans").
     emptyTitle: mine.length ? `No ${QUOTE_STATUS[status].label.toLowerCase()} quotes` : undefined,
@@ -1211,35 +988,24 @@ function QuotesPage(){
     filterProps:[{key:'statusLabel', label:'Status', type:'select'}, {key:'objectLabel', label:'Record Type', type:'select'}, {key:'total', label:'Total', type:'number'},
       {key:'createdBy', label:'Created By', type:'select'}],
     selectValues:{statusLabel:['Draft', 'Sent', 'Signed', 'Expired'], objectLabel:['Lead', 'Deal', 'Customer'], createdBy:[...new Set(hub.quotes.map(q => q.createdBy).filter(Boolean))]},
-    renderCell:(key, r) => key === 'number' ? <ContactName name={r.number} onOpen={()=>setOpenId(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
+    renderCell:(key, r) => key === 'number' ? <ContactName name={r.number} onOpen={()=>hub.openQuote(r.id)} style={{fontSize:'inherit', fontWeight:500}}/>
       : key === 'recordName' && r.recordName !== '—' ? <HubRecordLink object={r.object} id={r.recordId} name={r.recordName}/>
-      : key === 'statusLabel' ? <QuoteStatusPill status={quoteStatusOf(r)}/> : undefined,
-    renderActions:(r) => <RowActionsMenu title="Quote Actions" width={MENU_W} items={[{label:'View Quote', onClick:()=>setOpenId(r.id)}, ...quoteActions(hub, hub.quotes.find(q => q.id === r.id), {onDelete:setDeleting, onEdit:edit, onSign:setSigning})]}/>,
+      : key === 'statusLabel' ? <QuoteStatusTag quote={r}/> : undefined,
+    renderActions:(r) => <RowActionsMenu title="Quote Actions" width={MENU_W} items={[{label:'View Quote', onClick:()=>hub.openQuote(r.id)}, ...quoteActions(hub, hub.quotes.find(q => q.id === r.id), {onDelete:setDeleting, onSign:(q)=>hub.openQuote(q.id, {sign:true})})]}/>,
   };
   return (
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <ToolStatusHead plural="Quotes" scope={scope} onScope={setScope} statuses={['sent', 'signed', 'draft', 'expired']} map={QUOTE_STATUS} status={status} onStatus={setStatus}
-        right={<>
-          {templateCan('services', 'create') && <button className="hof-press" onClick={()=>setNewService(true)} style={toolbarButton}><Icon name="services" size={13} color={T.gray600}/> New service</button>}
-          {canAddAny('quote') && <NewButton label="New Quote" onClick={()=>{ setOpenId(null); setBuilder({mode:'new'}); }}/>}
-        </>}/>
+        right={canAddAny('quote') && <NewButton label="New Quote" onClick={()=>hub.newQuote()}/>}/>
       {/* The status views of before (Drafts, Sent, Signed) are the filled tabs now (withoutStatusViews). */}
       <RecordViewsModule inset="page" place="quotesViews" searchOnly schema={schema} rows={rows} columns={QUOTE_COLUMNS.map(c => c.key)} storeKey="views:qv-all"
         defaultViews={[{id:'qv-all', name:'All Quotes', sort:{key:'number', dir:'desc'}}]}
-        adaptSaved={withoutStatusViews(['qv-draft', 'qv-sent', 'qv-signed'], {id:'qv-all', name:'All Quotes'})}
-        overlay={newService ? <ServiceFormPanel onCancel={()=>setNewService(false)} onSave={(vals)=>publishSvc(null, (where) => { hub.setServices(ss => [...ss, {...newServiceRecord(vals), ...where}]); setNewService(false); hub.toast('Service published'); })}/>
-          : builder ? <QuoteBuilder key={builder.id || 'new'} {...builder} onClose={(saved)=>{ setBuilder(null); if(saved){ setOpenId(saved.id); showSaved(saved); } }}/>
-          : open && <PageSidePanel width={PANEL_DOC} title={open.number} switcher={quoteSwitcher(hub, mine, open, setOpenId)}
-          onClose={()=>setOpenId(null)} menuItems={quoteActions(hub, open, {onDelete:setDeleting, onEdit:edit, onSign:setSigning})}>
-          <div key={open.id} style={{flex:1, overflowY:'auto', padding:'4px 20px 24px'}}><QuoteDocument quote={open}/></div>
-        </PageSidePanel>}/>
+        adaptSaved={withoutStatusViews(['qv-draft', 'qv-sent', 'qv-signed'], {id:'qv-all', name:'All Quotes'})}/>
       {quoteBulk.bulkModal}
-      {deleting && <DeleteQuoteModal quote={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>{ if(openId === deleting.id) setOpenId(null); setDeleting(null); }}/>}
-      {publishSvcModal && ReactDOM.createPortal(publishSvcModal, document.body)}
-      {signing && <SignQuoteModal quote={signing} onCancel={()=>setSigning(null)} onSigned={()=>setSigning(null)}/>}
+      {deleting && <DeleteQuoteModal quote={deleting} onCancel={()=>setDeleting(null)} onDeleted={()=>setDeleting(null)}/>}
     </div>
   );
 }
 
-Object.assign(window, {quoteSwitcher, quotePdfBlob, downloadQuotePdf, hasBankDetails, quoteShowsPlan, quotePlanOf, quoteSchedule, BrandedDocument, InstallmentsTable, MarkSignedModal, QuoteSignaturePreview, keepQuoteBrand, quoteBrand, quoteNumber, DeleteQuoteModal, PercentAmountField, quoteSeqFloor, splitAmounts, quoteExpired, quotePastValid, quoteStatusOf, tentativeOk, normalizeDue, readUpload, EvidenceFile, fmtTentative, tentativeDate, installmentAmount, SAMPLE_QUOTES, SAMPLE_QUOTE_TEMPLATES, quoteTemplatesOf, quoteTotals, quoteItemTotal, nextTemplateCode, copyItems, QuoteBuilder, QuoteDocument, RecordQuotesTab, QuoteActivityDetail, QuotesPage, quoteTotal, QUOTE_STATUS, sendQuoteVia, quoteLink, quoteViewRoute, PublicQuotePage, QuoteViewInbox, QuoteExpiryWatch,
-  sampleQuoteOf, QuoteServicesFields, QuotePaymentFields, quoteConfigChecks, normalizeQuoteConfig, QUOTE_SECTION, QUOTE_PANEL_W, QUOTE_VAT_RATE});
+Object.assign(window, {QuoteScreen, quoteAwaits, quoteAwaitsMe, quoteConsultant, quoteSwitcher, quotePdfBlob, downloadQuotePdf, hasBankDetails, quoteShowsPlan, quotePlanOf, quoteSchedule, BrandedDocument, InstallmentsTable, QuoteSignaturePreview, keepQuoteBrand, quoteBrand, quoteNumber, DeleteQuoteModal, PercentAmountField, quoteSeqFloor, splitAmounts, quoteExpired, quotePastValid, quoteStatusOf, tentativeOk, normalizeDue, readUpload, EvidenceFile, fmtTentative, tentativeDate, installmentAmount, SAMPLE_QUOTES, SAMPLE_QUOTE_TEMPLATES, quoteTemplatesOf, quoteTotals, quoteItemTotal, nextTemplateCode, QuoteBuilder, QuoteDocument, RecordQuotesTab, QuoteActivityDetail, QuotesPage, quoteTotal, QUOTE_STATUS, sendQuoteVia, quoteLink, quoteViewRoute, PublicQuotePage, QuoteViewInbox, QuoteExpiryWatch,
+  isSampleQuote, quoteWithoutServices, quoteFamily, quoteObjects, quotePageCan, quotePageRows, signQuote, sampleQuoteOf, withCountryTemplates, QuotePaymentFields, quoteConfigChecks, normalizeQuoteConfig, QUOTE_SECTION, QUOTE_VAT_RATE});

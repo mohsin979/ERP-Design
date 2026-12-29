@@ -32,7 +32,7 @@
    dropped (it's Type of Lead, the lead's stage).
    2026-12-23: Customers (by Stage, Owner, Pipeline, Month, without an owner), Accounting (Cash Received
    by Owner and by Month — each payment recorded, by its payment date, the record's owner now, as the
-   dashboard's Cash Received; Unpaid Invoices by Owner — Sent and Outstanding) and Average Call
+   dashboard's Cash Received; Unpaid Payments by Owner — billed and not paid) and Average Call
    Duration by Rep (calls with a duration). Accounting counts only plans and invoices the viewer may
    see (Payment Plans → View, Invoices → View), in the default currency. */
 
@@ -69,7 +69,7 @@ function rptRecordRows(hub, object){
     return base;
   });
 }
-// Every payment recorded, and every unpaid invoice (Sent, Outstanding), on records whose Payment Plans / Invoices the viewer may see.
+// Every payment recorded, on records whose Payment Plans the viewer may see.
 const rptMoneyRow = (hub, object, record) => ({_rec:{object, record}, recordName:record.name || '—', object:HUB_NOUN[object], owner:rptOwner(record)});
 function rptPaymentRows(hub){
   return (hub.accounting || []).flatMap(s => { const rec = s.recordId != null && hubRecord(hub, s.object, s.recordId);
@@ -81,12 +81,14 @@ function rptPaymentRows(hub){
     return (s.installments || []).flatMap(i => (i.payments || []).map(p => { const at = rptDate(`${String(p.paidOn).slice(0, 10)}T12:00:00`);
       return {...base, id:p.id || `${s.id}-${i.id}`, name:i.description || 'Payment', plan:s.number || '', amount:toDefaultCurrency(Number(p.amount) || 0, cur), paidAt:at, paid:rptDay(at)}; })).concat(refunds); });
 }
-function rptInvoiceRows(hub){
+// Every payment billed and still unpaid (accounting.jsx planBilled), overdue or not.
+function rptUnpaidRows(hub){
   const today = ymdOf(new Date());
-  return (hub.invoices || []).flatMap(v => { const st = invoiceStatusOf(v, today), rec = hubRecord(hub, v.object, v.recordId);
-    if(!['sent', 'outstanding'].includes(st) || !rec || !recordSeen(v.object, rec.id) || !toolCan(v.object, rec, 'invoices', 'view')) return [];
-    const issued = rptDate(`${v.issueDate}T12:00:00`), due = v.dueDate ? rptDate(`${v.dueDate}T12:00:00`) : null;
-    return [{...rptMoneyRow(hub, v.object, rec), id:v.id, name:v.number, plan:v.planNumber || '', amount:toDefaultCurrency(v.amount, v.currency), status:INVOICE_STATUS[st].label, issued:rptDay(issued), dueAt:due, due:rptDay(due)}]; });
+  return (hub.accounting || []).flatMap(s => { const rec = hubRecord(hub, s.object, s.recordId);
+    if(s.frozen || !planOwed(s) || !rec || !recordSeen(s.object, rec.id) || !paymentTermsCan('view', s.object, rec)) return [];
+    return planBilled(s, today).filter(b => installmentState(s, b.inst).outstanding > 0).map(({inst, on}) => { const day = dayOf(inst.dueDate), due = day ? rptDate(`${day}T12:00:00`) : null;
+      return {...rptMoneyRow(hub, s.object, rec), id:`${s.id}-${inst.id}`, name:inst.description || 'Payment', plan:s.number || '', amount:toDefaultCurrency(installmentState(s, inst).outstanding, scheduleCurrency(s)),
+        status: day && day < today ? 'Overdue' : 'Due', issued:rptDay(rptDate(`${on}T12:00:00`)), dueAt:due, due:rptDay(due)}; }); });
 }
 // Every call, email, meeting, task and note the viewer may see, with the record it's on and who did it.
 function rptActivityRows(hub){
@@ -183,7 +185,7 @@ const REPORTS = [
   // Accounting
   {id:'cashByOwner', group:'accounting', name:'Cash Received by Owner', source:'payments', by:(r) => r.owner || 'No Owner', kind:'amount', headline:'amount'},
   {id:'cashByMonth', group:'accounting', name:'Cash Received by Month', source:'payments', by:'time', time:'paidAt', unit:'month', kind:'amount', headline:'amount'},
-  {id:'invoicesUnpaid', group:'accounting', name:'Unpaid Invoices by Owner', source:'invoices', by:(r) => r.owner || 'No Owner', kind:'amount', headline:'amount'},
+  {id:'invoicesUnpaid', group:'accounting', name:'Unpaid Payments by Owner', source:'invoices', by:(r) => r.owner || 'No Owner', kind:'amount', headline:'amount'},
   // Activities
   {id:'actByDate', group:'activities', name:'Team Activities by Activity Date', source:'activities', where:(r) => !!r.rep, by:'time', time:'at', unit:'day'},
   {id:'actByRep', group:'activities', name:'Activities by Rep', source:'activities', where:(r) => !!r.rep, by:(r) => r.rep},
@@ -211,7 +213,7 @@ const rptSourceObject = (src) => ['contacts', 'deals', 'customers'].includes(src
    columns, headline}. `opt`: {search, filters, unit}. */
 function runReport(def, hub, opt = {}){
   const src = def.source, raw = src === 'activities' ? rptActivityRows(hub) : src === 'tasks' ? rptActivityRows(hub).filter(r => r.type === 'Task')
-    : src === 'payments' ? rptPaymentRows(hub) : src === 'invoices' ? rptInvoiceRows(hub) : rptRecordRows(hub, src);
+    : src === 'payments' ? rptPaymentRows(hub) : src === 'invoices' ? rptUnpaidRows(hub) : rptRecordRows(hub, src);
   const filterProps = RPT_FILTERS[src]();
   let rows = raw.filter(r => !def.where || def.where(r));
   if(def.recent) rows = rows.filter(r => r.createdAt && Date.now() - r.createdAt.getTime() <= def.recent * RPT_DAY);
@@ -269,7 +271,7 @@ function runReport(def, hub, opt = {}){
 // What a report counts: "lead" / "leads", "deal", "activity", "task", "customer".
 function rptNoun(def, n){
   const one = def.source === 'activities' ? (['callsByRep', 'callOutcomes', 'callDuration'].includes(def.id) ? 'call' : def.id === 'meetingsByRep' ? 'meeting' : def.id === 'emailsSent' ? 'email' : 'activity')
-    : {tasks:'task', payments:'payment', invoices:'invoice'}[def.source] ? {tasks:'task', payments:'payment', invoices:'invoice'}[def.source] : String(HUB_NOUN[def.source] || def.source).toLowerCase();
+    : {tasks:'task', payments:'payment', invoices:'payment'}[def.source] ? {tasks:'task', payments:'payment', invoices:'payment'}[def.source] : String(HUB_NOUN[def.source] || def.source).toLowerCase();
   return n === 1 ? one : one === 'activity' ? 'activities' : `${one}s`;
 }
 // Deals Created vs Goal: the goal period now running (Settings → Goals); each user's created deals against their target.
@@ -315,7 +317,7 @@ function rptRecordColumns(def){
   if(src === 'deals') return [{key:'name', label:'Deal Name', width:220}, {key:'owner', label:'Deal Owner', width:170}, {key:'pipeline', label:'Deal Pipeline', width:160}, {key:'stage', label:'Deal Stage', width:160},
     {key:'amount', label:`Deal Amount (${defaultCurrency()})`, width:170, money:true}, {key:'close', label:'Expected Close Date', width:170}, {key:'created', label:'Created Date', width:140},
     ...(def.id === 'dealsLostReasons' || def.id === 'dealsLostByRep' ? [{key:'lostReason', label:'Lost Reason', width:180}] : []), last];
-  if(src === 'payments' || src === 'invoices') return [{key:'name', label:src === 'invoices' ? 'Invoice' : 'Payment', width:170}, {key:'recordName', label:'Record', width:200}, {key:'object', label:'Record Type', width:130}, {key:'owner', label:'Owner', width:170},
+  if(src === 'payments' || src === 'invoices') return [{key:'name', label:'Payment', width:170}, {key:'recordName', label:'Record', width:200}, {key:'object', label:'Record Type', width:130}, {key:'owner', label:'Owner', width:170},
     {key:'amount', label:`Amount (${defaultCurrency()})`, width:150, money:true}, ...(src === 'invoices' ? [{key:'status', label:'Status', width:120}, {key:'issued', label:'Invoice Issue Date', width:160}, {key:'due', label:'Due Date', width:140}] : [{key:'paid', label:'Payment Date', width:150}]), {key:'plan', label:'Payment Plan', width:150}];
   return [{key:'name', label:'Customer Name', width:220}, {key:'owner', label:'Customer Owner', width:180}, {key:'pipeline', label:'Customer Pipeline', width:180}, {key:'stage', label:'Customer Stage', width:170}, {key:'created', label:'Created Date', width:140}, last];
 }

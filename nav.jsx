@@ -44,7 +44,6 @@ const CRM_NAV_DEFAULT = () => ([
     {id:'invoices', label:'Invoices', icon:'invoice',       hidden:false},
     {id:'documents', label:'Documents', icon:'files',     hidden:false},
   ]},
-  // Services moved to Settings → Templates (a kind of template).
   {id:'automation', label:'Administrative', group:true, hidden:false, items:[
     {id:'reports',   label:'Reports',   icon:'analytical',   hidden:false},
     {id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false},
@@ -96,7 +95,6 @@ const CRM_SETTINGS_NAV = [
     {id:'settings.documentTemplates', label:'Document Templates', icon:'files'},
     {id:'settings.emailSequences',  label:'Email Sequences',  icon:'listBullets'},
     {id:'settings.playbooks',       label:'Playbooks',        icon:'playbook'},
-    {id:'settings.services',        label:'Services',         icon:'services'},
     {id:'settings.customerProfile', label:'Customer Profile', icon:'profile'},
   ]},
 ];
@@ -119,7 +117,7 @@ const SETTINGS_PAGE_CAN = {
   'settings.pipelines':() => ADMIN_RECORD_OBJECTS.some(o => pipelineAdminCan(o, 'view')),
   'settings.customerProfile':() => profileFormCan('view'),   // Customer Profile templates' View (2026-12-01)
   'settings.emailTemplates':() => anyTemplate(['emailTemplates']), 'settings.quoteTemplates':() => anyTemplate(['quoteTemplates']), 'settings.documentTemplates':() => anyTemplate(['documentTemplates']),
-  'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']), 'settings.services':() => anyTemplate(['services']),
+  'settings.emailSequences':() => anyTemplate(['emailSequences']), 'settings.playbooks':() => anyTemplate(['playbooks']),
   'settings.importExport':() => typeof hubObjects !== 'function' || hubObjects().some(importExportCan) || importHistoryAllCan(),
   'settings.recentlyDeleted':() => recentlyDeletedCan(),
 };
@@ -155,7 +153,7 @@ const OBJECT_NAV_ICONS = {contacts:'contacts', deals:'deals', customers:'custome
    leave the navigation; the other items are untouched. */
 const isObjectNavItem = (id) => !!OBJECT_NAV_ICONS[id] || String(id).startsWith('obj-');
 // Entries removed from the product (saved navigation may still list them): Lead Scoring.
-const REMOVED_NAV_IDS = ['leadScoring', 'services', 'brand'];   // Services: now Settings → Templates → Services; Brand: now Settings → Brand
+const REMOVED_NAV_IDS = ['leadScoring', 'services', 'brand'];   // Services: removed (2026-12-29); Brand: now Settings → Brand
 // Entries added to the product since a navigation was saved join their group, after `after` (no group: the top level).
 const ADDED_NAV_ITEMS = [{after:'dashboard', item:{id:'myDay', label:'My Day', icon:'home', hidden:false}},
   {group:'automation', after:'reports', item:{id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false}},

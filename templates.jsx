@@ -1,6 +1,6 @@
 /* HOF Pulse ERP — Settings → Templates (a Settings group of its own since 2026-12-10): Email
-   Templates, Quote Templates, Email Sequences, Playbooks (playbooks.jsx) and Services (services.jsx
-   — the service catalog), each a Settings page (same component, `only`; Email and Quote Templates
+   Templates, Quote Templates, Email Sequences and Playbooks (playbooks.jsx),
+   each a Settings page (same component, `only`; Email and Quote Templates
    were one page with two tabs until 2026-12-10); Customer Profile is in the group too
    (customerProfile.jsx).
 
@@ -62,8 +62,7 @@
    team's, company-wide, another user's). Every editor saves through Publish (Publish For), and every
    list has Published For, Owner, Created By and Can Use. */
 const TEMPLATE_TABS = [{id:'templates', label:'Email Templates', icon:'envelope', kind:'emailTemplates'}, {id:'sequences', label:'Email Sequences', icon:'listBullets', kind:'emailSequences'},
-  {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'documentTemplates', label:'Document Templates', icon:'files', kind:'documentTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'},
-  {id:'services', label:'Services', icon:'services', kind:'services'}];
+  {id:'quoteTemplates', label:'Quote Templates', icon:'quote', kind:'quoteTemplates'}, {id:'documentTemplates', label:'Document Templates', icon:'files', kind:'documentTemplates'}, {id:'playbooks', label:'Playbooks', icon:'playbook', kind:'playbooks'}];
 // Email template folders (2026-12-10): shared, kept in the settings data.
 const emailTemplateFoldersOf = (data) => data.emailTemplateFolders || [];
 // New Folder: a white button with the folder icon, as tall as "+ New Email Template" (Mohsin).
@@ -841,9 +840,9 @@ function BuiltTemplatesTab({kit, data, setData, say, flushTop}){
 
 const BUILT_TEMPLATES = {
   quoteTemplates:{kind:'quoteTemplates', prefix:'QT', noun:'Quote Template', plural:'Quote Templates', of:(d) => quoteTemplatesOf(d), get Builder(){ return QuoteBuilder; },
-    cols:[{key:'services', label:'Services', width:280}, {key:'payment', label:'Payment Plan', width:180}],
-    row:(t) => ({services:(t.items || []).map(it => it.name).join(', '), payment:PAYMENT_TYPE_LABEL[quotePlanOf(t).paymentType]}),
-    fields:(t) => [['Services', String((t.items || []).length)], ['Total', fmtMoney(quoteTotals(t).total, quoteCurrency(t))]],
+    cols:[{key:'file', label:'File', width:240}],
+    row:(t) => ({file:t.fileName || ''}),
+    fields:(t) => [['File', t.fileName || '']],
     preview:(t) => <QuoteDocument quote={sampleQuoteOf(t)}/>, deleteNote:'Quotes made from it keep what they were given.'},
   // What a document template holds: its payment plan's type and how many signatures.
   documentTemplates:{kind:'documentTemplates', prefix:'DT', noun:'Document Template', plural:'Document Templates', of:(d) => documentTemplatesOf(d), get Builder(){ return DocumentBuilder; },
@@ -980,7 +979,6 @@ function TemplatesSettings({data, setData, only = ['templates', 'quoteTemplates'
         /* A page with no tabs row (Email Sequences, Playbooks, Services on their own): the view row starts at the top, as on every Settings page (2026-11-30). */
         BUILT_TEMPLATES[tab] ? <BuiltTemplatesTab key={tab} kit={BUILT_TEMPLATES[tab]} data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
         tab === 'playbooks' ? <PlaybooksTab data={data} setData={setData} say={say} flushTop={only.length <= 1}/> :
-        tab === 'services' ? <ServicesPage flushTop={only.length <= 1}/> :
         <div style={{display:'flex', flexDirection:'column', flex:1, minHeight:0}}>
           <RecordViewsModule key={tab} flushTop={only.length <= 1} schema={schema} rows={rows} columns={cols.map(c => c.key)} storeKey={isT ? 'views:templates-templates-v2' : 'views:templates-sequences-v2' /* v2: Subject back (templates), Enrolled in place of Emails and Templates */}
             defaultViews={[{id:`tv-${tab}`, name: isT ? 'All Templates' : 'All Sequences', sort:{key:'name', dir:'asc'}}]}
@@ -1069,6 +1067,5 @@ SETTINGS_PAGES['settings.quoteTemplates'] = (p) => <TemplatesSettings {...p} onl
 SETTINGS_PAGES['settings.documentTemplates'] = (p) => <TemplatesSettings {...p} only={['documentTemplates']}/>;
 SETTINGS_PAGES['settings.emailSequences'] = (p) => <TemplatesSettings {...p} only={['sequences']}/>;
 SETTINGS_PAGES['settings.playbooks'] = (p) => <TemplatesSettings {...p} only={['playbooks']}/>;
-SETTINGS_PAGES['settings.services'] = (p) => <TemplatesSettings {...p} only={['services']}/>;
 
 Object.assign(window, {emailTemplateFoldersOf, TemplatesSettings, SequenceEnrollmentsSettings, templateUsable, sequenceEnrollments, sequenceInstances, sampleSequenceEnrollments, sampleGroupEnrollment, sampleFailedEmails});

@@ -7,7 +7,7 @@
    goes through the workflow engine (App), so workflows see it as they see any other.
 
    `hub` (App): {data, records:{contacts, deals, customers}, activities:{…}, add, update, remove,
-   openRecord, quotes, setQuotes, documents, setDocuments, services, setServices}. The provider adds the overlays every
+   openRecord, quotes, setQuotes, documents, setDocuments}. The provider adds the overlays every
    page shares: the email composer, the call window and the quotation builder.
    `hub.leadCreation` (App): how a new lead is saved from a form outside the Leads page — Create
    Referral Lead on a customer (contacts.jsx ReferralLeadForm). `hasReferralLink`: whether a record
@@ -99,8 +99,8 @@ const recordSeen = (object, id) => !HUB_CAN_SEE || HUB_CAN_SEE(object, id);
 const hubRecordOptions = (hub, object) => (hubSeen(hub)[object] || []).map(r => recordOption(r));
 
 /* A record to attach something to: the Object (Contact / Deal / Customer — the workspace's), then
-   the record. `value`: {object, id}. */
-function RecordPicker({value, onChange, objects: given}){
+   the record. `value`: {object, id}. `can`: lists only the records it allows. */
+function RecordPicker({value, onChange, objects: given, can}){
   const hub = useRecordHub();
   const objects = (given || HUB_OBJECTS).filter(workspaceHasType).filter(recordTypeCan);   // only the record types they may see
   const v = value && objects.includes(value.object) ? value : {object:objects[0], id:null};
@@ -111,10 +111,10 @@ function RecordPicker({value, onChange, objects: given}){
   );
   return (
     <div style={{display:'flex', flexDirection:'column', gap:8}}>
-      <div role="radiogroup" aria-label="Record type" style={{display:'inline-flex', alignSelf:'flex-start', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden'}}>
+      {objects.length > 1 && <div role="radiogroup" aria-label="Record type" style={{display:'inline-flex', alignSelf:'flex-start', border:`1px solid ${T.borderStrong}`, borderRadius:8, overflow:'hidden'}}>
         {objects.map(seg)}
-      </div>
-      <SearchableSelect value={v.id ?? ''} options={hubRecordOptions(hub, v.object)} onChange={(id)=>onChange({object:v.object, id})}
+      </div>}
+      <SearchableSelect value={v.id ?? ''} options={hubRecordOptions(hub, v.object).filter(o => !can || can(v.object, hubRecord(hub, v.object, o.value)))} onChange={(id)=>onChange({object:v.object, id})}
         placeholder={`Select ${HUB_NOUN[v.object].toLowerCase()}`} searchPlaceholder={`Search ${HUB_NOUN[v.object].toLowerCase()}s`}/>
     </div>
   );
@@ -159,6 +159,9 @@ function RecordHubProvider({value, children}){
   }, []);
   useEscapeClose(() => setGoTo(null), !!goTo);
   const [quote, setQuote] = React.useState(null);         // {mode:'new', object, id} | {mode:'edit', id}
+  const [quoteSign, setQuoteSign] = React.useState(false);   // opened to be signed by its consultant
+  const [quoteOpen, setQuoteOpen] = React.useState(null); // the quote open as a page (quotes.jsx QuoteScreen)
+  const [quoteSaved, setQuoteSaved] = React.useState(null);
   const [toast, setToast] = React.useState(null);
   const toastTimer = React.useRef(null);
   // `action` ({label, onClick}): a link after the message — Undo (workflowEngine.jsx withUndo) stays longer.
@@ -187,7 +190,10 @@ function RecordHubProvider({value, children}){
     // Run Customer Profile from a note or an email (2026-12-25): the record's person, read from everything they have.
     runProfile:(object, id) => { const holder = hubProfileHolder(hub, object, id); if(holder && profileForms && profileEditAny()) setProfileRun({object, id, holderId:holder.id}); },
     newQuote:(target) => setQuote({mode:'new', ...(target || {})}),
-    editQuote:(id) => setQuote({mode:'edit', id}),
+    editQuote:(id) => { setQuoteOpen(null); setQuote({mode:'edit', id, back:quoteOpen === id}); },
+    // A quote opens as a page of its own, never in a side panel (Mohsin, 2026-12-29); → whether there was one to open.
+    openQuote:(id, opts) => { const q = (value.quotes || []).find(x => x.id === id); if(!q || !quoteCan(value, q, 'view')) return false; setQuoteOpen(id); setQuoteSign(!!(opts && opts.sign)); return true; },
+    quoteSaved,   // the quote last saved from the builder (Tools → Quotes shows its status's tab)
     toast:showToast,
     onCall:!!call,   // the call window is open (the sale moment isn't shown over it — notifications.jsx)
     /* A deleted call, meeting or task keeps its notes: they stay on the record, no longer linked to it. */
@@ -232,7 +238,8 @@ function RecordHubProvider({value, children}){
       {runHolder && <ProfileFormFill contact={runHolder} call={profileRun.call} onCancel={()=>setProfileRun(null)}
         onSave={(summary)=>{ const r = profileRun; setProfileRun(null); hub.openRecord(r.object, r.id, 'full', 'profile'); showToast(`Customer Profile saved · ${summary.formName}`); }}/>}
       {/* Opened from a list's quick actions: the creation panel at the CRM's right edge. */}
-      {quote && <QuoteBuilder {...quote} placement="fixed" onClose={()=>setQuote(null)}/>}
+      {quoteOpen && <QuoteScreen key={quoteOpen} id={quoteOpen} sign={quoteSign} onPick={(id)=>{ setQuoteSign(false); setQuoteOpen(id); }} onClose={()=>setQuoteOpen(null)}/>}
+      {quote && <QuoteBuilder key={quote.id || 'new'} {...quote} onLeave={()=>setQuote(null)} onClose={(saved)=>{ setQuote(null); if(saved){ setQuoteSaved(saved.id); setQuoteOpen(saved.id); } else if(quote.back) setQuoteOpen(quote.id); }}/>}
       {goTo && <div style={{position:'fixed', left:goTo.x, top:goTo.y, width:0, height:0, zIndex:1200}}>
         <MenuShell open onClose={()=>setGoTo(null)} anchorRight={goTo.x > window.innerWidth - 240} up={goTo.y > window.innerHeight - 260} width={220}>
           {goTo.records.map(r => <MenuItem key={r.id} label={r.name || '—'} onClick={()=>{ setGoTo(null); value.openRecord(goTo.object, r.id, 'full'); }}/>)}

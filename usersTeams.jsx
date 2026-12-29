@@ -179,7 +179,6 @@ const PERMISSION_TEMPLATES = [
   {key:'quoteTemplates', tab:'Quote Templates', noun:'Quote Template', plural:'Quote Templates'},
   {key:'documentTemplates', tab:'Document Templates', noun:'Document Template', plural:'Document Templates'},
   {key:'playbooks',      tab:'Playbooks',       noun:'Playbook',       plural:'Playbooks'},
-  {key:'services',       tab:'Services',        noun:'Service',        plural:'Services'},
   // Customer Profile templates (Settings → Customer Profile forms): Create, Edit form fields, Delete.
   {key:'profileForms',   tab:'Customer Profile', noun:'Customer Profile Template', plural:'Customer Profile Templates', rows:['create', 'edit', 'delete']},
 ];
@@ -839,7 +838,7 @@ const profilePropsAll = () => !ACCESS_ON() || !Array.isArray(ACCESS.perms.profil
 const profilePropViewCan = (formId, fieldId) => { if(!ACCESS_ON()) return true; const l = ACCESS.perms.profileView;
   return !Array.isArray(l) || l.includes(`${formId}:${fieldId}`) || profilePropCan(formId, fieldId); };
 const profileEditAny = () => { if(!ACCESS_ON()) return true; const l = ACCESS.perms.profileProps; return !Array.isArray(l) || l.length > 0; };
-// Templates (`kind`: emailTemplates, emailSequences, quoteTemplates, playbooks, services) and Workflows, by creator.
+// Templates (`kind`: emailTemplates, emailSequences, quoteTemplates, playbooks) and Workflows, by creator.
 /* ── Template access (2026-11-26) ── a template keeps `level` ('personal' | 'team' | 'company'),
    `ownerId` and, for a team one, `teamId` (templates.jsx Publish For); to a person it's in one of the
    four sections (templateRowFor): their own, their team's, company-wide, or another user's (another
@@ -1124,6 +1123,13 @@ function withSalesBrandOff(people){
   return {...people, presets:(people.presets || []).map(p => on.includes(p) ? {...p, permissions:off(p.permissions)} : p),
     users:(people.users || []).map(u => names.includes(u.preset) ? {...u, permissions:off(u.permissions)} : u)};
 }
+/* Quotes are made on Deals (Mohsin, 2026-12-29): Tools → Quotes → Create off for Leads and Customers, once
+   (app.jsx `quotesOnDeals`), on every preset and user of the sample CRM; migrationPresets.js has it off. It
+   stays a permission: ticked again for a record type, quotes can be made there. */
+function withQuotesOnDeals(people){
+  const off = (perms) => perms && ['contacts', 'customers'].reduce((p, o) => { const r = p[o], q = r && r.tools && r.tools.quotes; return q ? {...p, [o]:{...r, tools:{...r.tools, quotes:{...q, create:{...(q.create || {}), on:false}}}}} : p; }, perms);
+  return {...people, presets:(people.presets || []).map(p => ({...p, permissions:off(p.permissions)})), users:(people.users || []).map(u => ({...u, permissions:off(u.permissions)}))};
+}
 function withProfilePresetTicks(people){
   const byName = {};
   const presets = (people.presets || []).map(p => { if(!(p.id in PROFILE_PRESET_TICKS)) return p; byName[p.name] = PROFILE_PRESET_TICKS[p.id]; return {...p, permissions:withProfileTicks(p.permissions, byName[p.name])}; });
@@ -1187,8 +1193,10 @@ const associatedCreateCan = (object, record) => { if(!ACCESS_ON()) return true; 
   return !!(o && o.enabled && o.createAssociated && (record ? permissionCovers(o.createAssociated, object, record) : o.createAssociated.on)); };
 const canAdd = (object, record, what) => { const t = ADD_TOOL[what]; return !t || toolCan(object, record, t, 'create'); };
 // …on some record type at all (a Tools page's "+ New …", before a record is picked — 2026-12-01).
-const canAddAny = (what) => { const t = ADD_TOOL[what]; if(!t || !ACCESS_ON()) return true;
-  return PERMISSION_OBJECTS.some(({key}) => { const p = ACCESS.perms[key]; return !!(p && p.enabled && p.tools && p.tools.enabled && p.tools[t] && p.tools[t].create && p.tools[t].create.on); }); };
+const canAddAny = (what) => !ACCESS_ON() || PERMISSION_OBJECTS.some(({key}) => canAddType(key, what));
+// …on one record type at all.
+const canAddType = (object, what) => { const t = ADD_TOOL[what]; if(!t || !ACCESS_ON()) return true; const p = ACCESS.perms[object];
+  return !!(p && p.enabled && p.tools && p.tools.enabled && p.tools[t] && p.tools[t].create && p.tools[t].create.on); };
 
 /* Sample users — the CRM's team (the contact owners) from the Figma rows, the signed-in user,
    and a few more. The former Core and Sales Professional holders are all on Full Seats now;
@@ -2818,11 +2826,11 @@ function ObjectPermissionsEditor({obj, seat, value, onChange: onChange0, propert
             rows={toolActionsOf(tool).map(a => withViewExtra({...a, allowed:seat.contactStandard.includes(a.key)}))}
             value={tools[tool.key]} set={(key, patch)=>setTool(tool.key, key, patch)} unassigned/>
         ))}
-        {/* Accounting: the record's Payment Plans (its Accounting tab), by the record's owner. */}
+        {/* Accounting: the record's Payment Plans (its Accounting tab), by the record's owner. No Create (2026-12-29): a plan comes with its quote. */}
         <div style={{height:1, background:T.borderStrong}}/>
         <span style={{fontSize:14, fontWeight:500, color:T.black}}>Accounting</span>
         <PermissionTable title="Payment Plans" obj={obj} idKey={`${obj.key}-accounting`}
-          rows={[{key:'create', label:() => 'Create Payment Plans'}, {key:'view', label:() => 'View Payment Plans'},
+          rows={[{key:'view', label:() => 'View Payment Plans'},
             {key:'edit', label:() => 'Edit Payment Plans'}, {key:'delete', label:() => 'Delete Payment Plans'}, {key:'refund', label:() => 'Refund Payments', allowed:seat.contactStandard.includes('edit')}].map(a => withViewExtra({allowed:seat.contactStandard.includes(a.key), ...a}))}
           value={accounting} set={(key, patch)=>change({plans:true, key}, o => ({...o, accounting:{...(o.accounting || accounting), [key]:applyPermission((o.accounting || accounting)[key], key, patch)}}))} unassigned/>
         <div style={stTextB}>Without View Payment Plans, the record's payment plans and the accounting figures from them (Accounting properties, cash KPIs and statistics) don't show.</div>

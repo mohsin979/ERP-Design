@@ -54,11 +54,11 @@ const BIZ_WORK = [
   [['Packaging Engineer', 'Operations Manager'], 'Packaging', ['Packages Ltd', 'Tetra Pak', 'Huhtamaki']],
 ];
 const BIZ_DOMAINS = ['gmail.com', 'gmail.com', 'gmail.com', 'outlook.com', 'yahoo.com', 'hotmail.com', 'icloud.com'];
-// What each pipeline sells (Services): [label, service ids, deal amount (the services' prices)].
+// What each pipeline sells: [label, deal amount].
 const BIZ_OFFERS = {
-  'us-niw':           [['US NIW Petition', ['svc-1'], 45000], ['US NIW Petition and RFE cover', ['svc-1', 'svc-5'], 54000]],
-  'australia-canada': [['Canada Express Entry', ['svc-2'], 32000], ['Canada Express Entry with spouse', ['svc-2', 'svc-4'], 50500],
-                       ['Australia Skilled Migration', ['svc-3'], 38000], ['Australia Skilled Migration with IELTS support', ['svc-3', 'svc-6'], 41500]],
+  'us-niw':           [['US NIW Petition', 45000], ['US NIW Petition and RFE cover', 54000]],
+  'australia-canada': [['Canada Express Entry', 32000], ['Canada Express Entry with spouse', 50500],
+                       ['Australia Skilled Migration', 38000], ['Australia Skilled Migration with IELTS support', 41500]],
 };
 // Payment terms by pipeline (the CCL's installments): percent and days after it's sent.
 const BIZ_TERMS = {
@@ -93,7 +93,7 @@ const BIZ_TASKS = [['Follow up on signed CCL', 'Call'], ['Collect experience let
    {ownerId, count, maxAgeDays, seed, firstContactId, dealBase, custBase, quoteNo, tag} — that many
    leads, all that owner's, arrived over the last `maxAgeDays`, with ids of their own; a lost deal
    has its Lost Reason. */
-function generateBusinessData({users, services, now = new Date(), takenNames = [], only = null}){
+function generateBusinessData({users, now = new Date(), takenNames = [], only = null}){
   const r = bizRng(only ? only.seed : 20261030), tag = only ? only.tag : 'b';
   const pick = (a) => a[Math.floor(r() * a.length)];
   const between = (a, b) => a + r() * (b - a);
@@ -109,7 +109,6 @@ function generateBusinessData({users, services, now = new Date(), takenNames = [
   const ownerPool = only ? (users || []).filter(u => u.id === only.ownerId) : owners.length ? owners : (users || []).slice(0, 4);
   const weights = ownerPool.map((u, i) => [1.1, 1.05, 1, 0.95, 0.9, 0.85][i % 6]);
   const pickOwner = () => { let x = r() * weights.reduce((s, w) => s + w, 0); for(let i = 0; i < ownerPool.length; i++){ x -= weights[i]; if(x <= 0) return ownerPool[i]; } return ownerPool[0]; };
-  const svc = (id) => (services || []).find(s => s.id === id);
   const placeTotal = BIZ_PLACES.reduce((s, p) => s + p[3], 0);
   const pickPlace = () => { let x = r() * placeTotal; for(const p of BIZ_PLACES){ x -= p[3]; if(x <= 0) return p; } return BIZ_PLACES[0]; };
 
@@ -161,7 +160,7 @@ function generateBusinessData({users, services, now = new Date(), takenNames = [
     /* ── The deal, through its pipeline ── each stage entered at a time; the last one entered
        before now is where it is. */
     const pipeline = chance(.36) ? 'us-niw' : 'australia-canada';
-    const [offerLabel, offerSvcs, amount] = pick(BIZ_OFFERS[pipeline]);
+    const [offerLabel, amount] = pick(BIZ_OFFERS[pipeline]);
     const dealId = `deal-${(only ? only.dealBase : 1000) + deals.length + 1}`;
     const path = [['qualified-client', dealAt]];
     let t = dealAt, quote = null, closeDate = dealAt + between(30, 60) * BIZ_DAY;
@@ -239,14 +238,14 @@ function generateBusinessData({users, services, now = new Date(), takenNames = [
     if(chance(.7)){ const [title, body] = pick(BIZ_RESPONSES); add({type:'email', at:replyAfter(dealAt + BIZ_DAY), source:'client', by:null, direction:'received', title, body}); }
     if(chance(.4)) add({type:'note', at:atHour(dealAt + between(1, 6) * BIZ_DAY), source:'team', by, body:pick(BIZ_NOTES)});
 
-    // The CCL — a quotation for the deal's services, sent from Qualified Client and signed before CCL Sent.
+    // The CCL — the deal's quote, sent from Qualified Client and signed before CCL Sent.
     let quoteRec = null;
     if(qs){
       const qid = `q-${tag}${++quoteNo}`;
       const year = new Date(quote.draftAt).getFullYear();
       const terms = BIZ_TERMS[pipeline].map(([description, percent, days], k) => ({id:`${qid}-in${k + 1}`, description, percent, due:{type:'days', days}}));
       quoteRec = {id:qid, number:`Q-${year}-${String(quoteNo).padStart(4, '0')}`, title:offerLabel, object:'deals', recordId:dealId, recipient:{name, email:contact.email},
-        items:offerSvcs.map(s => quoteItemOf(svc(s))).filter(Boolean), installments:terms, discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, terms:SAMPLE_QUOTE_TERMS,
+        items:[], subtotal:amount, ...(pipeline === 'us-niw' ? {pageId:'file:usa-eb2-niw', templateId:'qt-1'} : {}), installments:terms, discount:{type:'percent', value:0}, vatRate:QUOTE_VAT_RATE, terms:SAMPLE_QUOTE_TERMS,
         eSignature:true, validUntil:ymd(quote.draftAt + 30 * BIZ_DAY), description:'', status:qs.status, createdAt:new Date(quote.draftAt), createdBy:by,
         ...(qs.status !== 'draft' ? {sentAt:new Date(quote.sentAt)} : {}), ...(qs.status === 'signed' ? {signedAt:ymd(quote.signedAt), signedCopy:null} : {})};
       quotes.push(quoteRec);

@@ -801,7 +801,9 @@ function App(){
     const staff6 = SEED && loaded.rolePersonas !== 1 ? withRolePersonas(staff5) : staff5;
     // The Team Lead SP holds what its Sales Professionals do (2026-12-25; usersTeams.jsx), once, in the sample CRM.
     const staff7 = SEED && loaded.leadHoldsTeam !== 1 ? withLeadHoldsTeam(staff6) : staff6;
-    const staff = SEED && loaded.salesBrandOff !== 1 ? withSalesBrandOff(staff7) : staff7;
+    const staff8 = SEED && loaded.salesBrandOff !== 1 ? withSalesBrandOff(staff7) : staff7;
+    // Quotes are made on Deals only, once, in the sample CRM (2026-12-29; usersTeams.jsx withQuotesOnDeals) — a permission, changed in Edit Permissions.
+    const staff = SEED && loaded.quotesOnDeals !== 1 ? withQuotesOnDeals(staff8) : staff8;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -813,7 +815,9 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, quotesOnDeals:1, countryTemplates:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      // The Australia and Canada quote templates (2026-12-29; quotes.jsx), once, in the sample CRM.
+      ...(SEED && loaded.countryTemplates !== 1 && loaded.quoteTemplates ? {quoteTemplates:withCountryTemplates(loaded.quoteTemplates)} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});
@@ -839,7 +843,7 @@ function App(){
      payment terms and history) — added once to the sample workspace's records, by id: never over a
      record that exists, never twice (`seededBusiness`), so records deleted later stay deleted. */
   const [biz] = React.useState(() => SEED && prevSettings.seededBusiness !== BUSINESS_DATA_VERSION
-    ? generateBusinessData({users:settingsData.users, services:savedSlice('services') || SAMPLE_SERVICES(),
+    ? generateBusinessData({users:settingsData.users,
         takenNames:(savedSlice('contacts') || SAMPLE_CONTACTS).map(c => c.name)}) : null);
   /* The sample CRM's Daily Activity targets for Mustafa (goals.jsx) and its commission plan (commission.jsx), once each. */
   React.useEffect(() => {
@@ -854,7 +858,7 @@ function App(){
   const [bizMine] = React.useState(() => {
     if(!SEED || prevSettings.mockMustafaBusy === 1 || !(settingsData.users || []).some(u => u.id === 'mustafa')) return null;
     const leads = [...(savedSlice('contacts') || SAMPLE_CONTACTS), ...((biz && biz.contacts) || [])];
-    return generateBusinessData({users:settingsData.users, services:savedSlice('services') || SAMPLE_SERVICES(), takenNames:leads.map(c => c.name),
+    return generateBusinessData({users:settingsData.users, takenNames:leads.map(c => c.name),
       only:{ownerId:'mustafa', count:110, maxAgeDays:200, seed:115, tag:'m', firstContactId:Math.max(5001, idFloorOf(leads)), dealBase:5000, custBase:5000, quoteNo:5000}});
   });
   const withBiz = (list, key) => [biz, bizMine].reduce((acc, b) => { if(!b || !b[key]) return acc; const have = new Set((acc || []).map(x => String(x.id))); return [...(acc || []), ...b[key].filter(x => !have.has(String(x.id)))]; }, list);
@@ -1135,7 +1139,7 @@ function App(){
      engine.setCustomers, which record stage entry times and owner history and emit the events
      workflows run on. */
   // Quotes, forms and payment terms (declared before the engine, which reads quotes and payment terms).
-  const [quotes, setQuotes] = usePersistedState('quotes', () => SEED ? SAMPLE_QUOTES(SAMPLE_SERVICES()) : [], (qs) => withBiz(qs, 'quotes'));
+  const [quotes, setQuotes] = usePersistedState('quotes', () => SEED ? SAMPLE_QUOTES() : [], (qs) => { const l = withBiz(qs, 'quotes'); return SEED ? l.map(q => isSampleQuote(q) ? quoteWithoutServices(q) : q) : l; });
   /* My Day's sample signals, once (`mockMyDaySignals`, 2026-11-20 — myDay.jsx): on Mustafa's own records,
      so the Follow-ups tab and Meetings Today can be reviewed — a quote its client opened two hours ago,
      a quote sent and left unanswered, a lead that replied after a silence, a deal passed to him by Ali,
@@ -1215,7 +1219,7 @@ function App(){
      dropped, the rest numbered (migratePlans); subscriptions until cancelled billed up to today and
      the next cycle. A record starts with no plan. */
   const [accounting, setAccounting] = usePersistedState('accounting', [], (list) => migratePlans(withBiz(unpackPaymentTerms(list), 'accounting')).map(rollSubscription));
-  // Invoices: one per payment of a plan (invoices.jsx — InvoiceIssuer issues them); numbers never fall back below one used.
+  // Invoices: one per payment of a plan (invoices.jsx — made as a payment is confirmed); numbers never fall back below one used.
   const [invoices, setInvoices] = usePersistedState('invoices', [], (list) => !Array.isArray(list) || !list.some(v => v.issueDate && v.dueDate && v.dueDate < v.issueDate) ? list
     : list.map(v => v.issueDate && v.dueDate && v.dueDate < v.issueDate ? {...v, dueDate:v.issueDate} : v));   // issued before 2026-12-25 with a due date before it
   ensureIdFloor('invoices', quoteSeqFloor(invoices));
@@ -1570,14 +1574,10 @@ function App(){
   // Split records kept separate (their Merge action's review, 2026-11-27): no longer Split.
   const keepSeparate = (object, ids) => setMergeSeparate(l => [...l.map(x => x.split && x.object === object && x.ids.every(i => ids.some(j => sameId(i, j))) ? (({split:_, ...rest}) => rest)(x) : x),
     {object, ids, at:new Date().toISOString(), by:CURRENT_USER.name}]);
-  /* Services (Tools → Services) and quotations (Quotes) — workspace records of their own. */
-  const [services, setServices] = usePersistedState('services', () => SEED ? SAMPLE_SERVICES() : []);
   // Recently Deleted (recentlyDeleted.jsx, 2026-12-23): what was deleted in the last 90 days, and its Restore — written straight to the stores, as a split.
   const recentlyDeleted = useRecentlyDeleted({data:settingsData, setData:setSettingsData, records:{contacts, deals, customers}, setRecords:{contacts:setContacts, deals:setDealsRaw, customers:setCustomersRaw},
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities}, live:() => engine.value.api.live(), editActivities:(fn) => engine.value.api.editActivities(fn),
-    quotes, setQuotes, documents, setDocuments, invoices, setInvoices, services, setServices, forms, setForms});
-  // Services saved before milestone prices: their price on the first milestone (services.jsx).
-  React.useEffect(() => { if(services.some(x => withMilestonePrices(x) !== x)) setServices(ss => ss.map(withMilestonePrices)); }, []);
+    quotes, setQuotes, documents, setDocuments, invoices, setInvoices, forms, setForms});
   /* The record hub (recordHub.jsx): every record's activity in one place, for the Tools pages,
      files, the email composer and quotes. Contacts' activity is kept here; deals' and customers'
      go through the workflow engine, as their pages' own changes do. */
@@ -1701,7 +1701,7 @@ function App(){
     if(isSettingsPage(id)) return !!SETTINGS_PAGES[id];
     if(isReportsPage(id)) return id === 'reports' || id.startsWith('reports.shared.') || REPORTS.some(x => x.id === id.slice('reports.'.length));
     const all = (list) => (list || []).flatMap(x => x.group ? all(x.items) : [x.id]);
-    return KEEP_ALIVE.includes(id) || ['workflows', 'forms', 'calls', 'tasks', 'quotes', 'invoices', 'documents', 'services', 'dashboard', 'myDay', 'callPerformance'].includes(id)
+    return KEEP_ALIVE.includes(id) || ['workflows', 'forms', 'calls', 'tasks', 'quotes', 'invoices', 'documents', 'dashboard', 'myDay', 'callPerformance'].includes(id)
       || !!LIST_PAGES[id] || !!TOOL_PAGES[id] || all(crmNavWithObjects).includes(id) || (settingsData.objects || []).some(o => o.id === id);
   };
   /* A page the person may no longer see (Dashboard, My Day, Team Call Performance — Edit Permissions;
@@ -1819,7 +1819,7 @@ function App(){
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities},
     add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord,
     // A record deleted from outside its page (a failed email's ⋯ — 2026-12-08): the workflow engine's Delete Record — its activity goes, its links are undone.
-    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, services, setServices, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
+    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
     merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords}, recentlyDeleted,
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},
@@ -1832,7 +1832,7 @@ function App(){
   const withEngine = (el) => (
     <WorkflowEngineCtx.Provider value={engineValue}>
       {/* Customer Profile forms around the hub too: Run Customer Profile from its call window (recordHub.jsx). */}
-      <ProfileFormsCtx.Provider value={profileFormsStore}><RecordHubProvider value={hubValue}>{el}<PublicFormInbox/><DocumentSignInbox/><QuoteViewInbox/><QuoteExpiryWatch/><InvoiceIssuer/><DictationHost/><MentionsHost/><NotificationHost/><GmailHost/><BookingHost/></RecordHubProvider></ProfileFormsCtx.Provider>
+      <ProfileFormsCtx.Provider value={profileFormsStore}><RecordHubProvider value={hubValue}>{el}<PublicFormInbox/><DocumentSignInbox/><QuoteViewInbox/><QuoteExpiryWatch/><InvoiceBackfill/><InvoiceIssuer/><DictationHost/><MentionsHost/><NotificationHost/><GmailHost/><BookingHost/></RecordHubProvider></ProfileFormsCtx.Provider>
       {engine.openPromptId && <WorkflowPromptModal key={engine.openPromptId} promptId={engine.openPromptId} direct={engine.promptDirect} onClose={engine.closePrompt} hidden={eventAway}/>}
       <WorkflowNotices notices={engine.notices} onDismiss={engine.dismissNotice} onView={engine.value.openEvent}/>
       {engine.event && <AutomaticActionModal key={engine.event.id} event={engine.event} onClose={engine.closeEvent} hidden={eventAway}/>}
@@ -1888,7 +1888,7 @@ function App(){
             : <div style={{flex:1, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, color:T.gray400}}>You don't have access to Workflows.</div>)
           // Marketing → Forms: lead forms, their builder and connections (forms.jsx).
           : crmActive === 'forms' ? <FormsPage/>
-          // Tools: every call, task, email, meeting and note in the workspace (tools.jsx); quotations; the service catalog.
+          // Tools: every call, task, email, meeting and note in the workspace (tools.jsx); quotes.
           // Calls: the record Calls tab's two-panel layout, across every record (tools.jsx).
           : crmActive === 'calls' ? <CallsToolPage/>
           // Emails, Meetings, Notes: the same list-and-detail layout as Calls; Tasks: a board by status (tools.jsx).
@@ -1898,7 +1898,6 @@ function App(){
           : crmActive === 'quotes' ? <QuotesPage/>
           : crmActive === 'invoices' ? <InvoicesPage/>
           : crmActive === 'documents' ? <DocumentsPage/>
-          : crmActive === 'services' ? <ServicesPage/>
           // Dashboard and My Day (dashboard.jsx, myDay.jsx) — two nav items since 2026-11-26.
           : crmActive === 'dashboard' && navCan('dashboard') ? <DashboardPage key="dashboard" part="full"/>
           : crmActive === 'myDay' && navCan('myDay') ? <DashboardPage key="myDay" part="day"/>

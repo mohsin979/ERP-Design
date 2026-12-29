@@ -10,7 +10,7 @@
      #/people/<branch>/<page>                  People (dashboard, users, leaves …)
      #/crm/<branch>/<page>                     a CRM page: dashboard, my-day, leads, deals, customers,
                                                calls, tasks, emails, meetings, notes, quotes, invoices,
-                                               documents, services, forms, workflows, call-performance,
+                                               documents, forms, workflows, call-performance,
                                                reports, reports/<report>, settings/<page> (settings/general,
                                                settings/users-teams …)
      #/crm/<branch>/leads/<id>                 a record in the side panel (leads, deals, customers)

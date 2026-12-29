@@ -1443,6 +1443,42 @@ function CreatePanelFrame({title, onClose, top, children, actions, placement, wi
     </ContentSidePanel>
   );
 }
+/* A full page to make or edit something in steps (2026-12-29, Mohsin: a new quote "would be a full page"):
+   over the whole content area, the navigation and header staying. Its top row: back to where it was opened
+   (`back`), its title, the steps in the middle; its buttons at the bottom right, as everywhere.
+   `steps` [{id, label, done, reachable}], `at` the open one; none: something to read and act on (a quote —
+   quotes.jsx QuoteScreen), `mark` beside its title. */
+function CreatePageFrame({title, back, onClose, onLeave, steps = [], at, onStep, mark, actions, children}){
+  const visible = React.useContext(PageVisibleCtx), leave = React.useRef(null); leave.current = onLeave || onClose;
+  useEscapeClose(onClose);
+  // Another page or record opened meanwhile takes its place (changes not saved were asked about on the way: useLeaveGuard).
+  React.useEffect(() => { const where = () => { const r = routeNow() || {}; return `${r.page || ''}:${r.record ? r.record.id : ''}`; }, t0 = Date.now(); let was = where();
+    return ROUTER.watch(() => { const now = where(); if(now === was) return; if(Date.now() - t0 < 800){ was = now; return; } leave.current(); }); }, []);
+  return ReactDOM.createPortal(
+    <div className="hof-fade-in" data-hof-page="create" onMouseDown={e=>e.stopPropagation()} style={{position:'absolute', top:APP_HEADER_H, left:0, right:0, bottom:0, zIndex:79, background:'#fff', display: visible ? 'flex' : 'none', flexDirection:'column'}}>
+      {/* With steps in a narrow window, the way back is its arrow alone. */}
+      {steps.length > 0 && <style>{'.hof-page-head{container-type:inline-size} @container (max-width:900px){.hof-page-back{display:none !important}}'}</style>}
+      <div className={steps.length ? 'hof-page-head' : undefined} style={{borderBottom:`1px solid ${T.border}`, flexShrink:0}}><div style={{display:'grid', gridTemplateColumns: steps.length ? 'minmax(max-content,1fr) auto minmax(0,1fr)' : 'minmax(0,1fr) auto', alignItems:'center', gap:16, height:48, padding:'0 16px'}}>
+        <div style={{display:'flex', alignItems:'center', gap:8, minWidth:0}}>
+          <button type="button" onClick={onClose} style={{display:'flex', alignItems:'center', gap:6, border:'none', background:'transparent', cursor:'pointer', fontSize:13, fontFamily:'inherit', color:T.gray600, padding:'4px 6px', borderRadius:6, minWidth:0}}>
+            <Icon name="arrowLeft" size={14} color={T.gray600} style={{flexShrink:0}}/><span className="hof-page-back" style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', maxWidth:200}}>{back}</span></button>
+          <span className="hof-page-back" style={{fontSize:13, color:T.attioFaint}}>/</span>
+          {typeof title === 'string' ? <span style={{fontSize:13, fontWeight:600, color:T.attioText, whiteSpace:'nowrap', flexShrink:0}}>{title}</span> : <div style={{width:200, flexShrink:0}}>{title}</div>}{mark}
+        </div>
+        {steps.length > 0 && <div style={{display:'flex', alignItems:'center'}}>
+          {steps.map((s, i) => { const on = s.id === at; return <React.Fragment key={s.id}>
+            {i > 0 && <span style={{width:20, height:1, background:T.borderStrong}}/>}
+            <button type="button" aria-current={on ? 'step' : undefined} onClick={()=>s.reachable && onStep(s.id)} style={{display:'flex', alignItems:'center', gap:7, border:'none', background:'transparent', borderRadius:8, padding:'5px 8px', fontFamily:'inherit', fontSize:13, fontWeight:500, whiteSpace:'nowrap', color: on ? T.attioText : T.attioMuted, cursor: s.reachable ? 'pointer' : 'default'}}>
+              <span style={{width:20, height:20, borderRadius:9999, fontSize:11, fontWeight:600, display:'inline-flex', alignItems:'center', justifyContent:'center', flexShrink:0, boxSizing:'border-box',
+                background: on ? T.black : '#fff', color: on ? '#fff' : T.attioMuted, border: on ? 'none' : `1px solid ${T.borderStrong}`}}>{s.done && !on ? <Icon name="check" size={11} color={T.attioText}/> : i + 1}</span>{s.label}</button>
+          </React.Fragment>; })}
+        </div>}
+        <button type="button" data-tip="Close" aria-label="Close" onClick={onClose} style={{justifySelf:'end', border:'none', background:'transparent', cursor:'pointer', display:'flex', padding:6, borderRadius:6}}><Icon name="close" size={13} color={T.gray600}/></button>
+      </div></div>
+      <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>{children}</div>
+      <div style={{display:'flex', alignItems:'center', justifyContent:'flex-end', gap:8, padding:'10px 16px', borderTop:`1px solid ${T.border}`, flexShrink:0}}>{actions}</div>
+    </div>, [...document.querySelectorAll('[data-hof-frame="canvas"]')].find(x => x.offsetWidth) || document.body);
+}
 // The record a new activity is for (Tools pages): Record Type, then the record.
 function CreateRecordField({value, onChange}){
   return (
@@ -1887,7 +1923,8 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   const [selectedId, setSelectedId] = React.useState(null);
   const [compose, setCompose] = React.useState(null);   // Reply / Forward: the composer's options
   const [intent, setIntent] = React.useState(null);     // Overview's trail: what the opened activity is for ('note')
-  const open = (a, why = null) => { setSelectedId(a.id); setIntent(why); };
+  // A quote opens as its own page (2026-12-29).
+  const open = (a, why = null) => { if(a.type === 'quote' && hub.openQuote(a.quoteId)) return; setSelectedId(a.id); setIntent(why); };
   const [meetingFor, setMeetingFor] = React.useState(null);   // Schedule Meeting from the trail for an associated record's call: {object, record}
   // The trail's actions — the same in the trail and as the side panel's filled button (DetailPrimaryCtx).
   const wfCtx = useWorkflowEngineCtx(), [reverting, setReverting] = React.useState(null);
@@ -2055,4 +2092,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {DetailPanelMenuCtx, meetingCancelledEmail, meetingStillAhead, callChangeOf, notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {DetailPanelMenuCtx, meetingCancelledEmail, meetingStillAhead, callChangeOf, notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePageFrame, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

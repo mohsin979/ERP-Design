@@ -46,9 +46,9 @@
    reads its users' share of it (dashLevelScope); on the dashboard every payment plan counts — a
    figure is given by its level's permission, not by what the person may open record by record.
      Cash Received    payments recorded in Accounting, by payment date.
-     Cash Invoiced    invoices issued (invoices.jsx, by issue date) — issuing isn't payment; a
-                      superseded one doesn't count, a part-paid one counts what was received (its
-                      balance has its own invoice).
+     Cash Invoiced    payments of signed plans, by the invoice issue date their quote gives them
+                      (accounting.jsx planBilled); a part-paid one counts what was received, its
+                      balance the rest.
      Forecasted Cash  installments due in the period — expected, paid or not; a frozen plan's
                       aren't. A part-paid installment counts what was paid on it; its balance the rest.
                       Lost and Postponed deals' installments aren't counted (Postponed: an open
@@ -128,25 +128,18 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
     const dc = d.createdAt || dashTime(d.created), at = dashTime(c.created);
     if(dc != null && at != null && at >= dc) p.ev.converted.push({at, hours:(at - dc) / 36e5});
   });
-  // Accounting: each invoice issued, each installment due and paid — the record's owner's.
-  const planById = new Map(accounting.map(sched => [sched.id, sched]));
-  const issuedAt = new Map();   // a payment's invoice: when it was issued (Invoice to Cash)
-  invoices.forEach(v => {
-    const sched = planById.get(v.planId), p = sched && (v.status !== 'issued' || ownerOf.has(String(sched.recordId))) && person(ownerOf.get(String(sched.recordId))), at = dashDayTime(v.issueDate, 10);
-    if(v.status !== 'archived') issuedAt.set(`${v.planId}|${v.instId}`, at);
-    if(!p || at == null || (v.status === 'archived' && v.archivedReason !== 'partial')) return;
-    p.ev.invoices.push({at, amount:toDefaultCurrency(v.status === 'archived' ? v.received || 0 : v.amount, v.currency)});
-  });
+  // Accounting: each payment billed (accounting.jsx planBilled), due and paid — the record's owner's.
   accounting.forEach(sched => {
     const p = person(ownerOf.get(String(sched.recordId))); if(!p) return;
-    // A Lost or Postponed deal's installments aren't expected cash, nor a frozen plan's: left out of the forecast.
+    // A Lost or Postponed deal's installments aren't expected cash, nor a frozen plan's, nor one whose quote isn't signed: left out of the forecast.
     const deal = sched.object === 'deals' && dealById.get(sched.recordId);
-    const forecast = !sched.frozen && ownerOf.has(String(sched.recordId)) && (   // nor a deleted record's (invoices.jsx recordStands)
+    const forecast = !sched.frozen && planOwed(sched) && ownerOf.has(String(sched.recordId)) && (   // nor a deleted record's (invoices.jsx recordStands)
       !deal || (recordStageType('deals', deal) !== 'lost' && !dealPostponed(deal)));
     // Every amount in the default currency (Settings' exchange rates), so the totals add up.
     const cur = scheduleCurrency(sched), dflt = (n) => toDefaultCurrency(n, cur);
+    const billed = new Map(planBilled(sched, ymdOf(now)).map(b => { const at = dashDayTime(b.on, 10); p.ev.invoices.push({at, amount:dflt(b.amount)}); return [b.inst.id, at]; }));
     (sched.installments || []).forEach(i => {
-      const due = dashDayTime(i.dueDate, 9), sent = issuedAt.get(`${sched.id}|${i.id}`) ?? null;
+      const due = dashDayTime(i.dueDate, 9), sent = billed.get(i.id) ?? null;
       /* Forecast: an installment whose rest moved to a balance installment counts only what was paid
          on it — the balance carries the rest, by its own date (counted once). */
       const split = (sched.installments || []).some(x => x.parentId === i.id);
@@ -304,7 +297,7 @@ function DateFilter({value, onChange}){
    'count' | 'percent' | 'hours'), read(ctx) → number | null, sub(ctx)?, accounting?}. `ctx`:
    {data, range, records}. The cash KPIs' `accent` draws their line in the Graph view. */
 const DASH_KPIS = [
-  {key:'invoiced', label:'Total Cash Invoiced',   icon:'quote',    accent:'#3A5BF9', hint:'Invoices issued in the period'},
+  {key:'invoiced', label:'Total Cash Invoiced',   icon:'quote',    accent:'#3A5BF9', hint:'Payments billed in the period, by invoice issue date'},
   {key:'received', label:'Total Cash Received',   icon:'coins',    accent:'#1C1C1F', hint:'Payments received in the period'},
   {key:'forecast', label:'Total Cash Forecasted', icon:'calendar', accent:'#A6A6AD', hint:'Installments due in the period'},
 ];
