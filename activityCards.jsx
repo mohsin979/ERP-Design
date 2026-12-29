@@ -24,6 +24,9 @@
               an optional Due Time. A new task has no Status field: it starts Not Started. Then its
               Notes (ActivityNotes: Notes linked to the task). Its header moves it on: Start (Not
               Started → In Progress), Put on Hold, Resume (On Hold → In Progress), Complete.
+              Its buttons (2026-12-29, Mohsin): Complete is the one filled button, last; Start / Resume
+              beside it, then Put on Hold and its type's action (Call, Send Email …), all outlined;
+              Edit Task is in the ⋯ menu, whose items carry icons (TASK_MENU_ICONS).
               Time Allowed (2026-11-20, optional, after Due Time on the new and edit forms —
               TaskTimeAllowedField): once the task is In Progress, how it stands against it shows
               beside its Status (TaskTimeLeft; activities.jsx taskTimeState, withTaskStart).
@@ -204,9 +207,10 @@ const DetailIntentCtx = React.createContext(null);
    side panel: {what, el} — its filled button, last in the footer, beside Edit / ⋯; the detail
    leaves out what it would repeat (an email's Reply under Follow Up, Reply or Edit). */
 const DetailPrimaryCtx = React.createContext(null);
-function DetailFrame({head, children, actions, editing}){
+// `ownPrimary`: the detail places the trail action among its own buttons (a task).
+function DetailFrame({head, children, actions, editing, ownPrimary}){
   const footer = React.useContext(DetailFooterCtx);
-  const primary = React.useContext(DetailPrimaryCtx), main = footer && !editing && primary ? primary.el : null;
+  const primary = React.useContext(DetailPrimaryCtx), main = footer && !editing && !ownPrimary && primary ? primary.el : null;
   return (
     <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
       <div style={{flexShrink:0, display:'flex', alignItems:'center', gap:12, minHeight:50, boxSizing:'border-box',
@@ -277,13 +281,13 @@ function DetailMoreMenu({items}){
       <div><label style={fieldLabel}>Assigned To<Req/></label><Select value={reassign.to} options={reassign.item.reassign.options} placeholder="Select person" onChange={(v)=>v && setReassign(x => ({...x, to:v}))}/></div>
     </StModal>}
     <div style={{position:'relative'}}>
-      {/* The ⋯ every other menu uses: a plain 28px trigger, items without icons. */}
+      {/* The ⋯ every other menu uses: a plain 28px trigger, items without icons — a task's carry them (`glyph`). */}
       <button title="Activity Actions" onClick={()=>setOpen(o=>!o)} style={{width:28, height:28, borderRadius:8, border:'none', cursor:'pointer',
         display:'flex', alignItems:'center', justifyContent:'center', background: open ? T.headerBg : 'transparent'}}>
         <Icon name="moreDots" size={15} color={T.gray600}/>
       </button>
       <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight up={footer} width={210}>
-        {items.map(it => <MenuItem key={it.label} label={it.label} danger={it.danger} onClick={()=>{ setOpen(false); run(it); }}/>)}
+        {items.map(it => <MenuItem key={it.label} icon={it.glyph && <Icon name={it.glyph} size={15} color={it.danger ? T.red : T.gray600}/>} label={it.label} danger={it.danger} onClick={()=>{ setOpen(false); run(it); }}/>)}
       </MenuShell>
     </div>
   </>);
@@ -317,7 +321,7 @@ function ActivityEditBar({a, onEdit, menu}){
   const ra = useRecordAccess();
   const canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit'), canDelete = !ra || activityCan(ra.object, ra.record, a, 'delete');
   // Pin / Unpin changes the activity: Edit, as its Edit button (2026-12-01, the audit).
-  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^((Pin|Unpin) Activity|Reassign Task)/.test(it.label)));
+  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^((Pin|Unpin) Activity|Reassign Task|Edit Task)/.test(it.label)));
   return (<>
     {canEdit && onEdit && headerBtn('Edit', onEdit)}
     {items.length > 0 && <DetailMoreMenu items={items}/>}
@@ -791,6 +795,7 @@ function EmailLogDetail({a, contact, team, onUpdate, onStub, across}){
   );
 }
 
+const TASK_MENU_ICONS = {'Edit Task':'edit', 'Reassign Task':'userSwitch', 'Copy Task Description':'copy', 'Pin Activity':'freeze', 'Unpin Activity':'unfreeze', 'Delete Task':'trash'};
 // Its Notes (linked by taskId) follow the details (ActivityNotes), as a call's and a meeting's.
 function TaskDetail({a, contact, team, comments = [], onUpdate, onAdd, onStub, across}){
   const hub = useRecordHub();
@@ -809,19 +814,24 @@ function TaskDetail({a, contact, team, comments = [], onUpdate, onAdd, onStub, a
   const orig = blank();
   const dirty = Object.keys(d).some(k => (typeof d[k] === 'string' ? d[k].trim() : d[k]) !== orig[k]);
   // The next steps for an open task, by its status (Overdue is its date, not a status: the steps stay).
-  const ra = useRecordAccess(), canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit');
+  const ra = useRecordAccess();
   // Start, Put on Hold, Resume, Complete: also its assignee, always (2026-12-01, decision 9).
   const canStatus = !ra || taskStatusCan(ra.object, ra.record, a);
-  const steps = !canStatus || !isTaskOpen(a) ? [] : [
-    ...(a.status === 'notStarted' ? [['Start', 'inProgress']] : []),
-    ...(a.status === 'onHold' ? [['Resume', 'inProgress']] : [['Put on Hold', 'onHold']]),
-    ['Complete', 'completed']];
+  const open = canStatus && isTaskOpen(a), given = React.useContext(DetailPrimaryCtx);
+  const step = (label, status, style = btnSecondarySm) => <button onClick={()=>onUpdate(a.id, withTaskStart(a, {status}))} style={style}>{label}</button>;
+  const menu = detailMenu({a, onUpdate, onStub, own:[
+    {label:'Edit Task', onClick:()=>{ setD(blank()); setEditing(true); }},
+    {label:'Reassign Task', reassign:{value:a.assignee, options:team, save:(to)=>{ onUpdate(a.id, {assignee:to}); keepReassigned(a.title || '', to); }}},
+    ...(String(a.description || '').trim() ? [{label:'Copy Task Description', copy:copyLines(a.description), noun:'Task description'}] : [])], deleteLabel:'Delete Task'})
+    .map(it => ({...it, glyph:TASK_MENU_ICONS[it.label]}));
   return (
-    <DetailFrame editing={editing} head={activityHead(a, contact)} actions={editing ? saveBar(cancel, save, !!d.title.trim() && !!d.dueDate && dirty)
-      : <>{steps.map(([label, status]) => <React.Fragment key={label}>{headerBtn(label, ()=>onUpdate(a.id, withTaskStart(a, {status})))}</React.Fragment>)}
-        {activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, own:[
-          {label:'Reassign Task', reassign:{value:a.assignee, options:team, save:(to)=>{ onUpdate(a.id, {assignee:to}); keepReassigned(a.title || '', to); }}},
-          ...(String(a.description || '').trim() ? [{label:'Copy Task Description', copy:copyLines(a.description), noun:'Task description'}] : [])], deleteLabel:'Delete Task'}))}</>}>
+    <DetailFrame editing={editing} ownPrimary head={activityHead(a, contact)} actions={editing ? saveBar(cancel, save, !!d.title.trim() && !!d.dueDate && dirty)
+      : <>{activityEditBar(a, null, menu)}
+        {given && given.el && React.cloneElement(given.el, {style: open ? btnSecondarySm : btnPrimarySm()})}
+        {open && a.status !== 'onHold' && step('Put on Hold', 'onHold')}
+        {open && a.status === 'notStarted' && step('Start', 'inProgress')}
+        {open && a.status === 'onHold' && step('Resume', 'inProgress')}
+        {open && step('Complete', 'completed', btnPrimarySm())}</>}>
       {stack(<>
         {!editing && recordFirst(across)}
         {/* Its type first, as its tag (2026-11-23). */}
