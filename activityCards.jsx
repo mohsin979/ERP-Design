@@ -1872,7 +1872,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   const open = (a, why = null) => { setSelectedId(a.id); setIntent(why); };
   const [meetingFor, setMeetingFor] = React.useState(null);   // Schedule Meeting from the trail for an associated record's call: {object, record}
   // The trail's actions — the same in the trail and as the side panel's filled button (DetailPrimaryCtx).
-  const wfCtx = useWorkflowEngineCtx();
+  const wfCtx = useWorkflowEngineCtx(), [reverting, setReverting] = React.useState(null);
   const runOf = (a) => wfCtx && a.runId ? (wfCtx.state.runs || []).find(r => r.id === a.runId) || null : null;
   /* What a row's action reads (trailAction): the signed-in person, and the latest call and emails of
      the record the activity is on — its whole activity, whatever the tab lists. */
@@ -1891,7 +1891,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
     if(what === 'viewDetails') return open(a);
     if(what === 'note') return open(a, 'note');
     if(what === 'replyNote') return open(a, 'reply');
-    if(what === 'revert'){ wfCtx.api.revertRun(a.runId); return hub && hub.toast('Workflow reverted'); }
+    if(what === 'revert'){ const run = runOf(a); return run && setReverting({recordId:run.dealId, start:[run.id]}); }   // the Revert side panel (2026-12-29)
     // The record the activity is on (an associated feed's is another record).
     const where = (hub && hubFindActivity(hub, a.id)) || (ra && {object:ra.object, recordId:ra.record.id});
     if(!where) return onStub(TRAIL_ACTION_LABEL[what]);
@@ -2030,6 +2030,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
         : <NewTask team={team} contact={contact} initial={springTask || prefill} onAdd={onAdd} onDone={(id)=>{ setSpringTask(null); done(id); }}/>)}
       {spring && springItems.length > 0 && <SpringNotesPanel items={springItems} onClose={()=>setSpring(false)} onRun={runSpring}
         onSource={(act)=>window.dispatchEvent(new CustomEvent('hof-open-activity', {detail:{id:act.id}}))}/>}
+      {reverting && <RevertPanel {...reverting} onClose={()=>setReverting(null)}/>}
       {emailOpts && <EmailComposer key={adding === 'Email' ? 'new' : emailOpts.edit ? `edit:${emailOpts.edit.id}` : emailOpts.resend ? `resend:${emailOpts.resend.id}` : 'reply'} {...emailOpts} onClose={closeEmail}/>}
     </div>
     </ComposeHostCtx.Provider>

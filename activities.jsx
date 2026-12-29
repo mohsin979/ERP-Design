@@ -603,7 +603,8 @@ function activityLines(a, contact, context = 'all'){
     case 'recordsMerged': return {lead:act('Records merged', 'by'), detail:activityHeadline(a), when};
     case 'recordRestored': return {lead:act('Record restored', 'by'), detail:activityHeadline(a), when};
     case 'recordsSplit': return {lead:act('Records split', 'by'), detail:activityHeadline(a), when};
-    case 'workflow': return {lead:act('Workflow ran'), detail:a.title, when};
+    // A person's own entries name what they did (a revert — it read "Workflow ran undefined" before 2026-12-29).
+    case 'workflow': return {lead: !who ? act('Workflow ran') : act(/violation reverted$/.test(a.title || '') ? 'Violation reverted' : /reverted$/.test(a.title || '') ? 'Workflow reverted' : 'Workflow', 'by'), detail:a.title, when};
     case 'file': return a.origin === 'received'
       ? {lead:act(all ? 'File received' : 'Received', 'from'), detail:a.name, when}
       : {lead:act(all ? 'File added' : 'Added', 'by'), detail:a.name, when};

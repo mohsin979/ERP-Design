@@ -2541,7 +2541,7 @@ function WorkflowEditor({data, initial, onCancel, onSave, onDelete, onRename, on
         {discarding && <StModal title="Discard Changes" primary="Discard" danger onCancel={()=>setDiscarding(false)} onSubmit={()=>{ setDiscarding(false); discarding.go ? discarding.go() : discarding.to ? switcher.onPick(discarding.to) : onCancel(); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Changes to this workflow haven't been saved.</div>
         </StModal>}
-        {reverting && <RevertWorkflowModal workflow={draft} onClose={()=>setReverting(false)}/>}
+        {reverting && <RevertPanel workflows={[draft]} onClose={()=>setReverting(false)}/>}
         {renaming && <RenameWorkflowModal name={draft.name || ''} onCancel={()=>setRenaming(false)}
           onSave={(name)=>{ set({name}); onRename(name); setRenaming(false); }}/>}
         {/* Builder | Runs | Violations | Versions — the configured workflow, its execution history, the violations it raised, its saved versions. */}
@@ -2853,7 +2853,7 @@ function WorkflowVersions({workflow, active, canRevert, onRestore}){
         </div>
       ))}
       {!canRevert && list.length > 1 && <div style={{...stTextB, padding:'8px 4px'}}>You don’t have permission to revert this workflow.</div>}
-      {reverting && <RevertWorkflowModal workflow={{...workflow, active}} version={reverting} onClose={()=>setReverting(null)}/>}
+      {reverting && <RevertPanel workflows={[workflow]} version={reverting} onClose={()=>setReverting(null)}/>}
       {restoring && (
         <StModal title="Restore Version" primary="Restore Version" onCancel={()=>setRestoring(null)} onSubmit={()=>{ onRestore(restoring); setRestoring(null); }}>
           <div style={{fontSize:13, color:T.attioText, lineHeight:1.5}}>Restore v{restoring}?</div>

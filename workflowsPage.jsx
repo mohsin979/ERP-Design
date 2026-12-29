@@ -56,7 +56,7 @@ function WorkflowsPage({data, setData, previewOnly}){
   const sub = editing ? ((data.workflows || []).some(w => w.id === editing.id) ? editing.id : 'new') : view === 'list' ? 'all' : null;
   useRouteParam('sub', sub, {off:!!previewOnly, isDefault:!sub, push:(a, b) => a !== 'new',   // a new workflow's first save isn't a place of its own
     apply:(x) => x !== sub && leaveAsk(() => { setView(x ? 'list' : 'home'); setEditing(x && x !== 'all' && x !== 'new' ? savedWorkflow(x) : null); })});
-  const [reverting, setReverting] = React.useState(null);   // Revert Workflow, asked first (2026-12-22)
+  const [reverting, setReverting] = React.useState(null);   // workflows: Revert Workflow, one's ⋯ or the ticked ones' (the Revert side panel, 2026-12-29)
   const [deleting, setDeleting] = React.useState(null);   // a workflow
   const [renaming, setRenaming] = React.useState(null);   // a workflow
   const [stub, setStub] = React.useState(null);
@@ -79,7 +79,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       lastRun: run ? new Date(run.startedAt).toLocaleString('en-US', {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : '—'};
   });
   const hub = useRecordHub();
-  /* Bulk Actions: Turn On, Turn Off and Delete — the row ⋯'s, for each ticked workflow the person may
+  /* Bulk Actions: Turn On, Turn Off, Revert Workflows and Delete — the row ⋯'s, for each ticked workflow the person may
      (Turn On only for one that's ready). Rename stays on the row. */
   const say = (m) => hub && hub.toast(m);
   const pick = (ids, ok) => rows.filter(r => ids.includes(r.id) && ok(r));
@@ -89,7 +89,8 @@ function WorkflowsPage({data, setData, previewOnly}){
     remove:(ids) => ids.forEach(id => deleteWorkflowIn(setData, id, true)), onDone:(n) => say(`${plural(n, 'workflow')} deleted`)});
   const schema = {
     properties:WORKFLOW_LIST_COLS, noun:'workflow', searchKeys:['name', 'pipelineName', 'stageName'], fillWidth:true, canCreateProperty:false,
-    bulkActions:(ids, clear) => [{label:'Turn On', onClick:()=>turn(ids, clear, true)}, {label:'Turn Off', onClick:()=>turn(ids, clear, false)}, ...wfBulk.bulkActions(ids, clear)],
+    bulkActions:(ids, clear) => [{label:'Turn On', onClick:()=>turn(ids, clear, true)}, {label:'Turn Off', onClick:()=>turn(ids, clear, false)},
+      ...(pick(ids, r => canWorkflow(data, r.raw, 'revert')).length ? [{label:'Revert Workflows', onClick:()=>setReverting(pick(ids, r => canWorkflow(data, r.raw, 'revert')).map(r => r.raw))}] : []), ...wfBulk.bulkActions(ids, clear)],
     filterProps:[{key:'name', label:'Workflow', type:'text'}, {key:'appliesTo', label:'Applies To', type:'text'}, {key:'typeName', label:'Type', type:'select'}, {key:'pipelineName', label:'Pipeline', type:'select'}, {key:'stageName', label:'Stage', type:'select'}, {key:'status', label:'Status', type:'select'}],
     selectValues:{typeName:WORKFLOW_TYPES.map(t => t.label), pipelineName:(data.pipelines || []).map(p => p.label), stageName:[...new Set((data.pipelines || []).flatMap(p => p.stages.map(s => s.label)))], status:['Active', 'Needs attention', 'Off']},
     renderCell:(key, r) => key === 'name' ? <ContactName name={r.name} onOpen={()=>setEditing(r.raw)} style={{fontSize:'inherit', fontWeight:500}}/>
@@ -101,7 +102,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       // Turn on: only a workflow that's ready (one needing attention is opened and fixed first).
       ...(canWorkflow(data, r.raw, 'stop') ? [{label: r.status === 'Off' ? 'Turn On' : 'Turn Off', disabled: r.status === 'Off' && !r.ready, onClick:()=>setWorkflowActiveIn(setData, r.id, r.status === 'Off')}] : []),
       ...(canWorkflow(data, r.raw, 'edit') ? [{label:'Rename Workflow', onClick:()=>setRenaming(r)}] : []),
-      ...(canWorkflow(data, r.raw, 'revert') ? [{label:'Revert Workflow', onClick:()=>setReverting(r.raw)}] : []),
+      ...(canWorkflow(data, r.raw, 'revert') ? [{label:'Revert Workflow', onClick:()=>setReverting([r.raw])}] : []),
       ...(canWorkflow(data, r.raw, 'delete') ? [{label:'Delete Workflow', danger:true, onClick:()=>setDeleting(r.raw)}] : []),
     ]}/>,
   };
@@ -117,7 +118,7 @@ function WorkflowsPage({data, setData, previewOnly}){
       {editing && <WorkflowEditorOverlay data={data} setData={setData} workflow={editing} switcher={switcherOf(rows.map(r => ({id:r.id, name:r.name, sub:r.objectName, meta:r.status})), editing.id, 'Workflows', (id)=>setEditing(savedWorkflow(id)))} onClose={()=>{ setEditing(null); setView('list'); }} onStub={setStub}/>}
       {renaming && <RenameWorkflowModal name={renaming.raw.name || renaming.name} onCancel={()=>setRenaming(null)}
         onSave={(name)=>{ renameWorkflowIn(setData, renaming.id, name); setRenaming(null); }}/>}
-      {reverting && <RevertWorkflowModal workflow={reverting} onClose={()=>setReverting(null)}/>}
+      {reverting && <RevertPanel workflows={reverting} onClose={()=>setReverting(null)}/>}
       {deleting && (
         <StModal title="Delete Workflow" primary="Delete Workflow" danger onCancel={()=>setDeleting(null)}
           onSubmit={()=>{ deleteWorkflowIn(setData, deleting.id); setDeleting(null); }}>
