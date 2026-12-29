@@ -115,7 +115,7 @@ Each tool has **Create · View · Edit · Delete**, each with a Type and Life. C
 | Notes | add a note, reply to a note | see | edit | delete |
 | Tasks | add | see | edit, move | delete |
 | Files | upload | see | edit its details | delete |
-| Quotes | create | see | edit, **send, send again** (Sign as Consultant is no permission: only the quote's consultant, once the client has signed) | delete |
+| Quotes | create | see | edit, **send, send again** (Sign as Consultant is no permission: only the quote's consultant — whoever made the quote —, once the client has signed) | delete |
 | Invoices | — (an installment's or subscription's is sent on its invoice issue date; the deposit's and a one-time payment's is made when the payment is confirmed) | see | — (never changed once issued) | delete an archived invoice |
 | Documents | create | see | edit, **send, mark as signed** | delete |
 
@@ -124,13 +124,14 @@ Rules:
 - **The assignee of a task always works their own task** (status, board drag), whatever their Tasks permission.
 - **Where quotes are made** follows Quotes → Create per record type: the presets give it on Deals only, so New Quote offers deals only. Tick it on another record type and it's offered there too.
 - **Sending a quote puts its payment plan on the record**; signing dates it. Quotes Edit is enough. A document's plan is made when it's signed.
-- **A quote's page** (its texts and colors) is edited by whoever may create or edit Quote Templates; anyone else sets only its payment plan: a Sales Professional gets Basics, Payment Plan and Preview.
+- **A quote's page** (its texts and colors) is edited by whoever may create or edit Quote Templates; anyone else only picks the template. The steps are Basics, Quote Template, Payment Plan, Preview.
+- **A quote's payment plan** starts as its template's and is changed only with **Payment Plans → Edit** on the record; without it the plan is shown and can't be changed, and a template without a plan can't be sent. A template's own plan goes with editing the template. A Sales Professional edits the plan on their own deals and never the page.
 - **Only the client signs for the client**, on their link. Nobody marks a quote signed for them.
 - **On the activity trail:** payments need Payment Plans View; invoices need Invoices View.
 
 ### 4.3 Accounting → Payment Plans (per record type)
 
-**View · Edit · Delete**, each with a Type (no Create: a plan comes from a quote that was sent, or a signed document); Edit is recording payments and Freeze, never the amounts or dates. **View** also has **+ View Associated Records**, as a tool's. A plan is shown on the record it was added to and on the records above and below it (Lead → Deal → Customer). It is always **judged on the record it was added to**.
+**View · Edit · Delete**, each with a Type (no Create: a plan comes from a quote that was sent, or a signed document); Edit is changing the plan while its quote is being made, recording payments, Freeze, and a signed plan's installment dates; a sent plan's amounts change only through a new quote. **View** also has **+ View Associated Records**, as a tool's. A plan is shown on the record it was added to and on the records above and below it (Lead → Deal → Customer). It is always **judged on the record it was added to**.
 
 **Refund Payments** is its own permission, with a Type (and + Unassigned, Permission Life), apart from Edit: recording money given back on a payment. A Super Admin starts with All; every other preset starts without it. A View Seat never has it. Anyone who may view the plan sees its refunds.
 

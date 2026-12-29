@@ -815,9 +815,11 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, quotesOnDeals:1, countryTemplates:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, quotesOnDeals:1, countryTemplates:1, templatePlans:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       // The Australia and Canada quote templates (2026-12-29; quotes.jsx), once, in the sample CRM.
       ...(SEED && loaded.countryTemplates !== 1 && loaded.quoteTemplates ? {quoteTemplates:withCountryTemplates(loaded.quoteTemplates)} : {}),
+      // The sample quote templates' payment plans, once (2026-12-29).
+      ...(SEED && loaded.templatePlans !== 1 && loaded.quoteTemplates ? {quoteTemplates:withTemplatePlans(loaded.countryTemplates !== 1 ? withCountryTemplates(loaded.quoteTemplates) : loaded.quoteTemplates)} : {}),
       ...(crmSignature ? {mockSignature:MOCK_SIGNATURE_VERSION} : {}),
       // The sample email templates and sequences, once (workflows.jsx withMockEmails).
       ...(SEED && loaded.mockEmails !== MOCK_EMAILS_VERSION ? withMockEmails(loaded) : {})});

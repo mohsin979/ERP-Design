@@ -513,7 +513,7 @@ function DocumentBuilder({mode, id, object, template, onClose, placement = 'fixe
         </div>
       </div>
       {editing && editing.kind === 'payment' && <PaymentStructurePanel zIndex={95} heading={editing.isNew ? 'Add Payment Plan' : 'Edit Payment Plan'} signedLabel="Document Signed"
-        initial={editingData ? planOf((({kind, ...p}) => p)(editingData)) : newPaymentPlan({issue:{type:'signed'}})}
+        initial={editingData ? planOf((({kind, ...p}) => p)(editingData)) : newPaymentPlan({issue:{type:'signed'}, vatRate:QUOTE_VAT_RATE})}
         onCancel={()=>setEditing(null)} onSave={(def)=>saveEmbed(def)}/>}
       {editing && editing.kind === 'token' && <FetchPropertyModal data={hub.data} onCancel={()=>setEditing(null)} onPick={fetched}/>}
       {picking && <UseDocumentTemplateModal target={target} replaces={!richIsEmpty(d.body)} onCancel={()=>setPicking(false)} onUse={applyTemplate}/>}

@@ -22,7 +22,7 @@
    PAYMENT PLAN AND SIGNATURE are the CRM's own, one design on every quote (quotePlanHtml, quoteSignHtml): a
    file's own are found and taken out as it comes in (quoteTakeOut); ours are the page's last two sections, under
    its footer: Payment Plan, then Signature. They're no part of a template: the editor and its layers don't have
-   them; a template's preview shows a sample payment plan, a quote's Preview and its page both.
+   them; a template's preview shows the payment plan it carries, a quote's Preview and its page both.
 
    TEXT AREAS. Add Text Area puts the person's own text under the part picked. It, and any text of the page,
    can be resized by its right and bottom edges — what's under it moves down — but nothing can be moved.
@@ -37,9 +37,8 @@
    CRM it can't be signed; on the client's link it can (quotes.jsx PublicQuotePage): the signature comes
    back as `onSigned({name, png, width, hash})`. A signed quote opens signed. */
 
-// `sample`: the total of the sample payment plan its template's preview shows (AED, Mohsin 2026-12-29).
-const QUOTE_PAGE_FILES = {'file:usa-eb2-niw':{path:'assets/quotes/usa-eb2-niw.html', name:'USA EB-2 NIW.html', sample:70000},
-  'file:australia-pr':{path:'assets/quotes/australia-pr.html', name:'Australia.html', sample:30000}, 'file:canada-pr':{path:'assets/quotes/canada-pr.html', name:'Canada.html', sample:30000}};
+const QUOTE_PAGE_FILES = {'file:usa-eb2-niw':{path:'assets/quotes/usa-eb2-niw.html', name:'USA EB-2 NIW.html'},
+  'file:australia-pr':{path:'assets/quotes/australia-pr.html', name:'Australia.html'}, 'file:canada-pr':{path:'assets/quotes/canada-pr.html', name:'Canada.html'}};
 const QUOTE_FILLS = {
   'recipient.name':'Client Name', 'recipient.email':'Client Email', 'recipient.phone':'Client Phone', 'recipient.initials':'Client Initials',
   number:'Quote Number', sentAt:'Issue Date', validUntil:'Valid Until', 'owner.name':'Consultant Name', 'owner.email':'Consultant Email', 'owner.phone':'Consultant Phone', 'owner.designation':'Consultant Designation',
@@ -269,20 +268,23 @@ const qpWhen = (date, day) => date ? qpDate(date) : day ? (/^Day 0$/.test(day) ?
 // A quote's payments as the page lists them; one saved before payment plans keeps its own installments.
 const quotePageRows = (q) => q.payment ? quoteSchedule(q).map(x => ({name:x.description, when:qpWhen(x.dueDate, x.tentative) || 'Not decided yet', amount:x.amount, now:x.tentative === 'Day 0' || (!!x.dueDate && x.dueDate <= ymdOf(new Date(q.sentAt || Date.now())))}))
   : (q.installments || []).map((x, i) => { const due = fmtTentative(x.due) && x.due.type !== 'date' && !q.sentAt ? '' : tentativeDate(x.due, q.sentAt); return {name:x.description, when:qpWhen(due, fmtTentative(x.due)), amount:installmentAmount(q, x), now:i === 0}; });
-/* The client: as written on the quote, a phone it doesn't carry from their record. The consultant: the record's owner
-   (else who made the quote), with their designation, email and phone — the quote's own (`consultant`, set on Basics),
-   else their signature's, their last quote's, the company's. */
+/* The client: as written on the quote, a phone it doesn't carry from their record. The consultant: whoever
+   makes the quote, signed in (Mohsin, 2026-12-29 — it was the record's owner, who stays the consultant of quotes sent
+   before that), kept on the quote as it's sent (`consultant` {id, name, phone}). Their phone is the number they've connected
+   in the CRM (Settings → Tools → Calls), else their email signature's, else the company's; nobody types it. */
+const connectedPhone = (hub, u) => { const p = ((((hub && hub.data && hub.data.personal) || {})[(u || {}).id] || {}).phones || []).find(x => x.number && (!x.status || x.status === 'Connected')); return p ? p.number : ''; };
 const quotePerson = (u, brand) => { const s = (u || {}).signature || {}; return {name:(u || {}).name || '', email:(u || {}).email || '', designation:s.designation || userDesignation(u) || '', phone:s.phone || s.whatsapp || (quoteLetterhead(brand) || {}).phone || '', whatsapp:s.whatsapp || ''}; };
 function quotePageFill(hub, q){
   const person = (hub && q.recordId != null && hubRecordPerson(hub, q.object, q.recordId)) || {}, record = q.sampleRecord || (hub && q.recordId != null ? hubRecord(hub, q.object, q.recordId) : null) || {};
-  const users = (hub && hub.data && hub.data.users) || q.sampleUsers || [], owner = users.find(u => u.id === record.owner || u.name === record.owner) || users.find(u => u.name === q.createdBy) || (hub ? CURRENT_USER : {});
+  const users = (hub && hub.data && hub.data.users) || q.sampleUsers || [], c = q.consultant;
+  const by = users.find(u => u.name === q.createdBy) || (hub && q.createdBy === CURRENT_USER.name ? CURRENT_USER : null), kept = c && c.name && (users.find(u => c.id ? u.id === c.id : u.name === c.name) || {name:c.name});
+  const owner = (q.status === 'draft' ? by : kept) || users.find(u => u.id === record.owner || u.name === record.owner) || by || (hub ? CURRENT_USER : {});
   const r = q.recipient || {}, name = r.name || person.name || '';
   return {name, email:r.email || '', phone:r.phone || person.phone || record.phone || '', owner:quoteConsultantOf(hub, q, owner)};
 }
 function quoteConsultantOf(hub, q, owner){
-  const p = quotePerson(owner, null), name = owner.name || q.createdBy || '', own = q.consultant && q.consultant.name === name ? q.consultant : null;
-  const last = () => { const x = ((hub && hub.quotes) || []).filter(o => o.consultant && o.consultant.name === name && o.consultant.phone).pop(); return x ? x.consultant.phone : ''; };
-  return {...p, name, phone: own ? own.phone || '' : p.phone || last() || (quoteLetterhead(q.brandId ? quoteBrand(q) : orgBrand()) || {}).phone || ''};
+  const p = quotePerson(owner, null), name = owner.name || q.createdBy || '', own = q.status !== 'draft' && q.consultant ? q.consultant : null;
+  return {...p, id:owner.id, name, phone: own ? own.phone || '' : connectedPhone(hub, owner) || p.phone || (quoteLetterhead(q.brandId ? quoteBrand(q) : orgBrand()) || {}).phone || ''};
 }
 function fillQuotePage(doc, q, who, edit){
   const t = quoteTotals(q), cur = quoteCurrency(q), rows = quotePageRows(q), each = (k, f) => doc.querySelectorAll(`[data-erp="${k}"]`).forEach(f);
@@ -295,6 +297,7 @@ function fillQuotePage(doc, q, who, edit){
   const link = (k, v, href) => each(k, el => { if(el.tagName === 'A'){ el.setAttribute('href', href); if(el.hasAttribute('data-reveal')) el.setAttribute('data-reveal', v); } if(el.tagName !== 'A' || el.textContent.trim() && (/[@+\d]/.test(el.textContent))) el.textContent = v; el.toggleAttribute('hidden', !v); });
   link('recipient.email', who.email, `mailto:${who.email}`); link('recipient.phone', who.phone, `tel:${who.phone.replace(/[^\d+]/g, '')}`); link('owner.email', who.owner.email, `mailto:${who.owner.email}`); link('owner.phone', who.owner.phone || '', `tel:${(who.owner.phone || '').replace(/[^\d+]/g, '')}`);
   if(who.owner.whatsapp) each('owner.whatsapp', el => el.setAttribute('href', `https://wa.me/${who.owner.whatsapp.replace(/\D/g, '')}`));
+  if(q.isTemplate && !(t.total > 0)) return;   // a template without a payment plan keeps the file's own amounts
   each('totals.subtotal', money(t.subtotal)); each('totals.total', money(t.total)); each('installments[0].amount', money(rows.length ? rows[0].amount : t.total));
 }
 
@@ -390,9 +393,9 @@ function buildQuotePage(base, {edits, q, who, brand, edit, live, side} = {}){
   quoteAnchors(doc);
   qpColors(doc, base, (edits || {}).colors);
   if(q) fillQuotePage(doc, q, who, edit);
-  // The Payment Plan and Signature are each quote's: the editor and its layers don't have them; a template's preview shows a sample plan (Mohsin, 2026-12-29).
+  // The Payment Plan and Signature are each quote's: the editor and its layers don't have them; a template's preview shows the payment plan it carries, if any (Mohsin, 2026-12-29).
   const plan = doc.getElementById('qpPlan'), sign = doc.getElementById('qpSign');
-  if(edit || !q) plan.remove(); else plan.innerHTML = quotePlanHtml(q, brand);
+  if(edit || !q || (q.isTemplate && !(quoteTotal(q) > 0))) plan.remove(); else plan.innerHTML = quotePlanHtml(q, brand);
   if(edit || !q || q.isTemplate) sign.remove(); else sign.innerHTML = quoteSignHtml(q, who, side);
   const add = (tag, text, first) => { const el = doc.createElement(tag); el.textContent = text; first ? doc.head.prepend(el) : doc.head.appendChild(el); return el; };
   if(edit){

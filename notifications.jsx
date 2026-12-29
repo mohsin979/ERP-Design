@@ -381,6 +381,8 @@ function notifDeliver(hub, found, {undo = true} = {}){
       return;
     }
     const owner = userIdOf(f.record.owner, data.users), change = undo ? notifUndoChange(f, f.event, history) : null;
+    // A quote the client signed: its consultant is told as if the record were theirs, and only they are asked to sign.
+    const quote = f.event === 'quoteSigned' && a.quoteId ? (hub.quotes || []).find(q => q.id === a.quoteId) : null, signer = quote ? quotePageFill(hub, quote).owner.id : null;
     users.forEach(u => {
       if(u.id === actorId) return;
       const preset = notifPresetOfUser(data, u), cell = (scope, event) => notifChannelsOf(preset, u.notifOverrides, notifCellKey(scope, f.object, event));
@@ -392,10 +394,10 @@ function notifDeliver(hub, found, {undo = true} = {}){
         const hit = tries.map(([e, sc]) => ({e, sc, ch:cell(sc, e)})).find(x => notifAny(x.ch));
         if(!hit) return;
         event = hit.e; scope = hit.sc; channels = hit.ch;
-      } else { scope = notifScopeOf(data, u, owner); channels = cell(scope, event); if(!notifAny(channels)) return; }
+      } else { scope = signer && u.id === signer ? 'personal' : notifScopeOf(data, u, owner); channels = cell(scope, event); if(!notifAny(channels)) return; }
       const def = notifEventDef(f.object, event);
       if(!notifVisibleTo(u, f.object, f.record, def)) return;
-      entries.push({userId:u.id, event, object:f.object, recordId:f.record.id, recordName:f.record.name || '', A, scope, you:scope === 'personal', channels, change, def, f});
+      entries.push({userId:u.id, event, object:f.object, recordId:f.record.id, recordName:f.record.name || '', A, scope, you: signer ? u.id === signer : scope === 'personal', channels, change, def, f});
     });
   });
   // Grouped per person: the same event by the same person in the same place.

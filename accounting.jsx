@@ -613,7 +613,7 @@ const fmtDayOrDate = (v) => v && v.date ? fmtQuoteDate(v.date) : v && v.day !== 
 /* `min` {day, date} (2026-12-14, ERP-864): a payment due date never before its invoice issue date — a
    Day under the issue Day can't be set, the days before the issue Date are greyed; a value already
    before it shows red. A Day and a Date aren't compared (a Day is dated only once Day 0 is known). */
-function DayOrDateField({value, onChange, ariaLabel, min, dateOnly, decided}){
+function DayOrDateField({value, onChange, ariaLabel, min, dateOnly, dayOnly, decided}){
   const [pos, setPos] = React.useState(null);           // the menu: {top, left, up}
   const [sub, setSub] = React.useState(null);           // 'day' | 'date': the panel open beside the menu
   const [days, setDays] = React.useState('');
@@ -666,7 +666,7 @@ function DayOrDateField({value, onChange, ariaLabel, min, dateOnly, decided}){
         <div ref={menuRef} data-hof-floating="" style={{position:'fixed', zIndex:z, ...(pos.flip ? {right:pos.right, flexDirection:'row-reverse'} : {left:pos.left}),
           ...(pos.up ? {bottom:window.innerHeight - pos.top} : {top:pos.top}), display:'flex', alignItems: pos.up ? 'flex-end' : 'flex-start', gap:4}}>
           <div role="menu" aria-label={ariaLabel} style={{...floating, width:MENU_W, padding:6}}>
-            {!dateOnly && item('day', 'Day')}{item('date', 'Date')}
+            {!dateOnly && item('day', 'Day')}{!dayOnly && item('date', 'Date')}
             {!decided && <>
               <div style={{height:1, background:T.border, margin:'4px 0'}}/>
               <div role="menuitem" onMouseEnter={()=>setSub(null)} onClick={()=>{ onChange({day:'', date:''}); close(); }}
@@ -716,8 +716,9 @@ const openSchedule = (plan, total) => paymentTypeOf(plan) !== 'installments' || 
    set in the Schedule, open for editing from the start: an installment's "Not decided yet" until a Day or a Date is given;
    its amount is an even share until one is typed. An amount typed on a payment (the deposit too): the installments
    nobody typed take the rest; with none left, or no room, the quote's full amount follows — `onTotal(total, plan)` —,
-   so the payments always come to it and nobody has to count. The quote's Total stands at the foot of the page. */
-function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quote Signed', signedOffered = true, paid, signedOn, locked, scheduleId, head, amountFields, fromSigning, onTotal}){
+   so the payments always come to it and nobody has to count. The quote's Total stands at the foot of the page.
+   `dayOnly` (a quote template's): Days from signing only — a calendar date would have passed by the next quote. */
+function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quote Signed', signedOffered = true, paid, signedOn, locked, scheduleId, head, amountFields, fromSigning, dayOnly, onTotal}){
   const set = (p) => onChange({...plan, ...p}), type = paymentTypeOf(plan), inQuote = total != null;
   const money = planMoney(plan), amount = Number(inQuote ? total : money.total) || 0, cur = currency || plan.currency, unit = RECURRING_UNIT[plan.frequency] || 'Month';
   const divider = <div style={{borderTop:`1px solid ${T.border}`, margin: fromSigning ? '12px 0 8px' : '10px -20px 6px'}}/>;
@@ -793,7 +794,7 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
   };
   const installmentsField = F('Installments', num(plan.count, (v)=>{ set({count:v, ...(open ? {schedule:'custom', rowDates:'own'} : {})}); custom && setEditing(true); }, 'Number of installments'));
   // The first payment's due date, a Day or a Date (none: the day it's signed).
-  const firstDue = (x) => <DayOrDateField decided value={due.type === 'date' ? {day:'', date:due.date || ''} : {day:Number(due.days) || 0, date:''}} ariaLabel={`${x.description} payment due date`}
+  const firstDue = (x) => <DayOrDateField decided dayOnly={dayOnly} value={due.type === 'date' ? {day:'', date:due.date || ''} : {day:Number(due.days) || 0, date:''}} ariaLabel={`${x.description} payment due date`}
     onChange={(d)=>set({due: d.date ? {type:'date', date:d.date} : {type:'days', days:d.day === '' ? 0 : d.day}})}/>;
   return (<>
     {stack(<>
@@ -865,9 +866,9 @@ function PaymentTermsFields({plan, onChange, total, currency, signedLabel = 'Quo
                     style={{...fieldInput, height:PT_H, boxSizing:'border-box', minWidth:0}}/>}
               {/* The deposit's dates are the plan's; an installment's: empty, a Day or a Date (DayOrDateField). */}
               {i === 0 ? fromSigning ? <span style={PLAN_LINE}>{fmtQuoteDate(x.invoiceDate) || x.invoiceTentative}</span> : date(issue.type === 'date' ? issue.date : x.invoiceDate, (v)=>set({issue:{type:'date', date:v}}), `${x.description} invoice issue date`, x.invoiceTentative)
-                : (o => <DayOrDateField value={{day:o.invoiceDay ?? '', date:o.invoiceDate || ''}} onChange={(d)=>setRow(i - 1, {invoiceDay:d.day, invoiceDate:d.date})} ariaLabel={`${x.description} invoice issue date`}/>)((plan.rows || [])[i - 1] || {})}
+                : (o => <DayOrDateField dayOnly={dayOnly} value={{day:o.invoiceDay ?? '', date:o.invoiceDate || ''}} onChange={(d)=>setRow(i - 1, {invoiceDay:d.day, invoiceDate:d.date})} ariaLabel={`${x.description} invoice issue date`}/>)((plan.rows || [])[i - 1] || {})}
               {i === 0 ? open ? firstDue(x) : date(due.type === 'date' ? due.date : x.dueDate, (v)=>set({due:{type:'date', date:v}}), `${x.description} payment due date`, x.tentative, issue.type === 'date' ? issue.date : x.invoiceDate)
-                : (o => <DayOrDateField value={{day:o.dueDay ?? '', date:o.dueDate || ''}} onChange={(d)=>setRow(i - 1, {dueDay:d.day, dueDate:d.date})} ariaLabel={`${x.description} payment due date`}
+                : (o => <DayOrDateField dayOnly={dayOnly} value={{day:o.dueDay ?? '', date:o.dueDate || ''}} onChange={(d)=>setRow(i - 1, {dueDay:d.day, dueDate:d.date})} ariaLabel={`${x.description} payment due date`}
                     min={{day:o.invoiceDay ?? '', date:o.invoiceDate || ''}}/>)((plan.rows || [])[i - 1] || {})}
               {i === 0
                 ? type === 'one-time' ? <PayAmount text={fmtMoney(x.amount, cur)}/> : paid ? <PayAmount text={fmtMoney(x.amount, cur)} paid/>
@@ -902,8 +903,9 @@ const PLAN_HEAD = {fontSize:12, color:T.attioMuted, whiteSpace:'nowrap'}, PLAN_L
 const PLAN_TABLE = {border:`1px solid ${T.border}`, borderRadius:12, overflow:'hidden', flexShrink:0};
 const PLAN_GRID = (editing) => ({display:'grid', gridTemplateColumns:`minmax(0, 1fr) 146px 146px 146px${editing ? ' 24px' : ''}`, gap:12, alignItems:'center', padding:'0 16px'});
 const PlanHeads = () => <><span style={PLAN_HEAD}>Payment</span><span style={PLAN_HEAD}>Invoice Issue Date</span><span style={PLAN_HEAD}>Due Date</span><span style={{...PLAN_HEAD, textAlign:'right', paddingRight:24}}>Amount</span></>;
-function PlanScheduleTable({rows, currency, ongoing, locked, paid}){
-  const when = (d, day) => fmtQuoteDate(d) || day || '', line = {...PLAN_GRID(), height:T.attioRowH, borderTop:`1px solid ${T.attioLine}`};
+// `none`: what an empty date reads as.
+function PlanScheduleTable({rows, currency, ongoing, locked, paid, none = ''}){
+  const when = (d, day) => fmtQuoteDate(d) || day || none, line = {...PLAN_GRID(), height:T.attioRowH, borderTop:`1px solid ${T.attioLine}`};
   return <div style={PLAN_TABLE}>
     <div style={{...PLAN_GRID(), height:36, background:T.headerBg}}><PlanHeads/></div>
     {rows.map((x, i) => (
@@ -1486,5 +1488,5 @@ function RecordAccounting({object, record}){
 }
 
 Object.assign(window, {planOwed, planBilled, planListed, planOfQuote, keptOfPlan, keptRows, rowsWithId, planWithKept, keptFits, unpaidPlansNote, RECURRING_FREQUENCY, rollSubscription, refreshSchedule, planOngoing, newPaymentPlan, planSchedule, planTotal, planOk, planOf, planOfShares, normalizePlan, invoicedOn, dayOf,
-  plansOnQuoteSigned, plansOnQuoteSent, PaymentTermsFields, openSchedule, PT_W, PT_H, PaymentPlanTable, PAYMENT_TYPE_LABEL, paymentTypeOf, scheduleCurrency, hasPayments, recordHasPayments, planScopeOf, recordPlansOf, livePayments,
+  plansOnQuoteSigned, plansOnQuoteSent, PaymentTermsFields, PlanScheduleTable, NOT_DECIDED, openSchedule, PT_W, PT_H, PaymentPlanTable, PAYMENT_TYPE_LABEL, paymentTypeOf, scheduleCurrency, hasPayments, recordHasPayments, planScopeOf, recordPlansOf, livePayments,
   PLAN_STATES, planState, nextPlanNumber, planTitle, migratePlans, defaultTermsOf, unpackPaymentTerms, AccountingTab, ACCOUNTING_RECORD_TYPES, installmentState, scheduleTotals, refundedOf, refundableOf});

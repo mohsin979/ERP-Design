@@ -192,7 +192,9 @@ function RecordHubProvider({value, children}){
     newQuote:(target) => setQuote({mode:'new', ...(target || {})}),
     editQuote:(id) => { setQuoteOpen(null); setQuote({mode:'edit', id, back:quoteOpen === id}); },
     // A quote opens as a page of its own, never in a side panel (Mohsin, 2026-12-29); → whether there was one to open.
-    openQuote:(id, opts) => { const q = (value.quotes || []).find(x => x.id === id); if(!q || !quoteCan(value, q, 'view')) return false; setQuoteOpen(id); setQuoteSign(!!(opts && opts.sign)); return true; },
+    openQuote:(id, opts) => { const q = (value.quotes || []).find(x => x.id === id); if(!q || !quoteCan(value, q, 'view')) return false;
+      // A draft saved before its last step opens where it's finished.
+      if(q.unfinished && quoteCan(value, q, 'edit')){ setQuoteOpen(null); setQuote({mode:'edit', id}); return true; } setQuoteOpen(id); setQuoteSign(!!(opts && opts.sign)); return true; },
     quoteSaved,   // the quote last saved from the builder (Tools → Quotes shows its status's tab)
     toast:showToast,
     onCall:!!call,   // the call window is open (the sale moment isn't shown over it — notifications.jsx)
@@ -238,8 +240,8 @@ function RecordHubProvider({value, children}){
       {runHolder && <ProfileFormFill contact={runHolder} call={profileRun.call} onCancel={()=>setProfileRun(null)}
         onSave={(summary)=>{ const r = profileRun; setProfileRun(null); hub.openRecord(r.object, r.id, 'full', 'profile'); showToast(`Customer Profile saved · ${summary.formName}`); }}/>}
       {/* Opened from a list's quick actions: the creation panel at the CRM's right edge. */}
-      {quoteOpen && <QuoteScreen key={quoteOpen} id={quoteOpen} sign={quoteSign} onPick={(id)=>{ setQuoteSign(false); setQuoteOpen(id); }} onClose={()=>setQuoteOpen(null)}/>}
-      {quote && <QuoteBuilder key={quote.id || 'new'} {...quote} onLeave={()=>setQuote(null)} onClose={(saved)=>{ setQuote(null); if(saved){ setQuoteSaved(saved.id); setQuoteOpen(saved.id); } else if(quote.back) setQuoteOpen(quote.id); }}/>}
+      {quoteOpen && <QuoteScreen key={quoteOpen} id={quoteOpen} sign={quoteSign} onPick={(id)=>value.openQuote(id)} onClose={()=>setQuoteOpen(null)}/>}
+      {quote && <QuoteBuilder key={quote.id || 'new'} {...quote} onLeave={()=>setQuote(null)} onClose={(saved)=>{ setQuote(null); if(saved){ setQuoteSaved(saved.id); setQuoteOpen(saved.unfinished ? null : saved.id); } else if(quote.back) setQuoteOpen(quote.id); }}/>}
       {goTo && <div style={{position:'fixed', left:goTo.x, top:goTo.y, width:0, height:0, zIndex:1200}}>
         <MenuShell open onClose={()=>setGoTo(null)} anchorRight={goTo.x > window.innerWidth - 240} up={goTo.y > window.innerHeight - 260} width={220}>
           {goTo.records.map(r => <MenuItem key={r.id} label={r.name || '—'} onClick={()=>{ setGoTo(null); value.openRecord(goTo.object, r.id, 'full'); }}/>)}
