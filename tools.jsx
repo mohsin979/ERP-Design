@@ -80,7 +80,7 @@ function ToolPanel({page, entry, creating, onClose, onCreated}){
       )}
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
         {record && <RecordAccessCtx.Provider value={{object, record}}>
-          {entry ? (act ? <ActivityDetail key={act.id} a={act} contact={view} team={team} acts={acts} onUpdate={onUpdate} onAdd={onAdd} onStub={hub.toast} onReassign={()=>{}}/>
+          {entry ? (act ? <DetailFooterCtx.Provider value={true}><ActivityDetail key={act.id} a={act} contact={view} team={team} acts={acts} onUpdate={onUpdate} onAdd={onAdd} onStub={hub.toast} onReassign={()=>{}}/></DetailFooterCtx.Provider>
               : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>This {page.noun} was deleted.</div>)
             : creating === 'Note' ? <NewNote onAdd={onAdd} onDone={(id)=>onCreated(id, object, recordId)}/>
             : creating === 'Log Call' ? <NewLogCall contact={view} team={team} onAdd={onAdd} onDone={(id)=>onCreated(id, object, recordId)}/>
@@ -745,7 +745,9 @@ function TasksBoardPage(){
         </div>
         {panel && (
           <PageSidePanel width={PANEL_DETAIL} title={(openEntry && openEntry.act.title) || 'Task'}
-            onClose={()=>setPanel(null)} menuItems={openEntry ? [{label:`Open ${HUB_NOUN[openEntry.object]}`, onClick:()=>hub.openRecord(openEntry.object, openEntry.recordId, 'panel')}] : undefined}>
+            onClose={()=>setPanel(null)}>
+            {/* Its buttons at the bottom right, as on a record; Open <Record> in the one ⋯ menu (2026-12-29). */}
+            <DetailFooterCtx.Provider value={true}><DetailPanelMenuCtx.Provider value={openEntry ? [{label:`Open ${HUB_NOUN[openEntry.object]}`, glyph:'externalLink', onClick:()=>hub.openRecord(openEntry.object, openEntry.recordId, 'panel')}] : null}>
             <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
               {openEntry ? <RecordAccessCtx.Provider value={{object:openEntry.object, record:openEntry.record}}>
                 <ActivityDetail key={openEntry.act.id} a={openEntry.act} contact={view(openEntry.record)} team={team}
@@ -754,6 +756,7 @@ function TasksBoardPage(){
                   onStub={hub.toast} onReassign={()=>{}}/>
               </RecordAccessCtx.Provider> : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>This task was deleted.</div>}
             </div>
+            </DetailPanelMenuCtx.Provider></DetailFooterCtx.Provider>
           </PageSidePanel>
         )}
       </div>

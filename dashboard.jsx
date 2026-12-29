@@ -959,7 +959,8 @@ function DashTaskPanel({hub, actId, onClose}){
   const team = (hub.data.users || []).filter(u => u.status === 'Activated').map(u => u.name);
   return (
     <PageSidePanel width={PANEL_DETAIL} title={(entry && entry.act.title) || 'Task'}
-      onClose={onClose} menuItems={entry ? [{label:`Open ${HUB_NOUN[entry.object]}`, onClick:()=>hub.openRecord(entry.object, entry.recordId, 'panel')}] : undefined}>
+      onClose={onClose}>
+      <DetailFooterCtx.Provider value={true}><DetailPanelMenuCtx.Provider value={entry ? [{label:`Open ${HUB_NOUN[entry.object]}`, glyph:'externalLink', onClick:()=>hub.openRecord(entry.object, entry.recordId, 'panel')}] : null}>
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
         {entry ? <RecordAccessCtx.Provider value={{object:entry.object, record:entry.record}}>
           <ActivityDetail key={entry.act.id} a={entry.act} contact={{...entry.record, owner:userLabel(entry.record.owner) || entry.record.owner}} team={team}
@@ -968,6 +969,7 @@ function DashTaskPanel({hub, actId, onClose}){
             onStub={hub.toast} onReassign={()=>{}}/>
         </RecordAccessCtx.Provider> : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>This task was deleted.</div>}
       </div>
+      </DetailPanelMenuCtx.Provider></DetailFooterCtx.Provider>
     </PageSidePanel>
   );
 }

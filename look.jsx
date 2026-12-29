@@ -160,10 +160,10 @@ if(LOOK_ON){
     `[data-hof-frame="rail"]{background:transparent!important;border-right-color:transparent!important}`,
     `[data-hof-frame="canvas"]{margin:8px 8px 8px 0;border-radius:18px;overflow:hidden;background:#fff!important;box-shadow:0 0 0 1px ${LK.lineStrong},0 1px 3px rgba(20,21,26,.03)}`,
     `[data-hof-frame="canvas-full"]{background:#fff!important}`,
-    // Settings' own menu: a second column of the same ground, between the navigation and the page — a faint hairline
-    // between the two menus, the window's whole height (2026-12-25, Mohsin: "very subtle and clean … from end to end").
+    // Settings' own menu: a second column of the same ground, between the navigation and the page — one line between
+    // the two menus, the window's whole height (2026-12-25), dark enough to be seen on the ground (2026-12-29, Mohsin: "a proper separator").
     `[data-hof-frame="subrail"]{position:relative;background:transparent!important;border-right-color:transparent!important}`,
-    `[data-hof-frame="subrail"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:${LK.lineStrong}}`,
+    `[data-hof-frame="subrail"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:#CDD0DA}`,
     `[data-hof-frame="header"]{background:#fff!important}`,
     // Navigation.
     `[data-hof-nav="item"]{position:relative;border-radius:9px!important}`,

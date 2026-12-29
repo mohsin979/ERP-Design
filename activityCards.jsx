@@ -199,12 +199,16 @@ const newId = (type) => `${type}-${Date.now()}-${Math.random().toString(36).slic
    with Reply in Edit's place. */
 
 /* In an activity's own side panel (a record's activity, 2026-11-18) the actions — Edit
-   and ⋯, or Cancel and Save while editing — sit in a footer at the bottom right, not in the header. */
+   and ⋯, or Cancel and Save while editing — sit in a footer at the bottom right, not in the header.
+   Every activity's panel has it (2026-12-29, Mohsin), in one order: the primary button last, at the
+   right, the secondary ones beside it, then the ⋯ menu — left to right: ⋯, secondary, primary. */
 const DetailFooterCtx = React.createContext(false);
+/* Items its panel adds to the ⋯ menu (a task on the Tasks page or a dashboard: Open Lead), so a panel has one menu. */
+const DetailPanelMenuCtx = React.createContext(null);
 /* What an activity was opened to do from Overview's time trail: 'note' starts a new note under it (ActivityNotes). */
 const DetailIntentCtx = React.createContext(null);
 /* The activity's trail action (Overview's time trail — trailAction), given by ActivityTab to the
-   side panel: {what, el} — its filled button, last in the footer, beside Edit / ⋯; the detail
+   side panel: {what, el} — its filled button, last in the footer, after ⋯ and Edit; the detail
    leaves out what it would repeat (an email's Reply under Follow Up, Reply or Edit). */
 const DetailPrimaryCtx = React.createContext(null);
 // `ownPrimary`: the detail places the trail action among its own buttons (a task).
@@ -311,20 +315,20 @@ const detailMenu = ({a, onUpdate, onStub, own = [], runProfile = false, deleteLa
 ];
 const headerBtn = (label, onClick) => <button onClick={onClick} style={btnSecondarySm}>{label}</button>;
 const editBar = (onEdit, menu) => (<>
-  {headerBtn('Edit', onEdit)}
   {menu && menu.length > 0 && <DetailMoreMenu items={menu}/>}
+  {headerBtn('Edit', onEdit)}
 </>);
 /* A tool activity's Edit and ⋯ menu, by the acting user's permission on the record it's on
    (Settings → Edit Permissions → the Object's Tools): no Edit without Edit permission, no Delete
    without Delete permission. Outside a record page (no access context) both stay. */
 function ActivityEditBar({a, onEdit, menu}){
-  const ra = useRecordAccess();
+  const ra = useRecordAccess(), panelMenu = React.useContext(DetailPanelMenuCtx) || [];
   const canEdit = !ra || activityCan(ra.object, ra.record, a, 'edit'), canDelete = !ra || activityCan(ra.object, ra.record, a, 'delete');
   // Pin / Unpin changes the activity: Edit, as its Edit button (2026-12-01, the audit).
-  const items = (menu || []).filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^((Pin|Unpin) Activity|Reassign Task|Edit Task)/.test(it.label)));
+  const items = [...panelMenu, ...(menu || [])].filter(it => (canDelete || !/^Delete/.test(it.label)) && (canEdit || !/^((Pin|Unpin) Activity|Reassign Task|Edit Task)/.test(it.label)));
   return (<>
-    {canEdit && onEdit && headerBtn('Edit', onEdit)}
     {items.length > 0 && <DetailMoreMenu items={items}/>}
+    {canEdit && onEdit && headerBtn('Edit', onEdit)}
   </>);
 }
 const activityEditBar = (a, onEdit, menu) => <ActivityEditBar a={a} onEdit={onEdit} menu={menu}/>;
@@ -563,6 +567,10 @@ function ActivityNoteItem({n, contact, canEdit, canDelete, onSave, onDelete}){
     </div>
   );
 }
+/* The notes on a call, task or meeting. Newest first, or Oldest First; Search Notes reads their text
+   and who wrote them; both show from two notes on (2026-12-29, Mohsin). `own`: the text written on the
+   activity itself (a call log's), dated as the activity is. */
+const NOTE_SORTS = [{value:'newest', label:'Newest First'}, {value:'oldest', label:'Oldest First'}];
 function ActivityNotes({a, contact, notes, link, onUpdate, onAdd, own}){
   const ra = useRecordAccess(), del = useActivityDelete();
   const intent = React.useContext(DetailIntentCtx);
@@ -570,16 +578,25 @@ function ActivityNotes({a, contact, notes, link, onUpdate, onAdd, own}){
   const [text, setText] = React.useState('');
   const can = (x, action) => !ra || activityCan(ra.object, ra.record, x, action);
   const canAddNote = !ra || canAdd(ra.object, ra.record, 'Note');
-  const list = [...(own ? [own] : []), ...[...notes].sort((x, y) => new Date(x.at) - new Date(y.at))];
+  const [sort, setSort] = React.useState('newest'), [search, setSearch] = React.useState('');
+  const dateOf = (n) => new Date((n === own ? a : n).at), newest = [...notes, ...(own ? [own] : [])].sort((x, y) => dateOf(y) - dateOf(x));
+  const list = sort === 'oldest' ? newest.reverse() : newest, q = list.length > 1 ? search.trim().toLowerCase() : '';
+  const textOf = (n) => { const x = n === own ? a : n, who = activityActor(x, contact); return `${richTextPlain(x.body || '')} ${who ? who.name : ''}`.toLowerCase(); };
+  const shown = q ? list.filter(n => textOf(n).includes(q)) : list;
   const tagged = useMentionNotify();
-  const add = () => { const body = text.trim(); onAdd({id:newId('note'), type:'note', source:'you', by:null, body, [link]:a.id, ...withMentions(null, tagged('', body))}); setText(''); setAdding(false); };
+  const add = () => { const body = text.trim(); onAdd({id:newId('note'), type:'note', source:'you', by:null, body, [link]:a.id, ...withMentions(null, tagged('', body))}); setText(''); setAdding(false); setSearch(''); };
   return (
     <div style={{marginTop:20, paddingTop:20, borderTop:`1px solid ${T.border}`, display:'flex', flexDirection:'column', gap:14}}>
-      <div style={{display:'flex', alignItems:'center', gap:8}}>
-        <span style={{fontSize:14, fontWeight:600, color:T.attioText}}>Notes ({list.length})</span>
-        {canAddNote && <button title="Add note" aria-label="Add note" onClick={()=>setAdding(true)} style={{...btnSecondarySm, padding:'5px 7px'}}>
-          <Icon name="plus" size={13} color={T.attioText}/>
+      <div style={{display:'flex', alignItems:'center', flexWrap:'wrap', gap:8, minHeight:32}}>
+        <span style={{fontSize:14, fontWeight:600, color:T.attioText, whiteSpace:'nowrap'}}>Notes ({list.length})</span>
+        {canAddNote && <button type="button" data-tip="Add Note" aria-label="Add Note" onClick={()=>setAdding(true)}
+          style={{width:24, height:24, padding:0, border:'none', borderRadius:6, background:'transparent', display:'inline-flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}>
+          <Icon name="plus" size={14} color={T.gray600}/>
         </button>}
+        {list.length > 1 && <div style={{marginLeft:'auto', display:'flex', alignItems:'center', gap:8}}>
+          <ToolbarSearch width={180} search={search} onSearch={setSearch} placeholder="Search Notes" inputStyle={{height:32, boxSizing:'border-box', padding:'0 10px 0 30px'}}/>
+          <Dropdown required value={sort} options={NOTE_SORTS} onChange={setSort} ariaLabel="Sort notes" minPanelWidth={150} controlStyle={{...toolbarDropdownBtn(false), width:'auto', height:32, minHeight:0, padding:'0 30px 0 12px'}}/>
+        </div>}
       </div>
       {adding && <div data-mentions="1" style={{display:'flex', flexDirection:'column', gap:8}}>
         <textarea autoFocus value={text} onChange={e=>setText(e.target.value)} rows={3} placeholder="Add a note" aria-label="Note" style={{...fieldText, resize:'vertical', lineHeight:1.5}}/>
@@ -588,12 +605,13 @@ function ActivityNotes({a, contact, notes, link, onUpdate, onAdd, own}){
           <button onClick={add} disabled={!text.trim()} style={btnPrimarySm(!!text.trim())}>Add Note</button>
         </div>
       </div>}
-      {list.map(n => n === own
+      {shown.map(n => n === own
         ? <ActivityNoteItem key="own" n={{...a, body:a.body}} contact={contact} canEdit={can(a, 'edit')} canDelete={can(a, 'delete')}
             onSave={body=>onUpdate(a.id, {body})} onDelete={()=>onUpdate(a.id, {body:''})}/>
         : <ActivityNoteItem key={n.id} n={n} contact={contact} canEdit={can(n, 'edit')} canDelete={can(n, 'delete')}
             onSave={body=>onUpdate(n.id, {...noteEditPatch(n, body, contact), ...withMentions(n, tagged(n.body, body))})} onDelete={()=>del && del(n)}/>)}
       {!list.length && !adding && <div style={{fontSize:13, color:T.attioMuted}}>No notes yet</div>}
+      {q && !shown.length && <div style={{fontSize:13, color:T.attioMuted}}>No notes match</div>}
     </div>
   );
 }
@@ -731,9 +749,9 @@ function EmailDetail({a, contact, acts, onStub, onUpdate, across}){
   return (<>
     {/* Emails stay read-only; Reply and Forward open the composer. */}
     <DetailFrame head={detailHead(a, contact, across)} actions={<>
+      {menu.length > 0 && <DetailMoreMenu items={menu}/>}
       {/* Under the trail's Follow Up, Reply, Edit or Resend (the footer's filled button) no Reply of its own; a scheduled email, not sent yet, isn't forwarded. */}
       {!failed && !(primary && ['reply', 'followUp', 'edit', 'resend'].includes(primary.what)) && mayCreate && headerBtn('Reply', ()=>compose('replyTo'))}
-      {menu.length > 0 && <DetailMoreMenu items={menu}/>}
     </>}>
       {stack(<>
         {recordFirst(across)}
@@ -950,7 +968,7 @@ function MeetingDetail({a, contact, team, comments, onUpdate, onAdd, onStub, acr
   return (
     <DetailFrame editing={editing || !!moving} head={detailHead(a, contact, across)} actions={editing ? saveBar(cancel, save, dirty)
       : moving ? saveBar(()=>setMoving(null), saveMove, moveOk)
-      : <>{canMove && headerBtn('Reschedule', ()=>setMoving(whenParts()))}{activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, deleteLabel: a.logged ? 'Delete Meeting Log' : 'Delete Meeting'}))}</>}>
+      : <>{activityEditBar(a, ()=>{ setD(blank()); setEditing(true); }, detailMenu({a, onUpdate, onStub, deleteLabel: a.logged ? 'Delete Meeting Log' : 'Delete Meeting'}))}{canMove && headerBtn('Reschedule', ()=>setMoving(whenParts()))}</>}>
       {!editing && !moving && a.officeRequest && <OfficeRequestBlock a={a}/>}
       {moving && stack(<>
         <Field label="Date" required><DateField required value={moving.date} onChange={v=>setMoving(m => ({...m, date:v}))} ariaLabel="New meeting date"/></Field>
@@ -2037,4 +2055,4 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   );
 }
 
-Object.assign(window, {meetingCancelledEmail, meetingStillAhead, callChangeOf, notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});
+Object.assign(window, {DetailPanelMenuCtx, meetingCancelledEmail, meetingStillAhead, callChangeOf, notQualifiedAsked, trailAction, detailAction, trailLatest, remindColleague, TRAIL_ACTION_LABEL, TRAIL_ACTION_TOOL, ActivityTrail, ACTIVITY_SIDE_W, activitySideW, DetailIntentCtx, DetailPrimaryCtx, TaskTimeLeft, useMinuteTick, CallBackFields, NotQualifiedReasonField, notQualifiedReasonOptions, setLeadNotQualified, DetailFooterCtx, officeHostAnswer, askOfficeHost, meetingInviteEmails, meetingAttendeesText, officeHostChoices, officeHostsOf, officeMyHost, officeRequestMine, officeRequestLabel, OFFICE_HOST_STATUS, OfficeRejectModal, OfficeHostsList, IN_PERSON, CreatePanelFrame, ContentSidePanel, PanelHostCtx, useFrontOrder, APP_HEADER_H, panelWidth, PANEL_XS, PANEL_FORM, PANEL_DETAIL, PANEL_DOC, PANEL_BUILDER, PANEL_PERMISSIONS, PageVisibleCtx, CreatePanelCtx, CreateRecordField, ComposeHostCtx, ActivityDetail, NewNote, NewLogCall, NewLogEmail, NewLogMeeting, NewScheduleMeeting, NewTask, SCHEDULE_DURATIONS, ActivityTab, ActivityAddButton, ACTIVITY_TAB_TYPES});

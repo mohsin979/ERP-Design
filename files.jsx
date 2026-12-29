@@ -78,7 +78,7 @@ function FileDetail({a, contact, canEdit, canDelete, onUpdate, onDelete, onStub}
   const isImage = fileKindOf(a) === 'Image' && a.dataUrl;
   return (
     <DetailFrame head={activityHead(a, contact)} actions={editing ? saveBar(()=>{ setD({name:a.name, description:a.description || ''}); setEditing(false); }, save, !!d.name.trim() && dirty)
-      : <>{canEdit && headerBtn('Edit', ()=>setEditing(true))}<DetailMoreMenu items={menu}/></>}>
+      : <><DetailMoreMenu items={menu}/>{canEdit && headerBtn('Edit', ()=>setEditing(true))}</>}>
       <div style={{display:'flex', flexDirection:'column', gap:16}}>
         {!editing && (
           <div style={{border:`1px solid ${T.attioLine}`, borderRadius:10, background:T.headerBg, minHeight:140, display:'flex', alignItems:'center', justifyContent:'center', overflow:'hidden'}}>
