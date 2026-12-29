@@ -1561,7 +1561,7 @@ function UsersTeamsSettings({data, setData}){
    pagination. `actions` sits at the far right of the view row (Export, the icon-only +). */
 /* `board` {pipelines, defaultPipelineId, render(rows, {search, pipelineId, cardSettings}),
    cardSettings?: {defaults(), renderModal({draft, setDraft, onApply, onClose})}} adds the Contacts
-   Table / Board switcher and pipeline selector: each view remembers its mode, pipeline and — as
+   Table / Board switcher and pipeline button (board.jsx useListPipeline): each view remembers its mode, pipeline and — as
    in Contacts — its Card settings (Layout Settings → Card settings, kept with Save View). */
 /* `filterControls` and `overlay` may be functions of what's in view ({mode, pipelineId, rows}). */
 /* `inset` — 'settings' (default): a table inside a Settings page, cancelling the page's padding;
@@ -1578,6 +1578,7 @@ function UsersTeamsSettings({data, setData}){
 /* `loneTab` (2026-12-28, Mohsin: no single tab): while the list has one view its toolbar is one row — search, Filters,
    then Layout Settings, Save View and its buttons; the tabs come with a second view (Teammate Control). */
 /* `subTabs` (2026-12-10): a row of filled tabs under the first row — Email Templates' folders (contacts.jsx SubTabsRow). */
+const NO_PIPELINES = [];
 function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = true, saveView = true, viewCounts, actions, filterControls, overlay, initialFilters, initialViewId, focus, board, inset = 'settings', storeKey, flushTop, adaptSaved, searchOnly:searchAlways, loneTab, scopeTabs, subTabs, place, children}){
   const makeDefault = (v, i) => makeRecordView(v.id, v.name, columns, {filters:v.filters || {nodes:[]}, sort:v.sort || null, isDefault:i === 0,
     ...(board ? {pipelineId:v.pipelineId || board.defaultPipelineId, ...(board.cardSettings ? {cardSettings:board.cardSettings.defaults()} : {})} : {})});
@@ -1658,7 +1659,11 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   const [cardDraft, setCardDraft] = React.useState(null);
 
   const persist = (id, patch) => setViews(vs => vs.map(v => v.id === id ? {...v, ...patch} : v));
-  const filtered = React.useMemo(()=>applyFilters(rows, st.filters, schema.filterProps), [rows, st.filters]);
+  const matching = React.useMemo(()=>applyFilters(rows, st.filters, schema.filterProps), [rows, st.filters]);
+  // The pipeline button (board.jsx useListPipeline, 2026-12-29): the table narrowed to one pipeline lists only its records.
+  const listPipeline = useListPipeline({mode:st.viewMode === 'board' ? 'board' : 'table', setMode:set('viewMode'), pipelineId:st.pipelineId, setPipelineId:set('pipelineId'), pipelines:(board && board.pipelines) || NO_PIPELINES,
+    rows:matching, search:st.search, searchKeys:resolveRecordSchema(schema).searchKeys, viewId:activeViewId, recordOf:(r) => board && board.recordOf ? board.recordOf(r.id) : r});
+  const filtered = listPipeline.listed;
   const appliedFilterCount = countAppliedFilters(st.filters, schema.filterProps);
   // `viewCounts` (Deals, Customers — as Contacts): each view's name with how many records it lists (contacts.jsx viewRowCount).
   const visibleViews = React.useMemo(()=>viewAccess.bar.map(v => !viewCounts ? v : {...v, count:viewRowCount(rows, v.filters, v.search, schema)}),
@@ -1668,6 +1673,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   /* What's in view, for `filterControls` / `overlay` given as functions: the Board's pipeline, or
      (Table) the listed rows. */
   const viewInfo = {mode: board && st.viewMode === 'board' ? 'board' : 'table', pipelineId: board ? st.pipelineId || board.defaultPipelineId : null, rows:filtered};
+  const ownControls = typeof filterControls === 'function' ? filterControls(viewInfo) : filterControls;
   // Export (the second argument to `actions`): this view's rows and columns as CSV, named after the view.
   const exportOf = (columns) => ({schema, rows:filtered, columnOrder:columns || st.columnOrder, search:st.search, sort:st.sort, fileName:activeView.name, mergedColumns:st.mergedColumns});
   const exportCsv = (columns) => ({count:exportViewCsv(exportOf(columns)), name:activeView.name}), exportInfo = () => exportViewInfo(exportOf());
@@ -1678,7 +1684,7 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
   if(board && schema.recordObject) setListOrder(schema.recordObject, () => (st.viewMode === 'board' ? boardOrder(filtered, st.search, (board.pipelines || []).find(p => p.id === st.pipelineId) || (board.pipelines || [])[0], ((viewsHub && viewsHub.records) || {})[schema.recordObject] || [])
     : gridRowsOf(filtered, {columnOrder:st.columnOrder, search:st.search, sort:st.sort, searchKeys:resolveRecordSchema(schema).searchKeys, ordered:schema.ordered, mergedColumns:st.mergedColumns})).map(r => r.id));
   useSpringScreen(springRoot, {label:springTab ? springTab.name : activeView.name, noun:schema.noun, nounPlural:schema.nounPlural, object:schema.recordObject, search:st.search, filterCount:appliedFilterCount,
-    rows:() => viewRowsOf(rows, st.filters, st.search, schema)});
+    rows:() => viewRowsOf(listPipeline.narrowedTo ? filtered : rows, st.filters, st.search, schema)});
 
   return (
     <RecordSchema.Provider value={{boards:!!board, selectable:true, ...schema}}>
@@ -1693,18 +1699,18 @@ function RecordViewsModule({schema, rows, defaultViews, columns, savedViews = tr
               canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>}
           </>}
           controls={(actions || board) && <>
-            {/* The Contacts board controls: pipeline selector (Board only), then Table / Board. */}
-            {board && st.viewMode === 'board' && <PipelineSelector pipelines={board.pipelines} pipelineId={st.pipelineId} onChange={set('pipelineId')}/>}
-            {board && <TableBoardSwitch mode={st.viewMode} onChange={set('viewMode')}/>}
+            {board && <TableBoardSwitch mode={st.viewMode} onChange={listPipeline.setMode}/>}
+            {/* Merge Cases and Workflow Violations beside it; the pipeline button is the second row's (2026-12-29). */}
+            {board && ownControls}
             {actions && actions(btn, {exportCsv, exportInfo})}
           </>}
           search={st.search} onSearch={set('search')} filters={st.filters} setFilters={set('filters')} appliedFilterCount={appliedFilterCount}
-          filterControls={typeof filterControls === 'function' ? filterControls(viewInfo) : filterControls}/>
+          filterControls={board ? listPipeline.button : ownControls}/>
 
         {/* `overlay`: floats over the records, under the toolbar (e.g. Deals → Violations). */}
         <div style={{overflow:'hidden', flex:1, minHeight:0, display:'flex', flexDirection:'column', position:'relative'}}>
           {typeof overlay === 'function' ? overlay(viewInfo) : overlay}
-          {board && st.viewMode === 'board' ? board.render(filtered, {search:st.search, pipelineId:st.pipelineId, cardSettings:st.cardSettings}) : <ContactsDataGrid rows={filtered} resetKey={`${activeViewId}:${JSON.stringify(st.filters)}`} columnOrder={st.columnOrder} setColumnOrder={set('columnOrder')} mergedColumns={st.mergedColumns} onRenameMerged={(id, name)=>set('mergedColumns')(ms => (ms || []).map(m => m.id === id ? {...m, name} : m))} columnWidths={st.columnWidths} setColumnWidths={set('columnWidths')} sort={st.sort} setSort={set('sort')} search={st.search}
+          {board && st.viewMode === 'board' ? board.render(filtered, {search:st.search, pipelineId:st.pipelineId, cardSettings:st.cardSettings}) : <ContactsDataGrid rows={filtered} resetKey={`${activeViewId}:${listPipeline.narrowedTo || ''}:${JSON.stringify(st.filters)}`} columnOrder={st.columnOrder} setColumnOrder={set('columnOrder')} mergedColumns={st.mergedColumns} onRenameMerged={(id, name)=>set('mergedColumns')(ms => (ms || []).map(m => m.id === id ? {...m, name} : m))} columnWidths={st.columnWidths} setColumnWidths={set('columnWidths')} sort={st.sort} setSort={set('sort')} search={st.search}
             frozenLeft={st.frozenLeft} frozenRight={st.frozenRight} actionsFrozen={st.actionsFrozen} rowsPerPage={st.rowsPerPage} onOpenContact={()=>{}}/>}
         </div>
       </div>

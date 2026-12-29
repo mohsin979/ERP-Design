@@ -186,9 +186,7 @@ if(LOOK_ON){
     `[data-hof-grid] tbody tr:last-child>td{border-bottom-color:transparent!important}`,
     // The rows a little bolder than body text (Mohsin: "not very regular text, slightly bold").
     `[data-hof-grid] thead th,[data-hof-grid] tbody td{font-weight:500}`,
-    // A list's stacked toolbar rows read as one: no line between them, less room.
-    `[data-hof-toolrow]:has(+ [data-hof-toolrow]){border-bottom-color:transparent!important;padding-bottom:0!important}`,
-    `[data-hof-toolrow] + [data-hof-toolrow]{padding-top:8px!important}`,
+    // A page's status pills over its list's toolbar read as one with it (the toolbar's own two rows are parted by a line, 2026-12-29).
     `[data-hof-toolrow="pills"]>[role="tablist"]{padding-bottom:0!important}[data-hof-toolrow="pills"]{padding-bottom:0!important;border-bottom-color:transparent!important}[data-hof-toolrow="pills"] ~ * [data-hof-toolrow]{padding-top:8px!important}`,
     // Segments on one ground (Today / This Week …): the picked one a rounded pill just inside the edge.
     `:is([data-hof-seg],[role="radiogroup"][style*="inline-flex"][style*="overflow: hidden"]){padding:2px!important;border-radius:10px!important}:is([data-hof-seg],[role="radiogroup"][style*="inline-flex"][style*="overflow: hidden"])>button{border:none!important;border-radius:8px!important;height:24px!important;padding-top:0!important;padding-bottom:0!important}`,

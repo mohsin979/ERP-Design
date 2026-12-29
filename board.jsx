@@ -807,20 +807,66 @@ function ContactBoard({rows, search, pipelineId, onChangeStage, actions, onAddTo
   );
 }
 
-/* Pipeline selector — sits beside the view switcher in Board mode. Only Types of Contact is
-   mocked; the list comes from PIPELINES so adding pipelines later needs no change here. */
 /* The toolbar dropdown button (pipeline, whose activities, people): one size wherever they sit together. */
 const toolbarDropdownBtn = (open) => ({display:'inline-flex', alignItems:'center', gap:6, height:32, boxSizing:'border-box', border:`1px solid ${T.borderStrong}`,
   background: open ? T.headerBg : '#fff', borderRadius:8, padding:'0 10px 0 12px', fontSize:13, fontFamily:'inherit', color:T.gray800, cursor:'pointer', maxWidth:220, whiteSpace:'nowrap'});
-// The shared Dropdown (2026-11-19), looking as before; a search box once there are more than 10 pipelines.
-function PipelineSelector({pipelineId, onChange, pipelines = CONTACT_PIPELINES}){
-  const current = pipelines.find(p => p.id === pipelineId) || pipelines[0];
+/* The pipeline button (2026-12-29, Mohsin; it was a dropdown beside Table / Board): in the list's
+   second row, opposite Search and Filters (Merge Cases and Workflow Violations are in the first, beside
+   Table / Board), and made as they are — the pipeline icon, its name, how many records it holds here (the view's filters and search
+   applied). The Board names the pipeline it shows; the Table lists every one: "All Pipelines", and one
+   picked narrows the table until All Pipelines, another view, or the Board (which then opens on it).
+   Its menu: each pipeline with its number; a search box once there are more than 10. */
+function PipelineButton({pipelines, value, count, onChange, all}){
+  const [open, setOpen] = React.useState(false), [q, setQ] = React.useState('');
+  useEscapeClose(() => setOpen(false), open);
+  if(!pipelines.length) return null;
+  const current = value && pipelines.find(p => p.id === value), name = current ? current.label : 'All Pipelines', n = count(current ? current.id : null);
+  const rows = [...(all ? [{id:null, label:'All Pipelines'}] : []), ...pipelines].filter(p => !q.trim() || String(p.label).toLowerCase().includes(q.trim().toLowerCase()));
   return (
-    <div title="Pipeline" style={{flexShrink:0}}>
-      <Dropdown value={current && current.id} options={pipelines.map(p => ({value:p.id, label:p.label}))} onChange={onChange} required ariaLabel="Pipeline"
-        searchPlaceholder="Search pipelines" minPanelWidth={220} controlStyle={{...toolbarDropdownBtn(false), width:'auto', paddingRight:30}}/>
-    </div>
+    <span style={{position:'relative', display:'inline-flex', minWidth:0}} onMouseDown={e=>e.stopPropagation()}>
+      <button className="hof-press" onClick={()=>{ setQ(''); setOpen(o => !o); }} aria-expanded={open} aria-haspopup="menu" data-tip="Pipeline" aria-label={`Pipeline: ${name} (${n})`}
+        style={{...TOOL_ICON_BUTTON, width:'auto', maxWidth:320, padding:'0 8px', background: open ? T.headerBg : '#fff', fontSize:13, fontFamily:'inherit', color:T.attioText}}>
+        <Icon name="kanbanView" size={15} color={T.attioText}/>
+        <span style={{minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{name}</span>
+        <PopCount n={n.toLocaleString('en-US')} style={{flexShrink:0, minWidth:18, height:18, padding:'0 5px', boxSizing:'border-box', borderRadius:9999, background:T.attioText, color:'#fff', fontSize:11, fontWeight:700,
+          display:'inline-flex', alignItems:'center', justifyContent:'center'}}/>
+      </button>
+      <MenuShell open={open} onClose={()=>setOpen(false)} anchorRight width={300}>
+        {pipelines.length > 10 && <input autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder="Search pipelines" aria-label="Search pipelines"
+          style={{width:'100%', boxSizing:'border-box', height:32, padding:'0 10px', marginBottom:4, fontSize:13, fontFamily:'inherit', color:T.attioText, border:`1px solid ${T.borderStrong}`, borderRadius:8, outline:'none'}}/>}
+        <div role="menu" style={{maxHeight:320, overflowY:'auto'}}>
+          {rows.map(p => { const on = (current ? current.id : null) === p.id; return (
+            <button key={p.id || 'all'} role="menuitemradio" aria-checked={on} onClick={()=>{ setOpen(false); if(!on) onChange(p.id); }}
+              style={{display:'flex', alignItems:'center', gap:8, width:'100%', padding:'7px 10px', border:'none', borderRadius:6, background:'transparent', cursor:'pointer', textAlign:'left', fontFamily:'inherit', fontSize:13, color:T.attioText}}>
+              <span style={{flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={p.label}>{p.label}</span>
+              <span style={{flexShrink:0, fontSize:12, color:T.attioMuted, fontVariantNumeric:'tabular-nums'}}>{count(p.id).toLocaleString('en-US')}</span>
+              <span style={{width:14, flexShrink:0, display:'flex'}}>{on && <Icon name="check" size={13} color={T.attioBlue}/>}</span>
+            </button>); })}
+          {!rows.length && <div style={{padding:'7px 10px', fontSize:13, color:T.gray400}}>No matches</div>}
+        </div>
+      </MenuShell>
+    </span>
   );
+}
+/* A list's pipeline (Leads, Deals, Customers): which one the Table is narrowed to — kept only while it's
+   on screen, never in the view —, what it then lists, and the button. `rows` are the filtered rows,
+   `recordOf(row)` the record, `rowOf(row)` the row the table searches. */
+function useListPipeline({mode, setMode, pipelineId, setPipelineId, pipelines, rows, search, searchKeys, viewId, recordOf = (r)=>r, rowOf = (r)=>r}){
+  const [picked, setPicked] = React.useState(null), board = mode === 'board';
+  React.useEffect(() => setPicked(null), [viewId]);
+  const narrow = !board && picked ? pipelines.find(p => p.id === picked) || null : null;
+  const listed = React.useMemo(() => narrow ? rows.filter(r => { const x = recordOf(r); return !!x && recordInPipeline(narrow, x); }) : rows, [rows, narrow]);
+  const counts = React.useMemo(() => {
+    const q = (search || '').trim().toLowerCase(), by = new Map(pipelines.map(p => [p.id, 0])); let all = 0;
+    if(pipelines.length) rows.forEach(r => { const x = recordOf(r); if(!x) return;
+      if(q && !(board ? RECORD_SEARCH_KEYS.some(k => boardSearchText(x, k).includes(q)) : (row => searchKeys.some(k => String(row[k] || '').toLowerCase().includes(q)))(rowOf(r)))) return;
+      all++; pipelines.forEach(p => { if(recordInPipeline(p, x)) by.set(p.id, by.get(p.id) + 1); }); });
+    return {all, by};
+  }, [rows, pipelines, search, board]);
+  const shown = board ? (pipelines.find(p => p.id === pipelineId) || pipelines[0] || {}).id : narrow ? narrow.id : null;
+  return {listed, narrowedTo:narrow ? narrow.id : null,
+    setMode:(m) => { if(m === 'board' && narrow) setPipelineId(narrow.id); setPicked(null); setMode(m); },
+    button:<PipelineButton pipelines={pipelines} value={shown} all={!board} count={(id) => id == null ? counts.all : counts.by.get(id) || 0} onChange={board ? setPipelineId : setPicked}/>};
 }
 
 Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
@@ -828,5 +874,5 @@ Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
   setOwnerLabels, ownerLabel, setProfileHolders, STATUS_TONES, columnTone, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
   lostStageMove, LostReasonModal, askLostReason, withLostReason,
-  ContactBoard, PipelineSelector, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
+  ContactBoard, PipelineButton, useListPipeline, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
 });

@@ -519,7 +519,7 @@ function DealsModule({data, deals, setDeals, activities, setActivities, contacts
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <RecordViewsModule inset="page" place="dealsViews" viewCounts schema={fullSchema} rows={rows} columns={props.map(p => p.key)}
         defaultViews={[{id:'dv-all', name:`All ${typePlural('deals', 'Deals')}`, sort:{key:'name', dir:'asc'}}]}
-        board={{pipelines, defaultPipelineId:pipelines[0] && pipelines[0].id,
+        board={{pipelines, recordOf:(id) => byId.get(id), defaultPipelineId:pipelines[0] && pipelines[0].id,
           cardSettings:{defaults:DEFAULT_DEAL_CARD_SETTINGS,
             renderModal:({draft, setDraft, onApply, onClose}) => <CardSettingsModal kind={dealCardKind} draft={draft} setDraft={setDraft}
               properties={cardProps} onApply={onApply} onClose={onClose}/>},

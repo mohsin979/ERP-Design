@@ -1969,7 +1969,7 @@ const rowIconBtn = {border:'none', background:'transparent', cursor:'pointer', p
 
 /* ── Record toolbar ── the one toolbar for every record list (Contacts, Deals, Settings tables).
    Row 1: the view pills (scrolling on their own), Layout Settings + Save View, then the page
-   controls (pipeline selector, Table / Board switcher, Export, +). Row 2: search + Filters (+ Clear
+   controls (Table / Board switcher, Export, +). Row 2: search + Filters, the pipeline button at its right (+ Clear
    all). `inset` is the only variation: 'page' for a CRM page (Contacts, Deals: 16/20/12 and 12/20),
    'settings' for a table inside a Settings page (12/16), whose page already pads around it. */
 const toolbarButton = {display:'flex', alignItems:'center', gap:6, border:`1px solid ${T.borderStrong}`, background:'#fff', borderRadius:8,
@@ -2050,7 +2050,7 @@ function ToolbarSearch({search, onSearch, width = 200, placeholder = 'Search', i
     </div>
   );
 }
-/* `filterControls`: on the far right of the filters row (e.g. Merge Cases, Workflow Violations).
+/* `filterControls`: on the far right of the filters row (the pipeline button — board.jsx useListPipeline).
    `oneRow` (Overview → Activity, 2026-11-18): no search row — the search sits beside the
    section's title (ToolbarSearch) and Filters right after the view pills. */
 /* `searchInRow` (with `oneRow` — a record's activity, 2026-11-19): the search first in the row, Filters beside it. */
@@ -2392,7 +2392,10 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
     const ok = new Set(applyFilters(filterRows, filters, objectSchema.filterProps).map(r => r.id));
     return contacts.filter(c => ok.has(c.id));
   }, [contacts, filterRows, filters, objectSchema]);
-  const tableRows = React.useMemo(()=>filteredContacts.map(leadListRow), [filteredContacts, dealData && dealData.pipelines]);
+  // The pipeline button (board.jsx useListPipeline): what the table lists once narrowed to one pipeline.
+  const listPipeline = useListPipeline({mode:viewMode, setMode:setViewMode, pipelineId, setPipelineId, pipelines:CONTACT_PIPELINES, rows:filteredContacts, search, searchKeys:resolveRecordSchema(objectSchema).searchKeys, viewId:activeViewId, rowOf:leadListRow});
+  const listedContacts = listPipeline.listed;
+  const tableRows = React.useMemo(()=>listedContacts.map(leadListRow), [listedContacts, dealData && dealData.pipelines]);
 
   /* Owners are Users (Settings → Users & Teams): activated users, stored by ID. `ownerOptions`
      are their names, for the activity forms' people lists (resolved back to IDs when saved). */
@@ -2565,8 +2568,8 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
   const leadViewPipelines = React.useMemo(() => {
     if(viewMode === 'board') return [pipelineId];
     const pl = new Map((engineRecords || []).map(d => [String(d.id), d.pipeline]));
-    return [...new Set(filteredContacts.map(c => pl.get(String(c.id))).filter(Boolean))];
-  }, [viewMode, pipelineId, filteredContacts, engineRecords]);
+    return [...new Set(listedContacts.map(c => pl.get(String(c.id))).filter(Boolean))];
+  }, [viewMode, pipelineId, listedContacts, engineRecords]);
   /* Bulk Actions (bulkActions.jsx): edit as updateContact does (owner history too); delete as the
      contact's Delete does (its activity goes; its deals and customers stay, unlinked); the Board's
      stage moves in one change, as a card dragged between stages is written. */
@@ -2633,22 +2636,21 @@ function ContactsModule({contactProperties, contacts:sharedContacts, setContacts
             canCopy={viewAccess.levels.length > 0} canExisting={viewAccess.canEdit(activeView)}/>
         </>}
         controls={<>
-          {/* The pipeline a Board is grouped by: only in Board mode, beside the switcher. */}
-          {viewMode === 'board' && <PipelineSelector pipelineId={pipelineId} onChange={setPipelineId}/>}
-          <TableBoardSwitch mode={viewMode} onChange={setViewMode}/>
+          <TableBoardSwitch mode={viewMode} onChange={listPipeline.setMode}/>
+          <MergeCasesButton object="contacts"/><ViolationsButton object="contacts" pipelines={leadViewPipelines} active={contactViolationMode} onClick={()=>setContactViolationMode(!contactViolationMode)}/>
           {/* Export: a menu — Export and Import (importExport.jsx RecordExportMenu, 2026-11-26). */}
           <RecordExportMenu object="contacts" style={toolbarButton} exportInfo={()=>exportViewInfo({schema:objectSchema, rows:tableRows, columnOrder, search, sort, fileName:activeView.name, mergedColumns})}
             onExport={(columns)=>{ const n = exportViewCsv({schema:objectSchema, rows:tableRows, columnOrder:columns, search, sort, fileName:activeView.name, mergedColumns}); logExport('contacts', n, `${typePlural('contacts', 'Leads')} → ${activeView.name}`); }}/>
           {recordCreateCan('contacts') && <NewButton label={`New ${typeSingular('contacts', 'Lead')}`} onClick={()=>setContactForm({mode:'add', initial:null})}/>}
         </>}
         search={search} onSearch={setSearch} filters={filters} setFilters={setFilters} appliedFilterCount={appliedFilterCount}
-        filterControls={<><MergeCasesButton object="contacts"/><ViolationsButton object="contacts" pipelines={leadViewPipelines} active={contactViolationMode} onClick={()=>setContactViolationMode(!contactViolationMode)}/></>}/>
+        filterControls={listPipeline.button}/>
 
       {/* The records, with the Violations list over them (as on Deals and Customers). */}
       <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       {contactViolationMode && <ViolationPanel object="contacts" pipelines={leadViewPipelines} onClose={()=>setContactViolationMode(false)}/>}
       {viewMode === 'table' ? (
-        <ContactsDataGrid rows={tableRows} resetKey={`${activeViewId}:${JSON.stringify(filters)}`} columnOrder={columnOrder} setColumnOrder={setColumnOrder} columnWidths={columnWidths} setColumnWidths={setColumnWidths}
+        <ContactsDataGrid rows={tableRows} resetKey={`${activeViewId}:${listPipeline.narrowedTo || ''}:${JSON.stringify(filters)}`} columnOrder={columnOrder} setColumnOrder={setColumnOrder} columnWidths={columnWidths} setColumnWidths={setColumnWidths}
           mergedColumns={mergedColumns} onRenameMerged={(id, name)=>setMergedColumns(ms => ms.map(m => m.id === id ? {...m, name} : m))}
           frozenLeft={frozenLeft} frozenRight={frozenRight} actionsFrozen={actionsFrozen} rowsPerPage={rowsPerPage}
           sort={sort} setSort={setSort} search={search}

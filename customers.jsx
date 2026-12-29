@@ -517,7 +517,7 @@ function CustomersModule({data, customers, setCustomers, activities, setActiviti
     <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', position:'relative', overflow:'hidden'}}>
       <RecordViewsModule inset="page" place="customersViews" viewCounts schema={fullSchema} rows={rows} columns={props.map(p => p.key)}
         defaultViews={[{id:'cv-all', name:`All ${typePlural('customers', 'Customers')}`, sort:{key:'name', dir:'asc'}}]}
-        board={pipelines.length ? {pipelines, defaultPipelineId:pipelines[0].id,
+        board={pipelines.length ? {pipelines, recordOf:(id) => byId.get(id), defaultPipelineId:pipelines[0].id,
           cardSettings:{defaults:DEFAULT_CUSTOMER_CARD_SETTINGS,
             renderModal:({draft, setDraft, onApply, onClose}) => <CardSettingsModal kind={customerCardKind} draft={draft} setDraft={setDraft}
               properties={cardProps} onApply={onApply} onClose={onClose}/>},
