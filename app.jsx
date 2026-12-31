@@ -1207,6 +1207,13 @@ function App(){
   // Documents (Tools → Documents, documents.jsx): their numbers likewise.
   const [documents, setDocuments] = usePersistedState('documents', [], (ds) => (ds || []).map(upgradeDocument));   // saved before: one body (upgradeDocument)
   ensureIdFloor('documents', quoteSeqFloor(documents));
+  // WhatsApp messages (Tools → WhatsApp, whatsapp.jsx), each on its lead, deal or customer; the sample CRM's sample chats, once.
+  const [whatsapp, setWhatsApp] = usePersistedState('whatsapp', {messages:[], read:{}}, (s) => ({messages:[], read:{}, ...(s || {})}));
+  React.useEffect(() => {
+    if(!SEED || settingsData.mockWhatsApp === 2 || !contacts.length) return;   // 2: with a thread for each point of contact; the samples before it are replaced, what was written stays
+    const add = sampleWhatsApp({contacts, deals, customers});
+    setWhatsApp(s => ({...s, groups:add.groups, messages:[...add.messages, ...s.messages.filter(m => !String(m.id).startsWith('was-'))]})); setSettingsData(d => ({...d, mockWhatsApp:2}));
+  }, []);
   /* The Case Manager persona's sample cases, once (`mockCaseManager`, 2026-12-23 — myCases.jsx
      myCasesSamples): nine customers of Ahsan Iqbal's with their leads, tasks and history. Added as they
      are — no workflow runs on them. */
@@ -1466,7 +1473,7 @@ function App(){
       records:before, values, ownLinks:own, logId,
       held:held.flatMap(({o, field}) => raw[o].filter(r => (r[field] || []).some(isMerged)).map(r => ({object:o, id:r.id, field, ids:(r[field] || []).filter(isMerged)}))),
       activityIds:Object.fromEntries(ids.map(id => [id, (acts[id] || []).map(a => a.id)])),
-      owned:{quotes:ownedBy(quotes), documents:ownedBy(documents), accounting:ownedBy(accounting), invoices:ownedBy(invoices), submissions:ownedBy(forms.flatMap(f => f.submissions || []))},
+      owned:{quotes:ownedBy(quotes), documents:ownedBy(documents), accounting:ownedBy(accounting), invoices:ownedBy(invoices), submissions:ownedBy(forms.flatMap(f => f.submissions || [])), whatsapp:ownedBy(whatsapp.messages)},
       profiles:{formData:Object.fromEntries(ids.filter(id => profileFormData[id] !== undefined).map(id => [id, profileFormData[id]])),
         facts:Object.fromEntries(ids.filter(id => profileFacts[id] !== undefined).map(id => [id, profileFacts[id]])),
         profiles:Object.fromEntries(ids.filter(id => profiles[id] !== undefined).map(id => [id, profiles[id]]))}};
@@ -1497,6 +1504,7 @@ function App(){
     const repoint = (x) => x && x.object === object && isGone(x.recordId) ? {...x, recordId:keepId} : x;
     if(quotes.some(q => repoint(q) !== q)) setQuotes(qs => qs.map(repoint));
     if(documents.some(d => repoint(d) !== d)) setDocuments(ds => ds.map(repoint));
+    if(whatsapp.messages.some(m => repoint(m) !== m)) setWhatsApp(s => ({...s, messages:s.messages.map(repoint)}));
     if(accounting.some(x => repoint(x) !== x)) setAccounting(list => list.map(repoint));
     if(invoices.some(x => repoint(x) !== x)) setInvoices(list => list.map(repoint));
     if(forms.some(f => (f.submissions || []).some(x => repoint(x) !== x))) setForms(fs => fs.map(f => (f.submissions || []).some(x => repoint(x) !== x) ? {...f, submissions:f.submissions.map(repoint)} : f));
@@ -1562,6 +1570,7 @@ function App(){
     const planTo = new Map(accounting.filter(mine).map(sc => [sc.id, move('accounting', 'plan')(sc).recordId]));
     setQuotes(qs => qs.map(move('quotes', 'quote')));
     setDocuments(ds => ds.map(move('documents', 'document')));
+    setWhatsApp(s => ({...s, messages:s.messages.map(m => { const to = mine(m) ? homeOf('whatsapp', m) : null; return to == null || sameId(to, keptId) ? m : {...m, recordId:to}; })}));   // written since: stays with the first record
     setAccounting(list => list.map(move('accounting', 'plan')));
     setInvoices(list => list.map(v => mine(v) && planTo.has(v.planId) && !sameId(planTo.get(v.planId), keptId) ? {...v, recordId:planTo.get(v.planId)} : v));
     setForms(fs => fs.map(f => (f.submissions || []).some(mine) ? {...f, submissions:f.submissions.map(move('submissions', 'submission'))} : f));
@@ -1705,12 +1714,12 @@ function App(){
     if(isSettingsPage(id)) return !!SETTINGS_PAGES[id];
     if(isReportsPage(id)) return id === 'reports' || id.startsWith('reports.shared.') || REPORTS.some(x => x.id === id.slice('reports.'.length));
     const all = (list) => (list || []).flatMap(x => x.group ? all(x.items) : [x.id]);
-    return KEEP_ALIVE.includes(id) || ['workflows', 'forms', 'calls', 'tasks', 'quotes', 'invoices', 'documents', 'dashboard', 'myDay', 'callPerformance'].includes(id)
+    return KEEP_ALIVE.includes(id) || ['workflows', 'forms', 'calls', 'tasks', 'quotes', 'invoices', 'documents', 'whatsapp', 'dashboard', 'myDay', 'callPerformance'].includes(id)
       || !!LIST_PAGES[id] || !!TOOL_PAGES[id] || all(crmNavWithObjects).includes(id) || (settingsData.objects || []).some(o => o.id === id);
   };
   /* A page the person may no longer see (Dashboard, My Day, Team Call Performance — Edit Permissions;
      Analytics, gone since 2026-11-26) gives way to their default page. */
-  React.useEffect(() => { if(screen === 'crm' && crmActive && (crmActive === 'analytics' || !knownCrmPage(crmActive) || (['dashboard', 'myDay', 'callPerformance', 'contacts', 'deals', 'customers', 'calls', 'tasks', 'emails', 'meetings', 'notes', 'quotes', 'invoices', 'documents'].includes(crmActive) && !navCan(crmActive) && crmDefaultPage(crmNavWithObjects) !== crmActive)))
+  React.useEffect(() => { if(screen === 'crm' && crmActive && (crmActive === 'analytics' || !knownCrmPage(crmActive) || (['dashboard', 'myDay', 'callPerformance', 'contacts', 'deals', 'customers', 'calls', 'tasks', 'emails', 'meetings', 'notes', 'quotes', 'invoices', 'documents', 'whatsapp'].includes(crmActive) && !navCan(crmActive) && crmDefaultPage(crmNavWithObjects) !== crmActive)))
     // (an unknown Settings page or report from the address: Settings' first page, the Reports landing page)
     setCrmActive(isSettingsPage(crmActive) && settingsAny() ? settingsFirstPage() : isReportsPage(crmActive) && navCan('reports') ? 'reports' : crmDefaultPage(crmNavWithObjects));
     // …as does a Settings page they may no longer open.
@@ -1823,7 +1832,7 @@ function App(){
     activities:{contacts:contactActivities, deals:dealActivities, customers:customerActivities},
     add:hubAdd, update:hubUpdate, remove:hubRemove, openRecord,
     // A record deleted from outside its page (a failed email's ⋯ — 2026-12-08): the workflow engine's Delete Record — its activity goes, its links are undone.
-    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
+    deleteRecord:(object, id) => engine.value.api.deleteRecord(object === 'contacts' ? String(id) : id), workSession:{session, setSession}, quotes, setQuotes, documents, setDocuments, whatsapp, setWhatsApp, forms, setForms, createRecord, setData:setSettingsData, accounting, setAccounting, invoices, setInvoices, overviewSettings, setOverviewSettings, layouts, setLayouts,
     merge:{...mergeIdx, mergeRecords, keepSeparate, history:mergeHistory, splitRecords}, recentlyDeleted,
     // A new lead saved from a form outside the Leads page (Create Referral Lead — contacts.jsx saveNewLead): as the Leads page saves one, through the engine.
     leadCreation:{add:(record) => engine.setContacts(cs => [...cs, record]), createDeal, linkDeal, linkCustomer},
@@ -1902,6 +1911,7 @@ function App(){
           : crmActive === 'quotes' ? <QuotesPage/>
           : crmActive === 'invoices' ? <InvoicesPage/>
           : crmActive === 'documents' ? <DocumentsPage/>
+          : crmActive === 'whatsapp' ? <WhatsAppPage/>
           // Dashboard and My Day (dashboard.jsx, myDay.jsx) — two nav items since 2026-11-26.
           : crmActive === 'dashboard' && navCan('dashboard') ? <DashboardPage key="dashboard" part="full"/>
           : crmActive === 'myDay' && navCan('myDay') ? <DashboardPage key="myDay" part="day"/>

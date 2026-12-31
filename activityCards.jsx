@@ -47,7 +47,7 @@
    Overview, Calls, Notes, Emails and Meetings (2026-11-18): the activity is a time trail
    (ActivityTrail) — Upcoming, then each month; time and date left of a rail; its one action on the
    right (trailAction — the stakeholder's rules of 2026-11-23: only the latest call and emails carry
-   one, tasks by their type, notes by their author). Tasks keep their Table / Board.
+   one, tasks by their type, notes by their author). A record's Tasks: the timeline or the Board (2026-12-31).
    Required fields (2026-11-23): `Field required` shows the red asterisk — on the create forms, and
    on a detail only while it's being edited; Save waits for them.
    Every ⋯ menu follows one arrangement (detailMenu). Edits and new items go through onUpdate / onAdd
@@ -1763,7 +1763,7 @@ function ActivityNavItem({a, contact, context, selected, onSelect, record, count
 }
 
 /* A record's activity as a time trail (2026-11-18): Overview, Calls, Notes, Emails and
-   Meetings (Tasks keeps its Table / Board): Upcoming first, then each month, newest first. Each activity has its time and date
+   Meetings (Tasks too, in its own groups — `sections`, 2026-12-31): Upcoming first, then each month, newest first. Each activity has its time and date
    on the left of a rail, its row as before (ActivityRow, without the date), and on the right one
    action where it has one (the stakeholder's list, 2026-11-23 — it replaced Mohsin's of 2026-11-18;
    on a record's pages only: the Tools pages show no row action, `actions={false}`):
@@ -1826,20 +1826,21 @@ const TRAIL_TIME_W = 84;
 // `envOf(a)`: what trailAction reads for the row (who is signed in, the record's latest call and emails);
 // `actions` false: no row action (the Tools pages, whose detail is beside the trail).
 // `pick` {can(a), has(a), toggle(a)}: a tick before each row that can be picked (Notes: for Spring — noteTools.jsx).
-function ActivityTrail({list, contact, contactOf, recordOf, selectedId, onOpen, onAction, canDo, empty, context = 'all', countOf, envOf, actions = true, pick}){
+// `sections` [{key, items}]: its own groups in their own order, in place of the months (a Tasks tab: activities.jsx taskSections).
+function ActivityTrail({list, contact, contactOf, recordOf, selectedId, onOpen, onAction, canDo, empty, context = 'all', countOf, envOf, actions = true, pick, sections}){
   // Motion (2026-12-04): a new activity fades in, the rows below glide down, a deleted one fades away (motion.jsx useListMotion).
   const trailBox = React.useRef(null);
   useListMotion(trailBox, list.map(a => a.id).join(','), {attr:'data-act-id'});
   const now = Date.now();
-  const groups = new Map();
-  list.forEach(a => { const d = new Date(a.at);
+  const groups = new Map((sections || []).map(s => [s.key, s.items]));
+  if(!sections) list.forEach(a => { const d = new Date(a.at);
     const key = d.getTime() > now ? 'Upcoming' : d.toLocaleDateString('en-US', {month:'long', year:'numeric'});
     if(!groups.has(key)) groups.set(key, []); groups.get(key).push(a); });
   if(!list.length) return <EmptyState compact title={empty}/>;
   return <div ref={trailBox}>{[...groups].map(([key, items]) => (
     <section key={key} style={{paddingBottom:8}}>
       <div style={{padding:'14px 20px 0', fontSize:13, fontWeight:600, color:T.attioText}}>{key}</div>
-      {items.map((a, i) => <TrailRow key={a.id} a={a} contact={contactOf ? contactOf(a) : contact} upcoming={key === 'Upcoming'} first={i === 0} last={i === items.length - 1} context={context}
+      {items.map((a, i) => <TrailRow key={a.id} a={a} contact={contactOf ? contactOf(a) : contact} upcoming={key === 'Upcoming'} timeline={!!sections} first={i === 0} last={i === items.length - 1} context={context}
         count={countOf ? countOf(a) : 1} record={recordOf && recordOf(a)} selected={selectedId === a.id} onOpen={onOpen} onAction={onAction} canDo={canDo} env={envOf ? envOf(a) : undefined} actions={actions} pick={pick}/>)}
     </section>
   ))}</div>;
@@ -1853,18 +1854,18 @@ const trailDot = (a) => { const good = '#3E9A6A', bad = '#D0594F', quiet = '#C3C
   if(a.type === 'task'){ const s = taskState(a); return s === 'overdue' ? bad : s === 'completed' ? good : quiet; }
   return quiet; };
 // Each activity is set apart by the space around it, no line between (2026-12-29, Mohsin).
-function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, onAction, canDo, context = 'all', count = 1, env, actions = true, pick}){
+function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, onAction, canDo, context = 'all', count = 1, env, actions = true, pick, timeline = false}){
   const [h, setH] = React.useState(false);
   const plainRecords = !!(React.useContext(OpenRecordCtx) || {}).all;
-  const d = new Date(a.at);
+  const d = new Date(a.at), when = timeline ? taskWhen(a) : null;
   const action = actions ? trailAction(a, env) : null, shownAction = action && canDo(a, action) ? action : null;
   return (
     <div data-act-id={a.id} onClick={()=>onOpen(a)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)}
       style={{display:'flex', alignItems:'stretch', padding:'0 20px', cursor:'pointer', background: selected ? '#F4F5F7' : 'transparent'}}>
       {pick && <div style={{width:20, flexShrink:0, paddingTop:27}}>{pick.can(a) && <RowCheckbox checked={pick.has(a)} onChange={()=>pick.toggle(a)}/>}</div>}
       <div style={{width: pick ? TRAIL_TIME_W - 12 : TRAIL_TIME_W, flexShrink:0, textAlign:'right', padding:'26px 0 22px', whiteSpace:'nowrap'}}>
-        <div style={{fontSize:12.5, fontWeight:600, color:T.attioText, lineHeight:'17px'}}>{fmtActTime(d)}</div>
-        <div style={{fontSize:11.5, color:T.attioMuted, marginTop:1}}>{fmtActDate(d)}</div>
+        <div style={{fontSize:12.5, fontWeight:600, color:T.attioText, lineHeight:'17px'}}>{when ? when.top : fmtActTime(d)}</div>
+        <div style={{fontSize:11.5, color: when && when.late ? T.red : T.attioMuted, marginTop:1}}>{when ? when.sub : fmtActDate(d)}</div>
       </div>
       {/* The rail: one line through the month, a dot at each activity — hollow while it's still to come. */}
       <div style={{width:36, flexShrink:0, position:'relative', display:'flex', justifyContent:'center'}}>
@@ -1874,7 +1875,7 @@ function TrailRow({a, contact, upcoming, first, last, record, selected, onOpen, 
       </div>
       <div style={{flex:1, minWidth:0, padding:'18px 0'}}>
         {/* On a record's journey (`all`) the row names no record (2026-11-19). */}
-        <ActivityRow a={a} contact={contact} context={context} first hideWhen record={record && !plainRecords ? {object:record.object, id:record.record.id, name:record.record.name} : null}/>
+        <ActivityRow a={a} contact={contact} context={context} first hideWhen inTimeline={timeline} record={record && !plainRecords ? {object:record.object, id:record.record.id, name:record.record.name} : null}/>
       </div>
       <div style={{flexShrink:0, minWidth: actions ? 72 : 0, display:'flex', flexDirection:'column', alignItems:'flex-end', gap:8, paddingTop:25}}>
         {shownAction && (TRAIL_ACTION_ICON[shownAction]
@@ -1909,7 +1910,7 @@ function remindColleague(hub, wfCtx, task, where){
 const ACTIVITY_SIDE_W = PANEL_DETAIL;
 // A quote or a document shows its page in the panel: the viewers' width, 920 (2026-12-10).
 const activitySideW = (a) => a && (a.type === 'quote' || a.type === 'document') ? PANEL_DOC : ACTIVITY_SIDE_W;
-function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, adding, setAdding, prefill, onUpdate, onAdd, onStub, onReassign, emptyText, recordOf}){
+function ActivityTab({tabId, taskView = 'timeline', contact, acts, allActs, team, adding, setAdding, prefill, onUpdate, onAdd, onStub, onReassign, emptyText, recordOf}){
   const hub = useRecordHub();
   const type = ACTIVITY_TAB_TYPES[tabId];
   const all = type ? acts.filter(a => a.type === type) : listedActivities(acts);
@@ -1952,7 +1953,7 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
     const where = (hub && hubFindActivity(hub, a.id)) || (ra && {object:ra.object, recordId:ra.record.id});
     if(!where) return onStub(TRAIL_ACTION_LABEL[what]);
     // A task's actions (2026-11-23): complete it, write the email or make the call it's for, remind its colleague.
-    if(what === 'completeTask'){ hub.update(where.object, where.recordId, a.id, {status:'completed'}); return hub.toast('Task completed'); }
+    if(what === 'completeTask'){ hub.update(where.object, where.recordId, a.id, withTaskStart(a, {status:'completed'})); return hub.toast('Task completed'); }
     if(what === 'sendEmail') return setCompose({object:where.object, id:where.recordId});
     if(what === 'call') return hub.startCall({object:where.object, id:where.recordId});
     if(what === 'remind') return remindColleague(hub, wfCtx, a, where);
@@ -2005,8 +2006,8 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
   return (
     <ComposeHostCtx.Provider value={{compose:setCompose}}>
     <div ref={wrapRef} style={{display:'flex', flex:1, minWidth:0, minHeight:0, height:'100%', position:'relative'}}>
-      {/* Tasks: the Tasks module's board — In Progress, Overdue, Completed — for this record's tasks
-          (and its associated records' on their feeds); a task opens in a side panel. */}
+      {/* Tasks (2026-12-31, Mohsin): the timeline first, as Calls and Notes have it — Overdue, Upcoming,
+          Completed (activities.jsx taskSections) — or the Tasks module's board; a task opens in a side panel. */}
       {tabId === 'tasks' ? (() => {
         const entryOf = (a) => { const on = recordOf && recordOf(a);
           return on ? {act:a, object:on.object, recordId:on.record.id, record:on.record}
@@ -2016,7 +2017,9 @@ function ActivityTab({tabId, taskView = 'board', contact, acts, allActs, team, a
         const update = (e, patch) => own(e) ? onUpdate(e.act.id, patch) : hub.update(e.object, e.recordId, e.act.id, patch);
         const view = (r) => r && {...r, owner:userLabel(r.owner) || r.owner};
         return <>
-          {taskView === 'table' ? <TaskTable entries={entries} onOpen={(e)=>setSelectedId(e.act.id)}/>
+          {taskView === 'timeline' ? <div style={{flex:1, minWidth:0, overflowY:'auto', padding:'8px 0'}}>
+              <ActivityTrail list={list} sections={taskSections(list)} contact={contact} recordOf={recordOf} selectedId={selectedId} empty={empty} context={context}
+                onOpen={(a)=>setSelectedId(a.id)} canDo={canTrail} onAction={runTrail} envOf={envOf}/></div>
             : <TaskStatusBoard entries={entries} onUpdate={update} onOpen={(e)=>setSelectedId(e.act.id)} showAssignee/>}
           {open && <PageSidePanel width={ACTIVITY_SIDE_W} title={open.act.title || 'Task'} onClose={()=>setSelectedId(null)}>
             <DetailFooterCtx.Provider value={true}>

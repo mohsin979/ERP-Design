@@ -112,6 +112,7 @@ Each tool has **Create · View · Edit · Delete**, each with a Type and Life. C
 | Call Logs | log a call | see calls | edit a log | delete |
 | Meetings | schedule / log | see | edit, reschedule | delete |
 | **Emails** | send, bulk Email, Enroll in Email Sequence | see | a scheduled email or an email log | delete |
+| **WhatsApp** (none saved: as their Emails) | send, start a chat | see the messages on that record; a part of a chat they may not view says only how many messages it has | none | none |
 | Notes | add a note, reply to a note | see | edit | delete |
 | Tasks | add | see | edit, move | delete |
 | Files | upload | see | edit its details | delete |

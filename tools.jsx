@@ -5,7 +5,7 @@
    belongs to (a link that opens it). Calls, Emails, Meetings and Notes use the page's whole width
    (2026-11-23, the stakeholder's layout): the record's time trail on the left, without row actions,
    and the picked activity's details on the right — the first one to start with (ListToolPage);
-   Tasks keep their board / table, a task opening in a side panel. The details are the usual ones
+   Tasks open the same way, on a timeline (2026-12-31), with a table and a board after it, where a task opens in a side panel. The details are the usual ones
    (Edit, ⋯ Delete, comments, Reply …) — the same component the record's own tab uses, so a change
    here is the record's change, and the other way round (recordHub.jsx). New items are created
    against a record chosen first: Log Call or a live Call, Task, Schedule / Log Meeting, Note, Log
@@ -217,7 +217,7 @@ function listFilterSchema(page, rows){
    contact, a task's assignee, an email's sender (a received one: its record's owner), a meeting's
    organiser, a note's author. "My" keeps the current user's view; the others lead with the
    person, as on record pages, with the record beside it. */
-const VISIBILITY_TOOL = {call:'callLogs', task:'tasks', meeting:'meetings', note:'notes', email:'emails'};   // emails: their own tool since 2026-12-01
+const VISIBILITY_TOOL = {call:'callLogs', task:'tasks', meeting:'meetings', note:'notes', email:'emails', whatsapp:'whatsapp'};   // emails: their own tool since 2026-12-01
 const SCOPE_RANK = {own:0, team:1, all:2};
 function visibilityScope(type){
   if(!ACCESS.user || !ACCESS.perms) return 'all';
@@ -614,7 +614,7 @@ function TaskStatusBoard({entries, onUpdate, onOpen, showAssignee}){
     // Dragging changes the task: Tools → Tasks → Edit on its record, as its Start / Complete buttons (2026-12-01).
     { const o = e.object || (ra && ra.object), r = e.record || (ra && ra.record);
       if(o && r && !taskStatusCan(o, r, e.act)) return hub && hub.toast && hub.toast("You can't change this task"); }   // its assignee always may (decision 9)
-    if(state === 'completed') return onUpdate(e, {status:'completed'});
+    if(state === 'completed') return onUpdate(e, withTaskStart(e.act, {status:'completed'}));
     // Not Started, In Progress, On Hold: an overdue task needs a new due date first.
     if(isPastDue(e.act)) return setRescheduling({e, date:'', time:'', status:state});
     onUpdate(e, withTaskStart(e.act, {status:state}));   // into In Progress for the first time: started now
@@ -694,6 +694,7 @@ function TaskTable({entries, onOpen, empty = 'No tasks yet', newestFirst = false
    overdue"): filled pills in the order the work needs — Overdue first, then Not Started, In Progress,
    On Hold, Completed. The board has none: its columns are the statuses. */
 const TASK_TAB_EMPTY = {overdue:'No overdue tasks', notStarted:'No tasks to start', inProgress:'No tasks in progress', onHold:'No tasks on hold', completed:'No completed tasks'};
+const TASK_PAGE_VIEWS = [['timeline', 'listBullets', 'Timeline'], ['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']];
 const TASK_TABLE_TABS = () => ['overdue', 'notStarted', 'inProgress', 'onHold', 'completed'].map(k => TASK_STATES.find(s => s.key === k)).filter(Boolean);
 function TasksBoardPage(){
   const hub = useRecordHub();
@@ -705,8 +706,8 @@ function TasksBoardPage(){
   const [panel, setPanel] = React.useState(null);   // {ref:{object, recordId, actId}}: the open task
   const [adding, setAdding] = React.useState(false); // the creation panel is open
   const vis = useVisibility(hub, 'task');
-  // One fixed pipeline (2026-11-17): every task, in its status; the board or the table.
-  const [mode, setMode] = React.useState('board');
+  // It opens on the timeline a record's Tasks tab has (2026-12-31, Mohsin); the table and the board after it.
+  const [mode, setMode] = React.useState('timeline');
   const entries = hubActivities(hub, 'task').filter(vis.keep);
   const isTable = mode === 'table';
   const rows = entries.map(e => ({id:e.act.id, _e:e, taskType:taskTypeOf(e.act), assignee:e.act.assignee || '', by:byName(e.act, e.record),
@@ -724,39 +725,53 @@ function TasksBoardPage(){
   // The open task is looked up among all tasks: reassigned, it's still there.
   const openEntry = panel && panel.ref ? hubActivities(hub, 'task').find(e => e.act.id === panel.ref.actId) || null : null;
   const view = (r) => r && {...r, owner:userLabel(r.owner) || r.owner};
+  const byId = new Map(shown.map(e => [e.act.id, e])), entryOf = (a) => byId.get(a.id);
+  const refOf = (e) => ({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}});
+  // The timeline (2026-12-31, Mohsin): the picked task's details beside it, as the other Tools pages — the first one to start with.
+  const isTimeline = mode === 'timeline', sections = isTimeline ? taskSections(shown.map(e => e.act)) : [];
+  const beside = isTimeline ? openEntry || (sections.length ? entryOf(sections[0].items[0]) : null) : null;
+  // A task's details, its buttons at the bottom right, as on a record; Open <Record> in the one ⋯ menu (2026-12-29).
+  // A task changed beside the timeline stays the one picked, wherever it moves to.
+  const taskDetail = (e) => <DetailFooterCtx.Provider value={true}><DetailPanelMenuCtx.Provider value={e ? [{label:`Open ${HUB_NOUN[e.object]}`, glyph:'externalLink', onClick:()=>hub.openRecord(e.object, e.recordId, 'panel')}] : null}>
+    <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
+      {e ? <RecordAccessCtx.Provider value={{object:e.object, record:e.record}}>
+        <ActivityDetail key={e.act.id} a={e.act} contact={view(e.record)} team={team}
+          acts={(hub.activities[e.object] || {})[e.recordId] || []}
+          onUpdate={(id, patch)=>{ if(isTimeline) setPanel(refOf(e)); hub.update(e.object, e.recordId, id, patch); }} onAdd={(a)=>hub.add(e.object, e.recordId, a)}
+          onStub={hub.toast} onReassign={()=>{}} across={isTimeline ? {object:e.object, record:e.record, perspective: vis.personLed ? 'person' : 'mine'} : undefined}/>
+      </RecordAccessCtx.Provider> : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>This task was deleted.</div>}
+    </div>
+  </DetailPanelMenuCtx.Provider></DetailFooterCtx.Provider>;
   return (
     <RecordSchema.Provider value={schema}>
       <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden', background:'#fff', position:'relative'}}>
         {/* The same head as the other Tools pages (2026-11-23): record types as tabs with "+ New Task";
-            search, Filters, then Table / Board and the switch of whose tasks. The table has its status
-            tabs in that row (search and Filters under them), so Table / Board stays where it was. */}
-        <PrimaryTabs items={TASK_FEEDS()} active={feed} onSelect={setFeed} right={<ActivityAddButton iconOnly tabId="tasks" onPick={()=>{ setPanel(null); setAdding(true); }}/>}/>
+            search, Filters, then Timeline / Table / Board and the switch of whose tasks. The table has its status
+            tabs in that row (search and Filters under them), so the views' switch stays where it was. */}
+        <PrimaryTabs items={TASK_FEEDS()} active={feed} onSelect={(id)=>{ setPanel(null); setFeed(id); }} right={<ActivityAddButton iconOnly tabId="tasks" onPick={()=>{ setPanel(null); setAdding(true); }}/>}/>
         <RecordToolbar inset="page" oneRow={!isTable} searchInRow={!isTable} views={isTable ? statusTabs : []} activeViewId={status} onSelectView={setStatus} searchPlaceholder="Search Tasks"
-          controls={<div style={{display:'flex', alignItems:'center', gap:8}}><TableBoardSwitch mode={mode} onChange={setMode}/><VisibilitySelector vis={vis} noun="Task"/></div>}
+          controls={<div style={{display:'flex', alignItems:'center', gap:8}}><TableBoardSwitch mode={mode} onChange={(m)=>{ setPanel(null); setMode(m); }} options={TASK_PAGE_VIEWS}/><VisibilitySelector vis={vis} noun="Task"/></div>}
           search={search} onSearch={setSearch} filters={filters} setFilters={(f)=>setFilters(typeof f === 'function' ? f(filters) : f)}
           appliedFilterCount={countAppliedFilters(filters, schema.filterProps)}/>
         <div style={{flex:1, minHeight:0, display:'flex', position:'relative'}}>
         {isTable ? <TaskTable entries={inStatus(status)} newestFirst={status === 'completed'} empty={TASK_TAB_EMPTY[status]} onOpen={(e)=>setPanel({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}})}/>
+          : isTimeline ? <>
+              <div style={{width:'42%', minWidth:340, maxWidth:560, flexShrink:0, overflowY:'auto', borderRight:`1px solid ${T.border}`, padding:'8px 0'}}>
+                <ActivityTrail list={shown.map(e => e.act)} sections={sections} contactOf={(a)=>view((entryOf(a) || {}).record)} recordOf={(a)=>entryOf(a) || null} context="type" actions={false} empty="No tasks yet"
+                  selectedId={beside && beside.act.id} onOpen={(a)=>setPanel(refOf(entryOf(a)))}/>
+              </div>
+              <div style={{flex:1, minWidth:0, minHeight:0, display:'flex', flexDirection:'column'}}>{beside && taskDetail(beside)}</div>
+            </>
           : <TaskStatusBoard entries={shown} showAssignee={vis.personLed} onUpdate={(e, patch)=>hub.update(e.object, e.recordId, e.act.id, patch)}
           onOpen={(e)=>setPanel({ref:{object:e.object, recordId:e.recordId, actId:e.act.id}})}/>}
         {/* New task: the creation side panel over the board (record first). */}
         {adding && <NewActivityPanel what="Task" initialObject={hubObjects().includes(feed) ? feed : hubObjects()[0]} team={team}
           onDone={(id, target)=>{ setAdding(false); if(id){ setPanel({ref:{object:target.object, recordId:target.id, actId:id}}); hub.toast('Task added'); } }}/>}
         </div>
-        {panel && (
+        {panel && !isTimeline && (
           <PageSidePanel width={PANEL_DETAIL} title={(openEntry && openEntry.act.title) || 'Task'}
             onClose={()=>setPanel(null)}>
-            {/* Its buttons at the bottom right, as on a record; Open <Record> in the one ⋯ menu (2026-12-29). */}
-            <DetailFooterCtx.Provider value={true}><DetailPanelMenuCtx.Provider value={openEntry ? [{label:`Open ${HUB_NOUN[openEntry.object]}`, glyph:'externalLink', onClick:()=>hub.openRecord(openEntry.object, openEntry.recordId, 'panel')}] : null}>
-            <div style={{flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
-              {openEntry ? <RecordAccessCtx.Provider value={{object:openEntry.object, record:openEntry.record}}>
-                <ActivityDetail key={openEntry.act.id} a={openEntry.act} contact={view(openEntry.record)} team={team}
-                  acts={(hub.activities[openEntry.object] || {})[openEntry.recordId] || []}
-                  onUpdate={(id, patch)=>hub.update(openEntry.object, openEntry.recordId, id, patch)} onAdd={(a)=>hub.add(openEntry.object, openEntry.recordId, a)}
-                  onStub={hub.toast} onReassign={()=>{}}/>
-              </RecordAccessCtx.Provider> : <div style={{padding:24, fontSize:13, color:T.attioMuted}}>This task was deleted.</div>}
-            </div>
-            </DetailPanelMenuCtx.Provider></DetailFooterCtx.Provider>
+            {taskDetail(openEntry)}
           </PageSidePanel>
         )}
       </div>

@@ -1986,12 +1986,13 @@ function FlashTd({flashId, flashValue, children, ...rest}){
   return <td ref={ref} {...rest}>{children}</td>;
 }
 /* Table / Board switcher — the toolbar's segmented control. */
-function TableBoardSwitch({mode, onChange}){
+const TABLE_BOARD = [['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']];   // `options`: other two views (a record's Tasks: Timeline / Board)
+function TableBoardSwitch({mode, onChange, options = TABLE_BOARD}){
   const row = React.useRef(null);
   usePillSlide(row, mode, 'tableBoard');   // the selected segment's ground glides (motion.jsx)
   return (
     <div ref={row} style={{display:'flex', alignItems:'center', gap:2, border:`1px solid ${T.borderStrong}`, borderRadius:8, padding:2}}>
-      {[['table', 'tableView', 'Table'], ['board', 'kanbanView', 'Board']].map(([m, icon, title]) => (
+      {options.map(([m, icon, title]) => (
         <button key={m} data-tab-on={mode === m ? '1' : undefined} onClick={()=>onChange(m)} data-tip={title} aria-label={title} style={{border:'none', borderRadius:6, padding:'6px 8px', cursor:'pointer', display:'flex',
           background: mode === m ? T.headerBg : 'transparent'}}>
           <Icon name={icon} size={15} color={mode === m ? T.gray800 : T.gray400}/>

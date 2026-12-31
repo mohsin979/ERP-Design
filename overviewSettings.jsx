@@ -58,8 +58,10 @@ function recordWorkspaceTabs0(object){
 }
 /* Tab Settings: the saved order and which tabs show ([{id, enabled}]), applied to `tabs`.
    Overview is always first and always shown; a tab the setting doesn't name yet keeps its
-   default place after the named ones. */
-function arrangeRecordTabs(tabs, saved){
+   default place after the named ones — WhatsApp (2026-12-31) its own, after Emails. */
+function arrangeRecordTabs(tabs, saved0){
+  const mail = (saved0 || []).findIndex(s => s.id === 'email');
+  const saved = mail < 0 || saved0.some(s => s.id === 'whatsapp') ? saved0 : [...saved0.slice(0, mail + 1), {id:'whatsapp', enabled:true}, ...saved0.slice(mail + 1)];
   const overview = tabs.filter(t => t.id === 'overview'), rest = tabs.filter(t => t.id !== 'overview');
   if(!saved || !saved.length) return [...overview, ...rest];
   const at = (id) => { const i = saved.findIndex(s => s.id === id); return i < 0 ? saved.length : i; };

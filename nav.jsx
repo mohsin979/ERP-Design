@@ -38,6 +38,7 @@ const CRM_NAV_DEFAULT = () => ([
     {id:'calls',    label:'Calls',    icon:'call',        hidden:false},
     {id:'tasks',    label:'Tasks',    icon:'tasks',       hidden:false},
     {id:'emails',   label:'Emails',   icon:'envelope',    hidden:false},
+    {id:'whatsapp', label:'WhatsApp', icon:'whatsapp',    hidden:false},
     {id:'meetings', label:'Meetings', icon:'videoCamera', hidden:false},
     {id:'notes',    label:'Notes',    icon:'notepad',     hidden:false},
     {id:'quotes',   label:'Quotes',   icon:'quote',       hidden:false},
@@ -158,6 +159,7 @@ const REMOVED_NAV_IDS = ['leadScoring', 'services', 'brand'];   // Services: rem
 const ADDED_NAV_ITEMS = [{after:'dashboard', item:{id:'myDay', label:'My Day', icon:'home', hidden:false}},
   {group:'automation', after:'reports', item:{id:'callPerformance', label:'Team Call Performance', icon:'gauge', hidden:false}},
   {group:'marketing', after:'ads', item:{id:'forms', label:'Forms', icon:'forms', hidden:false}},
+  {group:'tools', after:'emails', item:{id:'whatsapp', label:'WhatsApp', icon:'whatsapp', hidden:false}},   // whatsapp.jsx (2026-12-31)
   {group:'tools', after:'quotes', item:{id:'documents', label:'Documents', icon:'files', hidden:false}},
   {group:'tools', after:'quotes', item:{id:'invoices', label:'Invoices', icon:'invoice', hidden:false}}];
 // Groups renamed since a navigation was saved: the Automation group (once Workflows) is Administrative.
@@ -200,7 +202,8 @@ const CRM_NAV_LABELS = (() => {
   return m;
 })();
 
-function CrmNavItem({icon, label, active, collapsed, onClick}){
+// `count`: a component drawing the item's number ({collapsed}) — WhatsApp's unread messages (whatsapp.jsx WaNavCount, 2026-12-31).
+function CrmNavItem({icon, label, active, collapsed, onClick, count:Count}){
   const [hover, setHover] = React.useState(false);
   const state = active ? 'active' : hover ? 'hover' : 'default';
   const bg = state==='active' ? T.black : 'transparent';
@@ -214,10 +217,11 @@ function CrmNavItem({icon, label, active, collapsed, onClick}){
         justifyContent: collapsed ? 'center' : 'flex-start',
         padding: collapsed ? '8px 0' : '7px 10px', borderRadius:6,
         background:bg, cursor:'pointer',
-        fontSize:13, marginBottom:2,
+        fontSize:13, marginBottom:2, position:'relative',
       }}>
       <Icon name={icon} size={16} color={color}/>
       {!collapsed && <span className="hof-fade-in" style={{color, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{label}</span>}
+      {Count && <Count collapsed={collapsed}/>}
     </div>
   );
 }
@@ -236,7 +240,7 @@ function CrmNavGroup({group, active, collapsed, setActive, first}){
         </div>
       )}
       <Collapse open={collapsed || open}>{items.map(n => (
-        <CrmNavItem key={n.id} icon={n.icon} label={n.label} active={active===n.id} collapsed={collapsed} onClick={()=>setActive(n.id)}/>
+        <CrmNavItem key={n.id} icon={n.icon} label={n.label} active={active===n.id} collapsed={collapsed} onClick={()=>setActive(n.id)} count={n.id === 'whatsapp' ? window.WaNavCount : undefined}/>
       ))}</Collapse>
     </div>
   );

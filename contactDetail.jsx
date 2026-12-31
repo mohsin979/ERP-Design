@@ -494,6 +494,7 @@ const CONTACT_TABS = [
   {id:'calls',    label:'Calls',            icon:'call',     list:true},
   {id:'notes',    label:'Notes',            icon:'notepad',  list:true},
   {id:'email',    label:'Emails',            icon:'envelope', list:true},
+  {id:'whatsapp', label:'WhatsApp',         icon:'whatsapp', list:false},   // whatsapp.jsx RecordWhatsAppTab (2026-12-31)
   {id:'tasks',    label:'Tasks',            icon:'tasks',    list:true},
   {id:'meetings', label:'Meetings',         icon:'videoCamera', list:true},
   {id:'profile',  label:'Customer Profile', icon:'profile',  list:false},
@@ -640,6 +641,7 @@ function WorkspaceTabBar({tabs, activeId, onPick, onDragOut}){
    the open tab with it, and each floating window its own tab (2026-12-10). `openTab(id)`: another tab
    asked for from inside (a renderTab's link). `request`: a form to open as it shows ({adding, prefill,
    nonce} — a workflow event's "Create Call task"); `onRequestDone` once opened. */
+const TASK_VIEWS = [['timeline', 'listBullets', 'Timeline'], ['board', 'kanbanView', 'Board']];
 function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, profiles, team, onUpdateActivity, onAddActivity, onReassignOwner, renderTab, activityViews, openTab,
                            request, onRequestDone, taskView:taskViewIn, setTaskView:setTaskViewIn}){
   const hub = useRecordHub(), ra = useRecordAccess();
@@ -647,8 +649,8 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
   // Activity tabs: the item being added (Note, Log Call, Task), if any, and what its form starts with.
   const [adding, setAdding] = React.useState(null);
   const [prefill, setPrefill] = React.useState(null);
-  // Tasks tab: the board or the table (TaskStatusBoard / TaskTable, tools.jsx) — the workspace keeps the open tab's.
-  const [ownTaskView, setOwnTaskView] = React.useState('board');
+  // Tasks tab: the timeline (to start with, 2026-12-31) or the board — the workspace keeps the open tab's.
+  const [ownTaskView, setOwnTaskView] = React.useState('timeline');
   const taskView = taskViewIn || ownTaskView, setTaskView = setTaskViewIn || setOwnTaskView;
   /* Overview: the record's Highlights, then its activity (what the Activity tab held — the full
      history, search, filters, views, Add). A request for the old Activity tab opens Overview. */
@@ -693,7 +695,7 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
         </div>
       ) : isActivityTab && activityViews ? (
         <ActivityViewsArea tabId={actTabId} store={activityViews.store} sources={activityViews.sources} heading={overview ? 'Activity' : null} stickyHead={overview}
-          schema={activityViews.schemaFor(actTabId)} viewSwitch={actTabId === 'tasks' && <TableBoardSwitch mode={taskView} onChange={setTaskView}/>}
+          schema={activityViews.schemaFor(actTabId)} viewSwitch={actTabId === 'tasks' && <TableBoardSwitch mode={taskView} onChange={setTaskView} options={TASK_VIEWS}/>}
           controls={<ActivityAddButton tabId={actTabId} onPick={pickAdd}/>}
           render={(shown, emptyText, recordOf) => (
             <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden'}}>
@@ -713,6 +715,8 @@ function WorkspaceTabPane({tab, contact, acts, onStub, onCall, onCreateProfile, 
         </div>
       ) : tab.id === 'files' ? (
         <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden'}}><FilesTab acts={acts} contact={contact} team={team || []} onStub={onStub}/></div>
+      ) : tab.id === 'whatsapp' ? (
+        <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden'}}><RecordWhatsAppTab object={ra ? ra.object : 'contacts'} record={ra ? ra.record : contact}/></div>
       ) : tab.id === 'quotes' ? (
         <div style={{flex:1, minHeight:0, display:'flex', overflow:'hidden'}}><RecordQuotesTab contact={contact} onStub={onStub}/></div>
       ) : tab.id === 'documents' ? (
@@ -855,7 +859,7 @@ function ContactWorkspace({contact, acts, onStub, onCall, onCreateProfile, profi
   useRouteRecordTab(ra && ra.record ? ra.object : null, ra && ra.record ? String(ra.record.id) : null, tab.id);
   const rowTabs = tabs.filter(t => !floatIds.includes(t.id));
   const barTabs = rowTabs.some(t => t.id === tab.id) ? rowTabs : [...rowTabs, tab];
-  const [taskView, setTaskView] = React.useState('board');
+  const [taskView, setTaskView] = React.useState('timeline');
   const [request, setRequest] = React.useState(null);   // a form to open as its tab shows (requestedTab.adding)
   const front = (id) => setFloating(fs => fs.map(f => f.id === id ? {...f, at:++seq.current} : f));
   const openTab = (id) => floatIds.includes(id) ? front(id) : setTabId(id);

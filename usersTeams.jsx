@@ -346,6 +346,7 @@ const PERMISSION_TOOLS = [
   {key:'callLogs', label:'Call Logs'},
   {key:'meetings', label:'Meetings'},
   {key:'emails',   label:'Emails'},   // 2026-12-01 (Mohsin): Create — send, bulk Email, Enroll in Email Sequence; Edit — a scheduled email or an email log; Delete
+  {key:'whatsapp', label:'WhatsApp', viewCreate:true},   // 2026-12-31: Create — send; View. A message sent can't be edited or deleted. None saved: as their Emails
   {key:'notes',    label:'Notes'},
   {key:'tasks',    label:'Tasks'},
   {key:'files',    label:'Files'},
@@ -359,7 +360,7 @@ const TOOL_ACTIONS = [
   {key:'edit',   label:() => 'Edit'},
   {key:'delete', label:() => 'Delete'},
 ];
-const toolActionsOf = (tool) => tool.createOnly ? TOOL_ACTIONS.filter(a => a.key === 'create') : TOOL_ACTIONS;
+const toolActionsOf = (tool) => tool.createOnly ? TOOL_ACTIONS.filter(a => a.key === 'create') : tool.viewCreate ? TOOL_ACTIONS.filter(a => ['create', 'view'].includes(a.key)) : TOOL_ACTIONS;
 const permissionObjectOf = (tab) => PERMISSION_OBJECTS.find(o => o.tab === tab) || null;
 const PERMISSION_SCOPES = ['own', 'team', 'all'];
 const scopeLabel = (obj, sc) => sc === 'own' ? `Their ${obj.plural}` : sc === 'team' ? `Their Team ${obj.plural}` : `All ${obj.plural}`;
@@ -448,11 +449,11 @@ function normalizeToolPermissions(t, std){
   const scoped = scopedMirror;
   return {enabled: t ? t.enabled !== false : true,
     ...Object.fromEntries(PERMISSION_TOOLS.map(tool => {
-      const cur = (t || {})[tool.key] || {};
+      const cur = (t || {})[tool.key] || (tool.key === 'whatsapp' && (t || {}).emails) || {};
       /* Emails (a tool since 2026-12-01): none saved yet — sending follows the record's View, as anyone
          who saw a record could email it before; the rest mirror the record's own. */
-      const create = tool.key === 'emails' && !cur.create ? scopedPermission(std.view.on, std.view.scope, std.view.life, std.view.unassigned) : scopedCreate(cur.create, std.create.on);
-      return [tool.key, tool.createOnly ? {create} : {create, view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.delete)}];
+      const create = ['emails', 'whatsapp'].includes(tool.key) && !cur.create ? scopedPermission(std.view.on, std.view.scope, std.view.life, std.view.unassigned) : scopedCreate(cur.create, std.create.on);
+      return [tool.key, tool.createOnly ? {create} : tool.viewCreate ? {create, view:scoped(cur.view, std.view, true)} : {create, view:scoped(cur.view, std.view, true), edit:scoped(cur.edit, std.edit), delete:scoped(cur.delete, std.delete)}];
     }))};
 }
 /* ── Beyond Records ── one shape for everything with Create / View / Edit / Delete: Create on /
@@ -761,7 +762,7 @@ const moveStagesOf = (o, plId) => ((o && o.moveStages) || {})[plId] || moveFallb
    type is on and its View is; a Tools page while some record type gives that tool's View (Calls:
    Call Logs; Emails follow the record's own View). */
 const recordTypeCan = (object) => { if(!ACCESS_ON()) return true; const p = ACCESS.perms[object]; return !!(p && p.enabled && p.view && p.view.on); };
-const TOOL_PAGE_TOOL = {calls:'callLogs', tasks:'tasks', meetings:'meetings', notes:'notes', quotes:'quotes', invoices:'invoices', documents:'documents', emails:'emails'};
+const TOOL_PAGE_TOOL = {calls:'callLogs', tasks:'tasks', meetings:'meetings', notes:'notes', quotes:'quotes', invoices:'invoices', documents:'documents', emails:'emails', whatsapp:'whatsapp'};
 const toolPageCan = (page) => { if(!ACCESS_ON()) return true; const t = TOOL_PAGE_TOOL[page];
   return PERMISSION_OBJECTS.some(({key}) => { if(typeof workspaceHasType === 'function' && !workspaceHasType(key)) return false; if(!recordTypeCan(key)) return false;
     const tools = ACCESS.perms[key].tools; return !!(tools && tools.enabled && tools[t] && tools[t].view && tools[t].view.on); }); };
@@ -1169,7 +1170,7 @@ const importCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.p
 const exportCan = (object) => { if(!ACCESS_ON()) return true; const o = ACCESS.perms[object]; return !!(o && o.enabled && o.importExport && o.importExport.on && o.importExport.export !== false); };
 
 // Which tool an activity belongs to (owner changes and workflow entries aren't tools; emails are, since 2026-12-01).
-const ACTIVITY_TOOL = {call:'callLogs', callChange:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents', email:'emails', invoice:'invoices'};
+const ACTIVITY_TOOL = {call:'callLogs', callChange:'callLogs', meeting:'meetings', note:'notes', task:'tasks', file:'files', fileChange:'files', quote:'quotes', document:'documents', email:'emails', invoice:'invoices', whatsapp:'whatsapp'};
 /* A payment's row ("Payment received · AED 4,500") is money: it shows with Accounting → View Payment
    Plans on the record (2026-12-01, the audit); an invoice's, with Tools → Invoices → View. */
 const activityVisible = (object, record, a) => { if(a.type === 'payment') return paymentTermsCan('view', object, record);
@@ -1180,7 +1181,7 @@ const activityCan = (object, record, a, action) => { const t = ACTIVITY_TOOL[a.t
 const ADD_TOOL = {'Note':'notes', 'Call':'calls', 'Log Call':'callLogs', 'Schedule Meeting':'meetings', 'Log Meeting':'meetings', 'Request Office Meeting':'meetings', 'Support Note':'notes', 'Task':'tasks',
   call:'calls', task:'tasks', note:'notes', meeting:'meetings', 'Meeting':'meetings', 'Create task':'tasks', 'Add note':'notes', file:'files', quote:'quotes', document:'documents',
   // Emails (2026-12-01, decision 3): sending, logging and bulk Email / Enroll in Email Sequence.
-  email:'emails', 'Email':'emails', 'Log Email':'emails', 'Send Email':'emails', 'Enroll':'emails'};
+  email:'emails', 'Email':'emails', 'Log Email':'emails', 'Send Email':'emails', 'Enroll':'emails', 'WhatsApp':'whatsapp'};
 /* A task's assignee works their own task — Start, Put on Hold, Resume, Complete, drag on the board —
    whatever Tasks → Edit says (2026-12-01, decision 9). Editing its details still follows Tasks → Edit. */
 const taskAssignedToMe = (a) => !!a && a.type === 'task' && !!ACCESS.user && [ACCESS.user.name, ACCESS.user.id].includes(a.assignee);
@@ -1255,7 +1256,7 @@ const ownScope = () => scopedPermission(true, 'own'), teamScope = () => scopedPe
 const TEAM_VIEW_TOOLS = ['callLogs', 'meetings', 'notes', 'tasks'];
 const salesProfessionalMatrix = () => normalizePermissions({
   contacts:{...objectPermissions({create:true, view:'all', edit:'own', merge:'own', createAssociated:'own'}),
-    tools:{...Object.fromEntries(PERMISSION_TOOLS.filter(t => !t.createOnly).map(t => [t.key, {...(TEAM_VIEW_TOOLS.includes(t.key) ? {view:teamScope()} : {}), delete:ownScope()}])), invoices:{view:ownScope(), edit:ownScope(), delete:ownScope()}},
+    tools:{...Object.fromEntries(PERMISSION_TOOLS.filter(t => !t.createOnly && !t.viewCreate).map(t => [t.key, {...(TEAM_VIEW_TOOLS.includes(t.key) ? {view:teamScope()} : {}), delete:ownScope()}])), invoices:{view:ownScope(), edit:ownScope(), delete:ownScope()}},
     accounting:{create:{on:true}, view:ownScope(), edit:ownScope(), delete:ownScope()}},
   dashboard:dashboardLevels(true, false, false)});
 /* The Team Lead (2026-11-17): sees every record (never less than their team does), works Their

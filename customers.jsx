@@ -90,6 +90,7 @@ const CUSTOMER_TABS = [
   {id:'calls',    label:'Calls',            icon:'call',        list:true},
   {id:'notes',    label:'Notes',            icon:'notepad',     list:true},
   {id:'email',    label:'Emails',            icon:'envelope',    list:true},
+  {id:'whatsapp', label:'WhatsApp',         icon:'whatsapp', list:false},   // whatsapp.jsx RecordWhatsAppTab (2026-12-31)
   {id:'tasks',    label:'Tasks',            icon:'tasks',       list:true},
   {id:'meetings', label:'Meetings',         icon:'videoCamera', list:true},
   {id:'profile',  label:'Customer Profile', icon:'profile',     list:false},

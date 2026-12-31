@@ -415,8 +415,25 @@ const taskTimeState = (task, now = Date.now()) => {
   return {leftMs, over, label: over ? (min ? `Over time · ${taskSpanText(min)}` : 'Over time') : `${taskSpanText(min)} left`};
 };
 // A task's patch (or a new task, `prevTask` null) with `startedAt` when it moves to In Progress and has none yet.
+// …and with `completedAt` when it's completed (2026-12-31 — the task timeline's Completed is in that order); reopened, it goes.
 const withTaskStart = (prevTask, patch, now = new Date()) =>
-  patch && patch.status === 'inProgress' && !patch.startedAt && !(prevTask && (prevTask.startedAt || prevTask.status === 'inProgress')) ? {...patch, startedAt:now} : patch;
+  !patch ? patch : patch.status === 'inProgress' && !patch.startedAt && !(prevTask && (prevTask.startedAt || prevTask.status === 'inProgress')) ? {...patch, startedAt:now, ...(prevTask && prevTask.completedAt ? {completedAt:null} : {})}
+    : patch.status === 'completed' ? (prevTask && prevTask.status === 'completed' ? patch : {...patch, completedAt:now})
+    : patch.status && prevTask && prevTask.completedAt ? {...patch, completedAt:null} : patch;
+/* A task tab's timeline (2026-12-31, Mohsin): Overdue — the longest overdue first; Upcoming — every other
+   open task, the soonest due first, one without a due date last; Completed — the latest completed first.
+   A task completed before the moment was kept goes by its due date, else the day it was added. */
+const taskCompletedTime = (t) => new Date(t.completedAt || (t.due && isPastDue(t) ? t.due : t.at)).getTime();
+const taskSections = (list) => { const due = (t) => !t.due ? Infinity : t.dueTime ? new Date(t.due).getTime() : new Date(t.due).setHours(23, 59, 59, 999), by = (f) => (a, b) => { const x = f(a), y = f(b); return x === y ? 0 : x < y ? -1 : 1; };
+  const open = list.filter(isTaskOpen);
+  return [{key:'Overdue', items:open.filter(isPastDue).sort(by(due))}, {key:'Upcoming', items:open.filter(t => !isPastDue(t)).sort(by(due))},
+    {key:'Completed', items:list.filter(t => !isTaskOpen(t)).sort(by(t => -taskCompletedTime(t)))}].filter(s => s.items.length); };
+// What stands left of the rail: the day, and under it how late it is, how long is left or when it was done.
+const taskWhen = (t) => { const days = (d) => Math.round((new Date(d).setHours(0,0,0,0) - startOfToday().getTime()) / 86400000), plural = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  if(!isTaskOpen(t)){ const d = new Date(taskCompletedTime(t)); return {top:fmtActDate(d), sub:t.completedAt ? fmtActTime(d) : ''}; }
+  if(!t.due) return {top:'No due date', sub:''};
+  const d = new Date(t.due), n = days(d), time = t.dueTime ? fmtActTime(d) : '';
+  return isPastDue(t) ? {top:fmtActDate(d), sub:n < 0 ? `${plural(-n)} late` : time, late:true} : {top:fmtActDate(d), sub:time && n < 2 ? time : n > 1 ? `in ${plural(n)}` : n ? 'Tomorrow' : 'Today'}; };
 const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 // The task form's values (date 'YYYY-MM-DD', time 'HH:MM') ⇄ the task's `due` / `dueTime`.
 // Read and written in the app's time zone (shared.jsx): a due "Nov 12, 09:00" is 09:00 there.
@@ -690,7 +707,8 @@ function ActivityLead({a, lead, style, strong}){
 /* `record` ({object, id, name}): the associated record the activity is on (a record's Deal /
    Customer / Contact feeds) — named after the lead, as on Tools' person-led rows, and opens it. */
 /* `hideWhen`: no date (Overview's time trail shows it on its own, left of the rail). */
-function ActivityRow({a, contact, first, context = 'all', compact = false, record, hideWhen = false}){
+// `inTimeline`: on the task timeline, whose Overdue heading already says it; a task In Progress or On Hold says so.
+function ActivityRow({a, contact, first, context = 'all', compact = false, record, hideWhen = false, inTimeline = false}){
   const l = activityLines(a, contact, context);
   const meta = ACTIVITY_TYPES[a.type];
   const one = {whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'};
@@ -724,7 +742,7 @@ function ActivityRow({a, contact, first, context = 'all', compact = false, recor
           /* A task: its type as a tag after who it's with, and Due date passed while it's overdue (2026-11-23). */
           <span style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:8}}>
             <ActivityLead a={a} lead={lead} strong={strong} style={{...quiet, flex:'0 1 auto'}}/>
-            <TaskTypeTag a={a}/>{isOverdue(a) && <TaskDueTag/>}
+            <TaskTypeTag a={a}/>{inTimeline ? ['inProgress', 'onHold'].includes(a.status) && <span style={taskTag()}>{taskStatusLabel(a.status)}</span> : isOverdue(a) && <TaskDueTag/>}
           </span>
         ) : a.type === 'email' && (emailFailed(a) || a.held) ? (
           /* A failed email: Failed, red; a sequence email waiting for it: Held (2026-12-08). */
@@ -900,7 +918,7 @@ function ActivityHistory({acts}){
   );
 }
 
-Object.assign(window, {emailInternal, NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, emailFailed, emailFailReason, EmailFailedTag, EmailHeldTag, holdAfterFailure, resendFollowUps, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
+Object.assign(window, {taskSections, taskWhen, taskCompletedTime, emailInternal, NOTE_TYPES, noteTypeOf, noteTypePatch, NOTE_TYPE_TABS, noteInTab, taskTypeOf, COLLEAGUE_TASK, TaskTypeTag, TaskDueTag, emailFailed, emailFailReason, EmailFailedTag, EmailHeldTag, holdAfterFailure, resendFollowUps, isPipelineChange, isRealTouch, latestTouch, isOverdue, taskDueParts, taskDueValue, fmtTaskDue, ymdOf, TASK_TIME_OPTIONS, taskTimeLabel, taskTimeState, withTaskStart,
   ACTIVITY_TYPES, EXTRA_ACTIVITY_TYPES, generateActivities, withSampleTaskDescriptions, buildActivitySummary,
   ActivitySection, ActivityHistory, SummaryBlock, ActivityDropdown, HistoryItem, activityBox,
   ActivityRow, ActivityLead, activityLines, activityActor, listedActivities, leadText,
