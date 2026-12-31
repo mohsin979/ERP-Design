@@ -612,7 +612,7 @@ function EmailComposer({object, id, replyTo, forward, recipients, onSent, onClos
         ...(replyTo ? {replyToId:replyTo.id} : {}), ...(forward ? {forwardOfId:forward.id} : {})};
     };
     if(many){
-      reach.forEach((r, i) => hub.add(r.object, r.id, emailOf(`${newIdOf}-${i}`, r.person.email.trim(), r.person, r)));
+      reach.forEach((r, i) => hub.add(r.object, r.id, {...emailOf(`${newIdOf}-${i}`, r.person.email.trim(), r.person, r), bulk:true}));
       const skipped = many.length - reach.length;
       hub.toast(`Email ${later ? 'scheduled for' : 'sent to'} ${bulkPlural(reach.length, manyNoun)}${skipped ? ` · ${skipped} skipped` : ''}`);
       if(onSent) onSent();

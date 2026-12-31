@@ -1131,6 +1131,22 @@ function withQuotesOnDeals(people){
   const off = (perms) => perms && ['contacts', 'customers'].reduce((p, o) => { const r = p[o], q = r && r.tools && r.tools.quotes; return q ? {...p, [o]:{...r, tools:{...r.tools, quotes:{...q, create:{...(q.create || {}), on:false}}}}} : p; }, perms);
   return {...people, presets:(people.presets || []).map(p => ({...p, permissions:off(p.permissions)})), users:(people.users || []).map(u => ({...u, permissions:off(u.permissions)}))};
 }
+/* WhatsApp by role (Mohsin, 2026-12-31): sales see what was written while the client was a lead or a deal,
+   case managers what was written since they're a customer — neither the other's, on their own clients too.
+   Tools → WhatsApp off for Customers on the Sales Professional preset, for Leads and Deals on the Case
+   Manager's, with everyone on them: once (app.jsx `whatsappSides`); migrationPresets.js carries it. */
+const WHATSAPP_OFF = {'pp-sales-pro':['customers'], 'pp-case-manager':['contacts', 'deals']};
+function withWhatsAppSides(people){
+  const byName = Object.fromEntries((people.presets || []).filter(p => WHATSAPP_OFF[p.id]).map(p => [p.name, WHATSAPP_OFF[p.id]]));
+  const off = (perms, types) => perms && types.reduce((p, o) => { const r = p[o], t = r && r.tools; if(!t) return p; const cur = t.whatsapp || t.emails || {};
+    return {...p, [o]:{...r, tools:{...t, whatsapp:{create:{...(cur.create || {}), on:false}, view:{...(cur.view || {}), on:false}}}}}; }, perms);
+  return {...people, presets:(people.presets || []).map(p => WHATSAPP_OFF[p.id] ? {...p, permissions:off(p.permissions, WHATSAPP_OFF[p.id])} : p),
+    users:(people.users || []).map(u => byName[u.preset] ? {...u, permissions:off(u.permissions, byName[u.preset])} : u)};
+}
+/* A record type whose WhatsApp messages the person may see at all, and whether that reaches past their own records. */
+const whatsAppView = (object) => { const o = ACCESS.perms && ACCESS.perms[object], t = o && o.enabled && o.tools; return t && t.enabled !== false && t.whatsapp && t.whatsapp.view && t.whatsapp.view.on ? t.whatsapp.view : null; };
+const whatsAppTypeCan = (object) => !ACCESS_ON() || (recordTypeCan(object) && !!whatsAppView(object));
+const whatsAppWide = (object) => !ACCESS_ON() || (whatsAppView(object) || {scope:'own'}).scope !== 'own';
 function withProfilePresetTicks(people){
   const byName = {};
   const presets = (people.presets || []).map(p => { if(!(p.id in PROFILE_PRESET_TICKS)) return p; byName[p.name] = PROFILE_PRESET_TICKS[p.id]; return {...p, permissions:withProfileTicks(p.permissions, byName[p.name])}; });
@@ -3165,10 +3181,11 @@ function PermissionMatrixEditor({seat, perms, setPerms, readOnly}){
   const dashMaster = !!(perms.dashboardNav || {}).on;
   // My Day's ticks: {default, items} lists, as Reports'.
   const myDayList = (part, rows) => { const md = perms.myDay || {}, cur = md[part] || {default:true, items:{}};
-    return <PermissionTable flat title={part === 'kpis' ? 'KPIs' : 'Widgets'} obj={{key:`myDay-${part}`, plural:part === 'kpis' ? 'KPIs' : 'Widgets'}} idKey={`myDay-${part}`}
+    // By whose card it is: Sales, Case, General (roleWidgets.jsx rdBySide).
+    return rdBySide(rows, part === 'kpis' ? 'KPIs' : 'Widgets', part === 'kpis').map(({title, rows}) => <PermissionTable key={`${part}-${title}`} flat title={title} obj={{key:`myDay-${part}`, plural:title}} idKey={`myDay-${part}-${title}`}
       rows={rows.map(r => ({key:r.id, label:() => r.label, unscoped:true, allowed:!!md.on}))}
       value={Object.fromEntries(rows.map(r => [r.id, {on:reportOn(cur, r.id)}]))}
-      set={(id, patch)=>setPerms(p => { const m = p.myDay || {}, c = m[part] || {default:true, items:{}}; return {...p, myDay:{...m, [part]:{...c, items:{...(c.items || {}), [id]:!!patch.on}}}}; })}/>; };
+      set={(id, patch)=>setPerms(p => { const m = p.myDay || {}, c = m[part] || {default:true, items:{}}; return {...p, myDay:{...m, [part]:{...c, items:{...(c.items || {}), [id]:!!patch.on}}}}; })}/>); };
 
   const body = () => {
     if(category === 'Records' && permissionObjectOf(tab)) return (
@@ -3540,4 +3557,4 @@ function AssignPeopleModal({title, value, data, onCancel, onSave}){
   );
 }
 
-Object.assign(window, {withLeadHoldsTeam, withSalesBrandOff, mainRecordType, assignedTeamName, callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, recentlyDeletedCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});
+Object.assign(window, {withWhatsAppSides, whatsAppTypeCan, whatsAppWide, withLeadHoldsTeam, withSalesBrandOff, mainRecordType, assignedTeamName, callReviewScope, callReviewCan, CALL_REVIEW_PRESET_SCOPES, withCallReviewPresetScopes, TEMPLATE_SCOPES, templateScopeTabs, inTemplateScope, adminFlag, ratesCan, commissionCan, adsCan, navOwnCan, navBranchCan, brandCan, settingsHistoryCan, recentlyDeletedCan, importHistoryAllCan, teamsCan, presetsCan, notifPresetCan, goalEditCan, userTeamChangeCan, seatChangeCan, inviteCan, importCan, exportCan, actsOnUser, ADMIN_CRUD, dashNavCan, myDayNavCan, myDayKpiCan, myDayWidgetCan, WORKFLOW_SECTIONS, workflowRowFor, workflowById, workflowAppliesOptions, appliesToAllowed, importExportCan, reportOn, SPRING_PLACES, springCan, formCan, formsAny, reportActionCan, reportCan, reportsAny, withTeamViewTools, withToolAssociated, accessAs, permsOfUser, userAdminCan, userPropEditCan, userPropEditAny, userPropKeys, renameUser, PROFILE_PRESET_TICKS, withProfilePresetTicks, UtTab, PermissionsDrawerFrame, teamScope, PERSONAS, MOCK_PERSONAS_VERSION, withMockPersonas, personaRecords, DASHBOARD_LEVELS, dashboardOn, dashboardCan, PRESET_DEFAULTS_VERSION, withPresetDefaults, permissionsWithin, assignmentEmpty, assignedUserIds, assignmentLabel, AssignPeopleFields, AssignPeopleModal, countLink, iconBtn, UserEditPanel, saveUserProfileIn, nameFromEmail, memberFromSession, withSessionMember, EMPTY_PEOPLE_DATA, RecordAccessCtx, useRecordAccess, normalizePermissions, setAccessContext, accessUser, toolCan, visibleActivities, activityCan, canAdd, PERMISSION_TOOLS, EditPresetDrawer, PermissionMatrixEditor, UsersTeamsSettings, UsersModule, SeatsModule, TeamsModule, PresetsModule, RecordViewsModule, SAMPLE_USERS, SAMPLE_PEOPLE_DATA, EditPermissionsDrawer});

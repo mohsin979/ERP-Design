@@ -112,13 +112,25 @@ Each tool has **Create · View · Edit · Delete**, each with a Type and Life. C
 | Call Logs | log a call | see calls | edit a log | delete |
 | Meetings | schedule / log | see | edit, reschedule | delete |
 | **Emails** | send, bulk Email, Enroll in Email Sequence | see | a scheduled email or an email log | delete |
-| **WhatsApp** (none saved: as their Emails) | send, start a chat | see the messages on that record; a part of a chat they may not view says only how many messages it has | none | none |
+| **WhatsApp** (none saved: as their Emails) | send, start a chat | see the messages written while the client was at that record type. Without it: no such step in the chat's journey, no WhatsApp tab on those records | none | none |
 | Notes | add a note, reply to a note | see | edit | delete |
 | Tasks | add | see | edit, move | delete |
 | Files | upload | see | edit its details | delete |
 | Quotes | create | see | edit, **send, send again** (Sign as Consultant is no permission: only the quote's consultant — whoever made the quote —, once the client has signed) | delete |
 | Invoices | — (an installment's or subscription's is sent on its invoice issue date; the deposit's and a one-time payment's is made when the payment is confirmed) | see | — (never changed once issued) | delete an archived invoice |
 | Documents | create | see | edit, **send, mark as signed** | delete |
+
+**Dashboard and My Day by role.** Every KPI and widget is a Sales, a Case or a General card, and the editor lists them in those groups. The Case Manager holds the Case and General ones at the Personal level only, the Head CM at every level. Neither holds a cash, deal or lead card, and a card added later starts off for them. Every card's rule is in docs/dashboard-logic.md.
+
+**WhatsApp by role.** A client writes to one number, and each message is on the record they had reached: the lead, then the deal, then the customer. So View on Leads, Deals and Customers decides which part of a chat a person sees.
+
+| Preset | Leads | Deals | Customers |
+|---|---|---|---|
+| Sales Professional | as their Emails | as their Emails | **off** (View and Create), on their own customers too |
+| Case Manager | **off** | **off** | as their Emails |
+| Every other preset | as their Emails | as their Emails | as their Emails |
+
+Searching the points of contact needs a View wider than Their on that record type.
 
 Rules:
 - **Tools pages** (Tools → Calls, Emails …) show when that tool's View is on for some record type. They list only items on records the person may view *and* whose tool View covers them.

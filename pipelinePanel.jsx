@@ -93,11 +93,12 @@ function PipelinePanel({data, setData, pipelineId, deals = [], onClose, onStub, 
     // so nothing is cropped on the right); fillWidth stretches them to its width.
     {key:'name', label:'Stage Name', width:150},
     {key:'stageType', label:'Stage Type', width:96},
+    ...(hasLimits(pipeline) ? [{key:'limit', label:'Time Limit', width:100}] : []),
     ...(countsDeals ? [{key:'records', label:objName, width:64}] : []),
     // Workflows only where the pipeline's Object supports them (Deals); Contacts' pipelines have none.
     ...(showsWorkflows ? [{key:'workflows', label:'Workflows', width:140}] : []),
   ];
-  const rows = pipeline.stages.map(st => ({id:st.id, name:st.label, stageType:stageTypeLabel(stageTypeOf(st)), records: countsDeals ? String(dealsIn(st.id)) : '', stage:st,
+  const rows = pipeline.stages.map(st => ({id:st.id, name:st.label, stageType:stageTypeLabel(stageTypeOf(st)), limit:stageLimit(st) ? limitText(stageLimit(st)) : '', records: countsDeals ? String(dealsIn(st.id)) : '', stage:st,
     stageWorkflows: workflows.filter(w => stageOfWorkflow(w) === st.id)}));
   const schema = {
     properties:columns, filterProps:[], selectValues:{}, noun:'stage', searchKeys:['name'], selectable:false, boards:false,
@@ -245,12 +246,22 @@ const pipelineMenuItems = (pipeline, deals, onEdit, noun = typeNoun('deals', 'de
    property-driven pipeline's stage names are its property's values: only their types change here.
    Every pipeline's stages move up and down here (2026-11-30); a property-driven one's property
    options take the same order. */
+/* Time Limit (2026-12-31, Mohsin): on customers' pipelines, each open stage may say how many days a case may stay in it. */
+const hasLimits = (pipeline) => pipeline.objectId === 'customers', limitText = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+function StageLimitInput({value, onChange, off, label}){
+  return <div style={{position:'relative', width:104, flexShrink:0}}>
+    <input value={off ? '' : value} disabled={off} inputMode="numeric" aria-label={label} placeholder={off ? '' : 'No limit'} onChange={e=>onChange(e.target.value.replace(/\D/g, '').slice(0, 4))}
+      style={{...fieldInput, paddingRight:44, ...(off ? {background:T.headerBg} : {})}}/>
+    {!off && value !== '' && <span aria-hidden="true" style={{position:'absolute', right:12, top:0, bottom:0, display:'flex', alignItems:'center', fontSize:12.5, color:T.attioMuted, pointerEvents:'none'}}>days</span>}
+  </div>;
+}
 // `taken`: the other pipelines' names for the same Record (lower case) — a name is used once, as New Pipeline requires.
 function EditPipelineModal({pipeline, setData, onClose, taken = []}){
   const [label, setLabel] = React.useState(pipeline.label);
   const [names, setNames] = React.useState(() => Object.fromEntries(pipeline.stages.map(s => [s.id, s.label])));
   const [types, setTypes] = React.useState(() => Object.fromEntries(pipeline.stages.map(s => [s.id, stageTypeOf(s)])));
-  const ownNames = pipeline.source === 'record';
+  const ownNames = pipeline.source === 'record', timed = hasLimits(pipeline);
+  const [limits, setLimits] = React.useState(() => Object.fromEntries(pipeline.stages.map(s => [s.id, stageLimit(s) ? String(stageLimit(s)) : ''])));
   // The stages' order, moved with the arrows (2026-11-30: every pipeline; a property-based one's options take it too).
   const [order, setOrder] = React.useState(() => pipeline.stages.map(s => s.id));
   const ordered = order.map(id => pipeline.stages.find(s => s.id === id)).filter(Boolean);
@@ -263,7 +274,7 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
     setData(d => {
       const pl = d.pipelines.find(p => p.id === pipeline.id); if(!pl) return d;
       const stages = [...order.map(id => pl.stages.find(s => s.id === id)).filter(Boolean), ...pl.stages.filter(s => !order.includes(s.id))]
-        .map(s => ({...withStageType(s), ...(ownNames ? {label:(names[s.id] || s.label).trim()} : {}), type:types[s.id] || 'open'}));
+        .map(s => ({...withStageType(s), ...(ownNames ? {label:(names[s.id] || s.label).trim()} : {}), type:types[s.id] || 'open', ...(timed ? {limitDays:(types[s.id] || 'open') === 'open' ? Number(limits[s.id]) || null : null} : {})}));
       const values = stages.map(st => String(st.value != null ? st.value : st.label || '').trim());
       const properties = pl.source !== 'property' ? d.properties : (d.properties || []).map(p => p.objectId !== pl.objectId || p.key !== pl.propertyKey ? p
         : {...p, options:[...values.filter(v => (p.options || []).some(o => String(o).trim() === v)), ...(p.options || []).filter(o => !values.includes(String(o).trim()))]});
@@ -273,7 +284,7 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
   };
   // A side panel, as Add Pipeline (labels beside the fields).
   return (
-    <CreatePanelFrame title="Edit Pipeline" onClose={onClose} zIndex={110} actions={<>
+    <CreatePanelFrame title="Edit Pipeline" onClose={onClose} zIndex={110} width={timed ? panelWidth(760) : PANEL_FORM} actions={<>
       <StSecondary label="Cancel" onClick={onClose}/>
       <StCta label="Save Changes" disabled={!ok} onClick={()=>ok && save()}/>
     </>}>
@@ -287,6 +298,8 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
         <div style={{display:'flex', alignItems:'baseline'}}>
           <span style={{flex:1}}/>
           <span style={{...fieldLabel, width:130, flexShrink:0}}>Stage Type</span>
+          {timed && <span style={{...fieldLabel, width:104, marginLeft:10, flexShrink:0}}>Time Limit</span>}
+          <span style={{width: timed ? 62 : 0, flexShrink:0}}/>
         </div>
         {/* Plain rows, in pipeline order. */}
         <div style={{display:'flex', flexDirection:'column', gap:8}}>
@@ -296,6 +309,7 @@ function EditPipelineModal({pipeline, setData, onClose, taken = []}){
               <input value={names[s.id]} disabled={!ownNames} onChange={e=>setNames(m => ({...m, [s.id]:e.target.value}))}
                 style={{...fieldInput, ...(ownNames ? {} : {background:T.headerBg, color:T.attioMuted})}}/>
               <div style={{width:130, flexShrink:0}}><StageTypeSelect value={types[s.id]} onChange={v=>setTypes(m => ({...m, [s.id]:v}))}/></div>
+              {timed && <StageLimitInput value={limits[s.id] || ''} off={types[s.id] !== 'open'} label={`Time limit of ${s.label}, in days`} onChange={v=>setLimits(m => ({...m, [s.id]:v}))}/>}
               {[['arrowUp', 'Move up', -1, i === 0], ['arrowDown', 'Move down', 1, i === ordered.length - 1]].map(([icon, title, dir, off]) => (
                 <button key={icon} type="button" title={title} aria-label={`${title}: ${s.label}`} disabled={off} onClick={()=>move(i, dir)}
                   style={{border:'none', background:'transparent', cursor: off ? 'default' : 'pointer', display:'flex', padding:4, opacity: off ? .35 : 1, flexShrink:0}}>

@@ -92,6 +92,9 @@ const CLOSED_STAGE_TYPES = ['won', 'lost', 'undecided'];
 const legacyOutcomeType = (label) => /\b(won|granted)\b/i.test(label || '') ? 'won' : /\b(lost|denied)\b/i.test(label || '') ? 'lost' : 'undecided';
 const stageTypeOf = (stage) => !stage ? 'open' : STAGE_TYPES.some(t => t.id === stage.type) ? stage.type : stage.outcome ? legacyOutcomeType(stage.label) : 'open';
 const isClosedStage = (stage) => CLOSED_STAGE_TYPES.includes(stageTypeOf(stage));
+/* A stage's Time Limit (2026-12-31; Edit Pipeline, customers' pipelines): the days a case may stay in it, a whole
+   number from 1; none set: null. Read by Cases On Time, Cases Late and My Cases. */
+const stageLimit = (stage) => { const n = Math.floor(Number(stage && stage.limitDays)); return n > 0 && !isClosedStage(stage) ? n : null; };
 const stageTypeLabel = (type) => (STAGE_TYPES.find(t => t.id === type) || STAGE_TYPES[0]).label;
 // A stage saved in the new shape: its type set, the old checkbox gone.
 const withStageType = (stage) => { const {outcome, ...rest} = stage; return {...rest, type:stageTypeOf(stage)}; };
@@ -872,7 +875,7 @@ function useListPipeline({mode, setMode, pipelineId, setPipelineId, pipelines, r
 Object.assign(window, {RECORD_SEARCH_KEYS, boardSearchText, boardOrder, REMOVED_CONTACT_STAGES, LEAD_STAGE_VALUES, withoutRemovedStage, 
   CONTACT_TYPE_STAGES, PIPELINES, pipelineById, setContactPipelines, stageIdOf, withStage,
   setObjectNames, typePlural, typeSingular, typeNoun, workspaceHasType, profileHolderId,
-  setOwnerLabels, ownerLabel, setProfileHolders, STATUS_TONES, columnTone, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
+  setOwnerLabels, ownerLabel, setProfileHolders, STATUS_TONES, columnTone, StageDot, StageName, stageTypeNamed, STAGE_TYPES, CLOSED_STAGE_TYPES, stageTypeOf, isClosedStage, stageLimit, stageTypeLabel, withStageType, setStagePipelines, recordStageType, pipelineValueText, 
   lostStageMove, LostReasonModal, askLostReason, withLostReason,
   ContactBoard, PipelineButton, useListPipeline, toolbarDropdownBtn, ContactName, ContactCard, COLUMN_BG,
 });

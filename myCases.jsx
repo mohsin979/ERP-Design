@@ -1,6 +1,6 @@
 /* HOF Pulse ERP — My Cases (defined 2026-12-23, Mohsin): the case manager's widget on My Day
    (myDay.jsx), 2 columns wide beside the Time Clock — "a clear-cut info about to-dos", then the cases
-   that need them. A case is a customer they own whose stage is still open. Two tabs, each with its count:
+   that need them. A case is an active customer they own: an open stage, Status Active. Two tabs, each with its count:
 
      To-Dos          — every open task assigned to them, in groups:
                          Overdue      red: the time or the day has passed; how late; the longest first;
@@ -18,19 +18,19 @@
                          reply     the client's last email has had no answer since            → Reply
                          contact   nobody has been in touch since the case opened             → Call
                          sign      a document sent 3 days ago or more, still not signed       → Send Reminder
-                         stuck     longer in its stage than other cases usually are           → Open Case
+                         stuck     longer in its stage than the stage's Time Limit            → Open Case
                          quiet     no call, email or meeting with the client for 14 days      → Draft Update (Spring)
                          answers   answers missing in their Customer Profile                  → Ask Client
-   Stuck is measured against the same stage of the same pipeline: the middle of how long the other cases
-   have been (or were) in it, at least three of them; stuck is a quarter longer than that and two weeks
-   or more. Not here, because nothing in the CRM holds them: a document checklist, legal deadlines.
+   Stuck is over the stage's own Time Limit (2026-12-31 — Settings → Pipelines; it was measured against
+   other cases, which let a slow stage hide its own delays); a stage with no limit is never late. Contact
+   is one to one: a bulk, sequence or workflow email isn't (activities.jsx emailMass). Not here, because nothing in the CRM holds them: a document checklist, legal deadlines.
 
    Who has it: Edit Permissions → My Day → Widgets → My Cases — off unless ticked (usersTeams.jsx
    withDashNav); the Case Manager preset has it, with My Day on and the sales widgets off (Work Trail,
    My Day, Commission, No Response, My Deal Won / Lost — `withCaseManagerMyDay`). Whoever has it opens
    the CRM on My Day (nav.jsx crmDefaultPage). The drafts are Spring's, mocked from the record's values. */
 
-const MY_CASES_SIGN_DAYS = 3, MY_CASES_QUIET_DAYS = 14, MY_CASES_STUCK_DAYS = 14, MY_CASES_STUCK_OVER = 1.25, MY_CASES_UNDO_MS = 3000;
+const MY_CASES_SIGN_DAYS = 3, MY_CASES_QUIET_DAYS = 14, MY_CASES_UNDO_MS = 3000;
 const MY_CASES_GROUPS = [{id:'overdue', label:'Overdue', dot:'#D92D20', tone:'#D92D20'}, {id:'today', label:'Due Today', dot:'#F79009', tone:'#B54708'},
   {id:'going', label:'In Progress', dot:'#2B6DF1'}, {id:'later', label:'Not Started', dot:'#A4A4A9'}];
 const MY_CASES_REASONS = ['reply', 'contact', 'sign', 'stuck', 'quiet', 'answers'];
@@ -59,20 +59,11 @@ function myCasesToDos(hub, me, now, held = {}){
 }
 
 /* ── Needs Attention ── */
-// How long the cases of a pipeline's stage have been in it, now or before (their stage changes): {"<pipeline>|<stage>": [{id, days}]}.
-function myCasesStays(hub, now){
-  const out = {}, add = (r, stage, ms) => { if(ms > 0) (out[`${r.pipeline}|${stage}`] = out[`${r.pipeline}|${stage}`] || []).push({id:r.id, days:ms / MYDAY_DAY}); };
-  ((hub.records || {}).customers || []).forEach(r => {
-    if(r.stageEnteredAt) add(r, r.stage, now - new Date(r.stageEnteredAt).getTime());
-    const moves = (((hub.activities || {}).customers || {})[r.id] || []).filter(a => a.type === 'stageChange' && a.from && a.from.stage && a.to && a.to.stage).sort((a, b) => myCasesTime(a) - myCasesTime(b));
-    moves.forEach((m, i) => { const before = moves[i - 1]; if(before && before.to.stage === m.from.stage && m.from.pipeline === r.pipeline) add(r, m.from.stage, myCasesTime(m) - myCasesTime(before)); });
-  });
-  return out;
-}
-function myCasesUsualStay(stays, r){
-  const others = (stays[`${r.pipeline}|${r.stage}`] || []).filter(x => !sameId(x.id, r.id)).map(x => x.days).sort((a, b) => a - b);
-  return others.length >= 3 ? others[Math.floor((others.length - 1) / 2)] : null;
-}
+/* A case being worked on (2026-12-31): a customer in an open stage whose Status is Active. On Hold, Closed and no
+   Status are not. The one rule every case card and list reads. */
+const caseIsActive = (r) => (recordStageType('customers', r) || 'open') === 'open' && r.status === 'Active';
+// The days its stage allows (Settings → Pipelines → Time Limit), or null.
+const caseLimit = (hub, r) => { const pl = (hub.data.pipelines || []).find(p => p.id === r.pipeline); return stageLimit(pl && pl.stages.find(x => x.id === r.stage)); };
 // Where a case stands in its pipeline: {label, at, of} — of the stages still open, in order.
 function myCasesStage(hub, r){
   const pl = (hub.data.pipelines || []).find(p => p.id === r.pipeline), open = pl ? orderedStages(pl).filter(s => !isClosedStage(s)) : [];
@@ -87,11 +78,11 @@ function myCasesMissing(hub, profiles, r){
   return pfVisibleFields(form, values).filter(f => { const v = values[f.id]; return !MY_CASES_CALCULATED(f) && profilePropViewCan(formId, f.id) && (v == null || v === '' || (Array.isArray(v) && !v.length)); }).map(f => f.label);
 }
 function myCasesAttention(hub, me, profiles, now){
-  const stays = myCasesStays(hub, now), days = (t) => Math.floor((now - t) / MYDAY_DAY);
-  const rows = ((hub.records || {}).customers || []).filter(r => r.owner === me.id && (recordStageType('customers', r) || 'open') === 'open').map(r => {
+  const days = (t) => Math.floor((now - t) / MYDAY_DAY);
+  const rows = ((hub.records || {}).customers || []).filter(r => r.owner === me.id && caseIsActive(r)).map(r => {
     const acts = (((hub.activities || {}).customers || {})[r.id] || []).filter(a => myCasesTime(a) && myCasesTime(a) <= now), touch = latestTouch(acts), touched = touch ? myCasesTime(touch) : 0;
     const row = (reason, x) => ({key:`${r.id}`, record:r, reason, stage:myCasesStage(hub, r), ...x});
-    const mail = acts.filter(a => a.type === 'email' && a.direction === 'received').sort((a, b) => myCasesTime(b) - myCasesTime(a))[0];
+    const mail = acts.filter(emailFromClient).sort((a, b) => myCasesTime(b) - myCasesTime(a))[0];
     if(mail && myCasesTime(mail) > touched){ const ms = now - myCasesTime(mail);
       return row('reply', {lead:'Waiting for your reply', sub:ms < MYDAY_DAY ? myDaySpan(Math.max(60000, ms)) : myCasesDays(days(myCasesTime(mail))), weight:ms, email:mail}); }
     if(!touched){ const opened = new Date(r.createdAt || r.created || r.customerSince).getTime() || now, d = Math.max(0, days(opened));
@@ -99,8 +90,8 @@ function myCasesAttention(hub, me, profiles, now){
     const doc = (hub.documents || []).filter(d => d.object === 'customers' && sameId(d.recordId, r.id) && d.status === 'sent' && d.sentAt && days(new Date(d.sentAt).getTime()) >= MY_CASES_SIGN_DAYS && documentSigners(d).some(s => !s.signedAt) && toolCan('customers', r, 'documents', 'view'))
       .sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt))[0];
     if(doc) return row('sign', {lead:`${doc.title} not signed`, sub:`Sent ${myCasesDays(days(new Date(doc.sentAt).getTime()))} ago`, weight:now - new Date(doc.sentAt).getTime(), doc});
-    const here = r.stageEnteredAt ? (now - new Date(r.stageEnteredAt).getTime()) / MYDAY_DAY : 0, usual = here >= MY_CASES_STUCK_DAYS ? myCasesUsualStay(stays, r) : null;
-    if(usual && here > usual * MY_CASES_STUCK_OVER) return row('stuck', {lead:`${myCasesDays(Math.floor(here))} in this stage`, sub:`Usually ${myCasesDays(Math.max(1, Math.round(usual)))}`, weight:here - usual});
+    const here = r.stageEnteredAt ? (now - new Date(r.stageEnteredAt).getTime()) / MYDAY_DAY : 0, limit = caseLimit(hub, r);
+    if(limit && Math.floor(here) > limit) return row('stuck', {lead:`${myCasesDays(Math.floor(here))} in this stage`, sub:`Limit ${myCasesDays(limit)}`, weight:here - limit});
     if(days(touched) >= MY_CASES_QUIET_DAYS) return row('quiet', {lead:`No update for ${myCasesDays(days(touched))}`, sub:'', weight:now - touched});
     const missing = myCasesMissing(hub, profiles, r);
     return missing.length ? row('answers', {lead:`${missing.length} ${missing.length === 1 ? 'answer' : 'answers'} missing`, sub:'Customer Profile', weight:missing.length, missing}) : null;
@@ -279,4 +270,4 @@ function myCasesSamples({newId, now = Date.now(), docNumber}){
   return out;
 }
 
-Object.assign(window, {MyCasesWidget, myCasesToDos, myCasesAttention, myCasesDraft, myCasesSamples, withCaseManagerMyDay, CASE_MANAGER_MY_DAY});
+Object.assign(window, {caseIsActive, caseLimit, MyCasesWidget, myCasesToDos, myCasesAttention, myCasesDraft, myCasesSamples, withCaseManagerMyDay, CASE_MANAGER_MY_DAY});

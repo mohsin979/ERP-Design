@@ -44,13 +44,15 @@ function associatedRecords(hub, object, record){
    2026-11-19 — his "lifetime activity", worded by us), shown only when the record has related records; it opens
    every step the record has, Lead → Deal → Customer, with an × at the right that folds it back
    (to the record's own activity if another step was picked). Every record starts folded. */
-function RecordJourney({hub, object, record, active, onSelect}){
-  const assoc = associatedRecords(hub, object, record);
+/* `recordsAt` (WhatsApp, 2026-12-31): the records at a step, in place of the associated ones — only those whose
+   messages the person may see, so with one step left there is no journey. It stays open while another step is shown. */
+function RecordJourney({hub, object, record, active, onSelect, recordsAt}){
+  const assoc = recordsAt ? null : associatedRecords(hub, object, record);
   const steps = ACTIVITY_FEED_OBJECTS.filter(workspaceHasType).map(o => {
-    const recs = o === object ? [record] : (assoc[o] || []);
+    const recs = recordsAt ? recordsAt(o) : o === object ? [record] : (assoc[o] || []);
     return {o, recs, label: recs.length > 1 ? `${typePlural(o, o.charAt(0).toUpperCase() + o.slice(1))} (${recs.length})` : HUB_NOUN[o]};
   }).filter(x => x.recs.length);
-  const [open, setOpen] = React.useState(false);
+  const [opened, setOpen] = React.useState(false), open = opened || (!!recordsAt && active !== object);
   React.useEffect(() => { setOpen(false); }, [object, record && record.id]);
   if(steps.length < 2) return null;
   const fold = () => { setOpen(false); if(active !== object) onSelect(object); };

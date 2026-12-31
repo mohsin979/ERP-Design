@@ -115,8 +115,8 @@ function dashBusinessData({deals = [], customers = [], contacts = [], accounting
     let lastOut = null;
     [...((activities.deals || {})[d.id] || [])].sort((a, b) => dashTime(a.at) - dashTime(b.at)).forEach(a => {
       const t = dashTime(a.at);
-      const out = (a.type === 'email' && a.direction === 'sent' && !emailInternal(a)) || (a.type === 'call' && a.direction === 'outbound');
-      const reply = (a.type === 'email' && a.direction === 'received') || (a.type === 'call' && a.direction === 'inbound');
+      const out = (a.type === 'email' && a.direction === 'sent' && !emailInternal(a) && !emailMass(a)) || (a.type === 'call' && a.direction === 'outbound');
+      const reply = emailFromClient(a) || (a.type === 'call' && a.direction === 'inbound');
       if(reply && lastOut != null && t > lastOut && t - lastOut < 14 * DASH_DAY){ p.ev.responses.push({at:t, hours:(t - lastOut) / 36e5}); lastOut = null; }
       if(out) lastOut = t;
     });
@@ -317,7 +317,10 @@ const DASH_KPI_DEFS = [
   ...['contacts', 'deals', 'customers'].map(o => ({id:`winRate:${o}`, object:o, group:'Conversion', get label(){ return `Total ${typeSingular(o, DASH_RECORD_ONE[o])} Win Rate`; }, icon:'gauge', kind:'percent',
     get hint(){ return `${DASH_RECORD_NOUN[o]} won ÷ ${DASH_RECORD_NOUN[o].toLowerCase()} closed in the period`; }, read:(ctx) => dashWinRate(dashStage(ctx, o)), sub:() => 'Won ÷ Closed'})),
   ...['contacts', 'deals', 'customers'].map(o => ({id:`open:${o}`, object:o, group:'Record Volume', get label(){ return `Total Open ${typePlural(o, DASH_RECORD_NOUN[o])}`; }, icon:o, kind:'count',
-    get hint(){ return `${DASH_RECORD_NOUN[o]} in an Open stage now`; }, read:(ctx) => dashStage(ctx, o).open, sub:() => 'In an Open stage'})),
+    get hint(){ return o === 'customers' ? `${DASH_RECORD_NOUN[o]} in an Open stage whose Status is Active` : `${DASH_RECORD_NOUN[o]} in an Open stage now`; }, read:(ctx) => o === 'customers' && ctx.rd ? rdRun(ctx.rd, 'open', {o}).n : dashStage(ctx, o).open,
+    // An open customer is an Active one (myCases.jsx caseIsActive): the others in an open stage are named, not counted.
+    sub:(ctx) => { if(o !== 'customers' || !ctx.rd) return 'In an Open stage'; const l = rdRecords(ctx.rd, o).filter(x => x.stageType === 'open' && !caseIsActive(x.rec)), hold = l.filter(x => x.rec.status === 'On Hold').length, none = l.filter(x => !x.rec.status).length;
+      return [hold ? `${rdNum(hold)} on hold` : '', none ? `${rdNum(none)} no status` : ''].filter(Boolean).join(' · ') || 'Active'; }})),
   ...['contacts', 'deals', 'customers'].map(o => ({id:`closed:${o}`, object:o, group:'Record Volume', get label(){ return `Total Closed ${typePlural(o, DASH_RECORD_NOUN[o])}`; }, icon:o, kind:'count',
     get hint(){ return `${DASH_RECORD_NOUN[o]} that reached a Won, Lost or Undecided stage in the period`; }, read:(ctx) => dashStage(ctx, o).closed,
     sub:(ctx) => { const k = dashStage(ctx, o); return `W ${k.won} / L ${k.lost} / U ${k.undecided}`; }})),
@@ -330,8 +333,37 @@ const DASH_KPI_DEFS = [
   {id:'invoiceToCash', group:'Business Performance', label:'Invoice to Cash', icon:'coins', kind:'hours', accounting:true, hint:'Average time from an installment invoiced to it paid',
     read:(ctx) => companyVelocity(ctx.data, ctx.range).invoiceToCash, sub:() => 'Invoiced to paid'},
 ];
+/* ── Against the period before ── (2026-12-31) a KPI of a period says how it moved: this month against last
+   month's same days, this week against last week's, today against yesterday, picked dates against as many
+   days before them. Money due (Cash Forecasted) compares the whole of both. What is counted as it stands now
+   (open, late, overdue) has no before: nothing is kept of it. */
+const DASH_VS_IDS = /^(received|invoiced|forecast|winRate:|closed:|contactToDeal|dealToCustomer|response|invoiceToCash)/;
+function dashPrevRange(filter, range, now = Date.now(), whole = false){
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0); const day = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
+  const days = Math.round((range[1] - range[0]) / DASH_DAY), gone = whole ? days : Math.max(1, Math.min(days, Math.round((day(d0.getTime(), 1) - range[0]) / DASH_DAY)));
+  if(filter && filter.id === 'month'){ const a = new Date(range[0]), from = new Date(a.getFullYear(), a.getMonth() - 1, 1).getTime(); return [from, whole || gone >= days ? range[0] : Math.min(range[0], day(from, gone))]; }
+  const from = day(range[0], -days); return [from, day(from, gone)];
+}
+const DASH_VS_NAMES = {today:'yesterday', week:'last week', month:'last month'};
+// `kind`: percent moves by points, the rest by percent. Nothing on both sides: nothing said.
+function DashVs({now, was, kind, prev, inline}){
+  if(!prev || was == null || now == null || (!now && !was)) return null;
+  const name = DASH_VS_NAMES[prev.id] || 'the days before', pts = kind === 'percent', d = pts ? now - was : was ? Math.round((now - was) / Math.abs(was) * 100) : null;
+  const span = prev.range[1] - prev.range[0] > DASH_DAY * 1.5 ? `${dashDayName(prev.range[0])} to ${dashDayName(prev.range[1] - 1)}` : dashDayName(prev.range[0]);
+  const shown = kind === 'money' ? `${defaultCurrency()} ${Math.round(was).toLocaleString('en-US')}` : pts ? `${was}%` : kind === 'hours' ? fmtHours(was) : Math.round(was).toLocaleString('en-US');
+  return <span data-tip={`${span}: ${shown}`} data-dash-vs="" style={{fontSize:12.5, color:'inherit', opacity:.78, whiteSpace:'nowrap', fontVariantNumeric:'tabular-nums', ...(inline ? {} : {display:'block'})}}>
+    {d == null ? `None ${name}` : !d ? `Same as ${name}` : `${d > 0 ? '↑' : '↓'} ${Math.abs(d).toLocaleString('en-US')}${pts ? ' points' : '%'} on ${name}`}</span>;
+}
+const dashDayName = (t) => new Date(t).toLocaleDateString('en-US', {month:'short', day:'numeric'});
+// A KPI's own: read again over the period before.
+function DashKpiVs({def, ctx, now, inline}){
+  const prev = ctx.prev && DASH_VS_IDS.test(def.id) ? def.id === 'forecast' ? ctx.prev.whole : ctx.prev : null; if(!prev) return null;
+  return <DashVs now={now} was={def.read({...ctx, range:prev.range, rd:prev.rd})} kind={def.kind} prev={prev} inline={inline}/>;
+}
 const dashKpiDef = (id) => DASH_KPI_DEFS.find(k => k.id === id) || null;
 // What the viewer may see: accounting KPIs need View Payment Terms.
+// The cash graph: only for someone who may have one of its lines at some level.
+const dashGraphCan = () => accountingViewAny() && DASH_KPIS.some(k => DASH_LEVELS_WIDE.some(l => dashboardCan(l, k.key)));
 const dashKpiVisible = (k) => !!k && (!k.accounting || accountingViewAny()) && (!k.object || !Object.keys(OBJECT_NAMES).length || k.object in OBJECT_NAMES);
 const DASH_KPI_MAX_OTHERS = 4;
 // The workspace has the KPI's record type (HOF Partners has no Contacts).
@@ -498,11 +530,13 @@ function DashKpiRow({items, replay, arrange}){
           <div style={{display:'flex', alignItems:'baseline', gap:10, flexWrap:'wrap', margin:'10px 0 16px', fontSize:14, ...(parts.body ? {} : {marginTop:'auto', marginBottom:0})}}>
             {open ? <button type="button" className="rd-text" onClick={open} aria-label={dashLabel(t, ctx.level)}>{figure}</button> : figure}
             {parts.unit !== undefined ? parts.unit : <span>{sub}</span>}
+            <DashKpiVs def={t} ctx={ctx} now={v} inline/>
           </div>
           {parts.body && <div style={{marginTop:'auto', display:'flex', flexDirection:'column', minWidth:0}}>{parts.body}</div>}
         </> : <div style={{marginTop:'auto', paddingTop:16, display:'flex', alignItems:'baseline', gap:8, minWidth:0}}>
           {figure}<span style={{fontSize:12.5, color:'#4B4D58', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{sub}</span>
         </div>}
+        {!hero && <div style={{color:'#4B4D58', marginTop:4}}><DashKpiVs def={t} ctx={ctx} now={v}/></div>}
       </div>
     );
   };
@@ -1035,8 +1069,9 @@ const dashWidgetVisible = (w) => !!w && (!w.can || w.can());
 const dashColumns = (n) => `${n} column${n === 1 ? '' : 's'}`;
 // Edit Permissions → Dashboard (usersTeams.jsx): the KPIs and widgets offered at a level.
 const dashPermissionRows = (level) => [
-  {title:'KPIs', rows:DASH_KPI_DEFS.filter(k => dashLevelsOf(k).includes(level) && dashKpiHere(k)).map(k => ({id:k.id, label:dashLabel(k, level)}))},
-  {title:'Widgets', rows:DASH_WIDGET_DEFS.filter(w => dashLevelsOf(w).includes(level)).map(w => ({id:w.id, label:dashLabel(w, level)}))}];
+  // By whose card it is: Sales, Case, General (roleWidgets.jsx rdBySide).
+  ...rdBySide(DASH_KPI_DEFS.filter(k => dashLevelsOf(k).includes(level) && dashKpiHere(k)).map(k => ({id:k.id, label:dashLabel(k, level)})), 'KPIs', true),
+  ...rdBySide(DASH_WIDGET_DEFS.filter(w => dashLevelsOf(w).includes(level)).map(w => ({id:w.id, label:dashLabel(w, level)})), 'Widgets')];
 
 /* ── Configuration ── what a dashboard shows and in what order: {prominent, kpis (the others, in
    order), widgets:[{id, hidden}] (in order)} — each entry a slot ("<level>/<id>"). Each person
@@ -1555,7 +1590,10 @@ function DashboardPage({part, preview}){
   // Each level's lists (roleDashboards.jsx), kept while nothing they read changes.
   const ix = hub ? rdIndex(hub) : null, seenViolations = violations.map(v => v.id).join();
   const rd = React.useMemo(() => ix ? Object.fromEntries(DASH_LEVEL_IDS.map(l => [l, rdContext({hub, settings:hub.data, users, violations, range, rangeId:filter.id, filter}, scopes[l])])) : {}, [ix, scopes, seenViolations, range.join('-'), filter.id, hub && hub.data]);
-  const ctxOf = (level) => ({...pageCtx, ...scopes[level], rd:rd[level]});
+  // …and the same lists over the period before (dashPrevRange), read only where a card compares.
+  const prev = React.useMemo(() => { if(!ix) return {}; const make = (whole) => { const r = dashPrevRange(filter, range, ix.now, whole), rds = {}; return (l) => ({id:filter.id, range:r, get rd(){ return rds[l] || (rds[l] = rdContext({hub, settings:hub.data, users, violations, range:r, rangeId:'', filter:{id:'custom', from:ymdOf(new Date(r[0])), to:ymdOf(new Date(r[1] - 1))}}, scopes[l])); }}); };
+    const part = make(false), all = make(true); return Object.fromEntries(DASH_LEVEL_IDS.map(l => [l, Object.assign(part(l), {whole:all(l)})])); }, [ix, scopes, range.join('-'), filter.id, hub && hub.data]);
+  const ctxOf = (level) => ({...pageCtx, ...scopes[level], rd:rd[level], prev:prev[level]});
   const lead = config.prominent ? dashSlotOf(config.prominent).level : dashOfferLevels(offer.widgets)[0] || 'personal';
   const kpiItems = [config.prominent, ...config.kpis].filter(Boolean).map(key => { const sl = dashSlotOf(key), def = dashKpiDef(sl.id);
     return dashKpiVisible(def) ? {key, def, ctx:ctxOf(sl.level)} : null; }).filter(Boolean);
@@ -1575,9 +1613,9 @@ function DashboardPage({part, preview}){
     return <div style={{display:'flex', flexDirection:'column', gap:16}}>
       <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
         <DateFilter value={filter} onChange={setFilter}/><div style={{flex:1}}/>
-        {accountingViewAny() && <DashViewSwitch value={view} onChange={setView}/>}
+        {dashGraphCan() && <DashViewSwitch value={view} onChange={setView}/>}
       </div>
-      {view === 'graph' && accountingViewAny() ? <TrendChart data={ctxOf('personal').data} range={range} level="personal"/> : <DashKpiRow items={items} replay={range.join('-')}/>}
+      {view === 'graph' && dashGraphCan() ? <TrendChart data={ctxOf('personal').data} range={range} level="personal"/> : <DashKpiRow items={items} replay={range.join('-')}/>}
     </div>; };
   const renderDashWidget = (id) => { const def = dashWidgetDef(id); return def && dashWidgetVisible(def) ? def.render({...ctxOf('personal'), title:dashLabel(def, 'personal')}) : null; };
   // The shown widgets take the new order; hidden ones keep their places.
@@ -1623,7 +1661,7 @@ function DashboardPage({part, preview}){
             {/* All KPIs — every KPI and its value, for everyone. */}
             {!arranging && !!offer.kpis.length && <AllKpisButton onClick={()=>setAllKpisOpen(true)}/>}
             {!arranging && !preview && layoutEd.any && <ViewSettingsButton onClick={()=>layoutEd.open()}/>}
-            {accountingViewAny() && !arranging && !!kpiItems.length && <DashViewSwitch value={view} onChange={setView}/>}
+            {dashGraphCan() && !arranging && !!kpiItems.length && <DashViewSwitch value={view} onChange={setView}/>}
           </div>
           {/* Rearranging: a bar to finish (Done saves; Cancel leaves it as it was). */}
           {arranging && (
@@ -1635,7 +1673,7 @@ function DashboardPage({part, preview}){
             </div>
           )}
           {/* The Graph reads the level of the KPI pinned first. */}
-          {view === 'graph' && accountingViewAny() && !arranging && kpiItems.length ? <TrendChart data={ctxOf(lead).data} range={range} level={lead}/>
+          {view === 'graph' && dashGraphCan() && !arranging && kpiItems.length ? <TrendChart data={ctxOf(lead).data} range={range} level={lead}/>
             : <DashKpiRow items={kpiItems} replay={`${range.join('-')}|${teamId || ''}`} arrange={arrangeKpis}/>}
         </div>}
         </div>

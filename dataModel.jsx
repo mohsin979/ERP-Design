@@ -720,6 +720,9 @@ const typeSettings = (type, options, range) => ({
   options: CHOICE_TYPES.includes(propertyTypeId(type)) ? cleanOptions(options || []) : undefined,
   range: propertyTypeId(type) === 'Custom Range' ? {label:((range || {}).label || '').trim(), min:ptNumberOrNull((range || {}).min), max:ptNumberOrNull((range || {}).max)} : undefined,
 });
+/* Expiration Date (2026-12-31): a customer's Date property ticked so is watched — My Cases' side of the dashboard
+   lists what has passed or passes within 90 days (Dates Coming Up). */
+const ExpiresTick = ({on, onChange}) => <label style={{display:'flex', alignItems:'center', gap:8, fontSize:13, color:T.attioText, cursor:'pointer'}}><input type="checkbox" checked={!!on} onChange={e=>onChange(e.target.checked)}/> Expiration Date</label>;
 const cleanOptions = (options) => options.map(o => o.trim()).filter(Boolean);
 
 /* ── Shared by Settings → Records, Properties and Pipelines ── */
@@ -1355,6 +1358,7 @@ function PropertyModal({data, property, defaultObjectId, onClose, onSave, holder
   const [objectId, setObjectId] = React.useState(property ? property.objectId : (defaultObjectId || data.objects[0].id));
   const [onCreate, setOnCreate] = React.useState(property ? property.onCreate : true);
   const [mandatory, setMandatory] = React.useState(property ? property.mandatory : false);
+  const [expires, setExpires] = React.useState(!!(property && property.expires)), canExpire = type === 'Date' && objectId === 'customers' && !(property && property.auto);
   const locked = editing && property.locked;
   const l = label.trim();
   // Labels are unique within an Object; different Objects can share one ("Status").
@@ -1364,7 +1368,7 @@ function PropertyModal({data, property, defaultObjectId, onClose, onSave, holder
   const save = () => onSave({
     ...(property || {}), key: editing && property.objectId === objectId ? property.key : propertyKey(objectId, l),
     label:l, type, system:!!system, objectId, onCreate: !forUsers && onCreate, mandatory: !forUsers && onCreate && mandatory, locked:!!locked,
-    ...typeSettings(type, options, range),
+    ...typeSettings(type, options, range), expires:canExpire && expires ? true : undefined,
   });
   const colLabel = {fontSize:13, fontWeight:500, color:T.attioText, marginBottom:8, display:'block'};
   return (
@@ -1384,6 +1388,7 @@ function PropertyModal({data, property, defaultObjectId, onClose, onSave, holder
               : <FormSelect value={type} placeholder="Select property type" options={PROPERTY_TYPES} onChange={v=>v && setType(v)}/>}
           </div>
           <PropertyTypeConfig type={type} options={options} setOptions={setOptions} range={range} setRange={setRange}/>
+          {canExpire && <ExpiresTick on={expires} onChange={setExpires}/>}
         </div>
 
         {/* Right — the Object this property belongs to, and its creation settings. */}

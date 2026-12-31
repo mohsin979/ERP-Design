@@ -199,7 +199,7 @@ function myDayLists(hub, me){
     if(r && days(t) <= MYDAY_SIGNAL_DAYS && !touchedSince(actsOf(q.object, r.id), t)) signal(q.object, r, {signal:'quoteOpened', lead:'Opened your quote', sub:myDayDate(t), quote:q, at:t}); });
   [['contacts', leads], ['deals', deals.filter(openDeal)]].forEach(([object, list]) => list.forEach(rec => { const r = myRecord(object, rec.id); if(!r) return;
     const acts = actsOf(object, r.id), past = acts.filter(a => timeOf(a) && timeOf(a) <= now).sort((a, b) => timeOf(b) - timeOf(a));
-    const reply = past.find(a => a.type === 'email' && a.direction === 'received'), rt = reply ? timeOf(reply) : 0;
+    const reply = past.find(emailFromClient), rt = reply ? timeOf(reply) : 0;
     const before = rt ? Math.max(0, ...past.filter(a => timeOf(a) < rt && ['call', 'email', 'meeting'].includes(a.type)).map(timeOf)) : 0;
     if(rt && days(rt) <= MYDAY_REPLY_DAYS && before && rt - before >= MYDAY_SIGNAL_DAYS * MYDAY_DAY && !touchedSince(acts, rt))
       return signal(object, r, {signal:'replied', lead:'Replied', sub:myDayDate(rt), email:reply, at:rt});
@@ -645,7 +645,7 @@ function myDayNoResponse(hub, me){
   const leads = (R.contacts || []).filter(l => l.owner === me.id && !open.some(d => contactIdsOf(d).some(i => sameId(i, l.id))));
   const rows = [];
   [['deals', open], ['contacts', leads]].forEach(([object, list]) => list.forEach(record => {
-    const last = ((A[object] || {})[record.id] || []).filter(a => ['email', 'call', 'meeting'].includes(a.type) && !emailInternal(a) && a.status !== 'scheduled' && new Date(a.at).getTime() <= now)
+    const last = ((A[object] || {})[record.id] || []).filter(a => ['email', 'call', 'meeting'].includes(a.type) && !emailInternal(a) && !emailMass(a) && !(a.type === 'email' && emailFromColleague(a)) && a.status !== 'scheduled' && new Date(a.at).getTime() <= now)
       .sort((a, b) => new Date(b.at) - new Date(a.at))[0];
     if(!last) return;
     const channel = last.type === 'email' && last.direction !== 'received' ? 'Email' : last.type === 'call' && MYDAY_UNANSWERED.test(last.outcome || '') ? 'Call' : null;

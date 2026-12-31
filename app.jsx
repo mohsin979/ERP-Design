@@ -803,7 +803,11 @@ function App(){
     const staff7 = SEED && loaded.leadHoldsTeam !== 1 ? withLeadHoldsTeam(staff6) : staff6;
     const staff8 = SEED && loaded.salesBrandOff !== 1 ? withSalesBrandOff(staff7) : staff7;
     // Quotes are made on Deals only, once, in the sample CRM (2026-12-29; usersTeams.jsx withQuotesOnDeals) — a permission, changed in Edit Permissions.
-    const staff = SEED && loaded.quotesOnDeals !== 1 ? withQuotesOnDeals(staff8) : staff8;
+    const staff9 = SEED && loaded.quotesOnDeals !== 1 ? withQuotesOnDeals(staff8) : staff8;
+    // WhatsApp by role: sales on leads and deals, case managers on customers (2026-12-31; usersTeams.jsx withWhatsAppSides), once, in the sample CRM.
+    const staff10 = SEED && loaded.whatsappSides !== 1 ? withWhatsAppSides(staff9) : staff9;
+    // Case managers' and the Head CM's cards: cases only, no cash (2026-12-31; roleWidgets.jsx withCaseDashboards), once, in the sample CRM.
+    const staff = SEED && loaded.caseDashboards !== 1 ? withCaseDashboards(staff10) : staff10;
     const withMember0 = withSessionMember(SEED && loaded.mockPersonas !== MOCK_PERSONAS_VERSION ? withMockPersonas({...staff, teams:base.teams}) : staff, SESSION && {...SESSION, ...(shared ? {name:shared.name} : {})});
     // The Organization's users given this CRM instance (ERP Settings → Users) who aren't in its Users yet join them; everyone keeps their shared name.
     const withMember = {...withMember0, users:[...withMember0.users, ...crmUsersToAdd(withMember0.users)].map(u => {
@@ -815,7 +819,7 @@ function App(){
       pipelines:withSeeded(saved.pipelines && saved.pipelines.filter(p => !SPLIT_AC_PIPELINES.includes(p.id)), d.pipelines, saved.seededPipelines), seededPipelines:d.pipelines.map(p => p.id),
       seededDeals:SAMPLE_DEALS().map(x => x.id), seededContacts:SAMPLE_CONTACTS.map(c => c.id), seededCustomers:SAMPLE_CUSTOMERS().map(c => c.id),
       ...(!v2 && saved.emailTemplates ? {emailTemplates:saved.emailTemplates} : {}),
-      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, quotesOnDeals:1, countryTemplates:1, templatePlans:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
+      ...(SEED ? {mockPersonas:MOCK_PERSONAS_VERSION, migrationPresets:1, layoutTicks:1, profileTicks:1, callReviewScopes:1, caseManagerMyDay:1, rolePersonas:1, leadHoldsTeam:1, salesBrandOff:1, quotesOnDeals:1, whatsappSides:1, caseDashboards:1, countryTemplates:1, templatePlans:1, mockEnrollGroup:1, mockFailedEmails:1, mockPersonaRecords:1, mockMyDayLeads:1, mockMustafaBusy:1, mockActivityGoals:1, mockCommission:1, mockMyDaySignals:1, mockMyDayTrail:1} : {}),
       // The Australia and Canada quote templates (2026-12-29; quotes.jsx), once, in the sample CRM.
       ...(SEED && loaded.countryTemplates !== 1 && loaded.quoteTemplates ? {quoteTemplates:withCountryTemplates(loaded.quoteTemplates)} : {}),
       // The sample quote templates' payment plans, once (2026-12-29).
@@ -1210,9 +1214,9 @@ function App(){
   // WhatsApp messages (Tools → WhatsApp, whatsapp.jsx), each on its lead, deal or customer; the sample CRM's sample chats, once.
   const [whatsapp, setWhatsApp] = usePersistedState('whatsapp', {messages:[], read:{}}, (s) => ({messages:[], read:{}, ...(s || {})}));
   React.useEffect(() => {
-    if(!SEED || settingsData.mockWhatsApp === 2 || !contacts.length) return;   // 2: with a thread for each point of contact; the samples before it are replaced, what was written stays
+    if(!SEED || settingsData.mockWhatsApp === 3 || !contacts.length) return;   // 3: with a thread for each point of contact, no groups; the samples before it are replaced, what was written stays
     const add = sampleWhatsApp({contacts, deals, customers});
-    setWhatsApp(s => ({...s, groups:add.groups, messages:[...add.messages, ...s.messages.filter(m => !String(m.id).startsWith('was-'))]})); setSettingsData(d => ({...d, mockWhatsApp:2}));
+    setWhatsApp(({groups, ...s}) => ({...s, messages:[...add.messages, ...s.messages.filter(m => !String(m.id).startsWith('was-'))]})); setSettingsData(d => ({...d, mockWhatsApp:3}));
   }, []);
   /* The Case Manager persona's sample cases, once (`mockCaseManager`, 2026-12-23 — myCases.jsx
      myCasesSamples): nine customers of Ahsan Iqbal's with their leads, tasks and history. Added as they
@@ -1225,6 +1229,8 @@ function App(){
     setProfileFormData(m => ({...m, ...s.profiles})); setDocuments(ds => [...ds, ...s.documents]);
     setSettingsData(d => ({...d, mockCaseManager:1}));   // with the records, so a page closed at once doesn't leave the mark without them
   }, []);
+  // Time limits for the sample customers' stages and three expiration dates on them, once (`mockCaseLimits`, 2026-12-31 — roleWidgets.jsx) — after his cases, so they carry them too.
+  React.useEffect(() => { if(!SEED || settingsData.mockCaseLimits === 1 || !customers.length) return; setCustomersRaw(withCaseSampleDates); setSettingsData(withCaseSampleSettings); }, []);
   const [forms, setForms] = usePersistedState('forms', () => SEED ? SAMPLE_FORMS() : []);
   /* Payment Plans and their payments (accounting.jsx) — saved before: the untouched starting terms
      dropped, the rest numbered (migratePlans); subscriptions until cancelled billed up to today and
@@ -1411,12 +1417,11 @@ function App(){
       links:{contactIds: contact && canLink(linkRecords(), 'contacts', contact, 'customers', NEW_RECORD) ? [contact.id] : [],
         dealIds: deal && canLink(linkRecords(), 'deals', deal, 'customers', NEW_RECORD) ? [deal.id] : []}});
   };
-  /* A new customer, its links on it ({contactIds, dealIds}). From a deal: Customer Status Active unless
-     the form set one (as the workflow's Create Customer). → the customer. */
+  /* A new customer, its links on it ({contactIds, dealIds}). From a deal: Status Active unless the form set
+     one (as the workflow's Create Customer; any new customer since 2026-12-31: only an Active one counts as a case). → the customer. */
   const addCustomerRecord = (vals, links = {}) => {
     const id = newRecordId('customers');
-    const status = vals.status || ((links.dealIds || []).length ? 'Active' : vals.status);
-    const c = {id, ...vals, ...(status ? {status} : {}), contactIds:links.contactIds || [], dealIds:links.dealIds || [], created:dealStamp(new Date())};
+    const c = {id, ...vals, status:vals.status || 'Active', contactIds:links.contactIds || [], dealIds:links.dealIds || [], created:dealStamp(new Date())};
     setCustomerActivities(m => ({...m, [id]:[]}));
     setCustomers(cs => [...cs, c]);
     return c;

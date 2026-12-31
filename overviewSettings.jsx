@@ -48,7 +48,8 @@ function overviewSettingsFrom(hub, object, saved0){
 /* A record type's workspace tabs (contactDetail.jsx CONTACT_TABS, dealDetail.jsx DEAL_TABS,
    customers.jsx CUSTOMER_TABS — each in its default order), only those of record types this CRM has. */
 function recordWorkspaceTabs(object){ return recordWorkspaceTabs0(object)
-  .filter(t => !['contacts', 'deals', 'customers'].includes(t.id) || recordTypeCan(t.id)); }   // an associated record type's tab: only while they may see that type (2026-12-01)
+  .filter(t => !['contacts', 'deals', 'customers'].includes(t.id) || recordTypeCan(t.id))
+  .filter(t => t.id !== 'whatsapp' || whatsAppTypeCan(object)); }   // WhatsApp: only where they may see its messages (2026-12-31). An associated record type's tab: only while they may see that type (2026-12-01)
 function recordWorkspaceTabs0(object){
   // The associated records' tabs are named as their record types are (Settings → Records), on all three (2026-11-27).
   const named = (t) => ['contacts', 'deals', 'customers'].includes(t.id) ? {...t, label:typePlural(t.id, t.label)} : t;
